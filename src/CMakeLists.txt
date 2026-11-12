@@ -289,6 +289,7 @@ if(ENABLE_GRPC)
     target_link_libraries(${ENGINE}
             PRIVATE data-relay-grpc
             PRIVATE ${GRPC_LIBRARIES}
+            PRIVATE OpenSSL::Crypto
     )
     target_compile_definitions(${ENGINE} PRIVATE JOGASAKI_ENABLE_GRPC)
 endif()

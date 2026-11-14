@@ -202,7 +202,7 @@ target_compile_definitions(function_registry_lifecycle_test PRIVATE
 
 
 if(ENABLE_DISTRIBUTED_QUERY_FIXTURES)
-    target_compile_definitions(remote_process_handler_test PRIVATE ENABLE_DISTRIBUTED_QUERY_FIXTURES)
+    target_compile_definitions(operation_location_test PRIVATE ENABLE_DISTRIBUTED_QUERY_FIXTURES)
     target_compile_definitions(remote_process_sql_test PRIVATE ENABLE_DISTRIBUTED_QUERY_FIXTURES)
 endif()
 

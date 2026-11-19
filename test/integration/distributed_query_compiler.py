@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Formal compiler API acceptance on two real Bootstrap processes (no catalog fixture).
 
-Until worker definition-ID allocation is provided, build with TEST_METADATA=ON
-and FIXTURES=OFF. Only the existing C1_DUMMY_T metadata helper is used.
+Normal DDL allocates process-local definition IDs;
+no fixed-ID metadata helper is required. The worker is not restarted during this test.
 """
 import argparse
 from decimal import Decimal
@@ -37,13 +37,12 @@ def main():
     args.database_name_prefix = getpass.getuser() + '-native-compiler'
     args.work_dir.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix='native-compiler-', dir=args.work_dir))
-    worker = Node(root, 'worker', args, None, remote=True, minimal_roles=True,
-                  formal_catalog=True, ports=(args.port_base, args.port_base + 1))
+    worker = Node(root, 'worker', args, None, remote=True, minimal_roles=True, ports=(args.port_base, args.port_base + 1))
     coordinator = Node(root, 'coordinator', args, worker.grpc_port, coordinator=True,
-                       minimal_roles=True, formal_catalog=True,
+                       minimal_roles=True,
                        ports=(args.port_base + 2, args.port_base + 3))
     result = {'status': 'running', 'catalogSource': 'CREATE FOREIGN CATALOG / RPC',
-              'fixture': False, 'testMetadata': True, 'cases': [], 'stops': [], 'cleanupErrors': []}
+              'fixture': False, 'definitionIDSource': 'ordinary-DDL', 'cases': [], 'stops': [], 'cleanupErrors': []}
     table = 'branch."public".C1_DUMMY_T'
 
     def query(name, template, expected):

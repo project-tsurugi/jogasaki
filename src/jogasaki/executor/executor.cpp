@@ -1029,7 +1029,8 @@ static void process_commit_callback(
             rctx->commit_ctx()->on_response()(commit_response_kind::accepted);
             if(last_less_equals_accepted) {
                 // if the last response is accepted or requested, we can finish job and clean up resource here
-                scheduler::submit_teardown(*rctx);
+                // (teardown is submitted after the commit task finishes, see commit_context::arrive_for_teardown())
+                submit_commit_teardown_if_last(*rctx);
             }
         };
         if(global::config_pool()->direct_commit_callback()) {
@@ -1104,6 +1105,10 @@ scheduler::job_context::job_id_type commit_async(
             << " job_id:"
             << utils::hex(jobid);
 
+        // used only for errors detected before calling the cc engine commit. Since the commit callback is never
+        // registered in that case, the response side won't arrive, so submit teardown directly without
+        // commit_context::arrive_for_teardown(). Once commit() is called, teardown must go through
+        // submit_commit_teardown_if_last() below, otherwise the commit job is never torn down.
         auto handle_error = [](request_context& rctx) {
             log_end_of_tx_and_commit_request(rctx);
             rctx.commit_ctx()->on_error()(commit_response_kind::available, rctx.status_code(), rctx.error_info());
@@ -1149,6 +1154,13 @@ scheduler::job_context::job_id_type commit_async(
                 rctx->transaction()->reset_storage_ref_scope();
                 rctx->transaction()->storage_lock(nullptr);
             });
+        // The cc engine commit call has returned. Usually the commit processing (including log flush if it's done
+        // synchronously) has finished here, but for LTX waiting for preceding transactions the commit continues
+        // and the callback is invoked later from another thread.
+        // Submit teardown here if the response has already been processed. Otherwise the response side does it.
+        // This avoids the teardown task to be resubmitted repeatedly while this task is waiting for the log flush.
+        // Do not return before this call, otherwise the commit job is never torn down.
+        submit_commit_teardown_if_last(*rctx);
         return model::task_result::complete;
     }, model::task_transaction_kind::none);
     rctx->job()->callback([rctx, txid, jobid](){

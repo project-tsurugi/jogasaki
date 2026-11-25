@@ -84,6 +84,7 @@
 #include <jogasaki/scheduler/statement_scheduler.h>
 #include <jogasaki/scheduler/task_factory.h>
 #include <jogasaki/scheduler/task_scheduler.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/storage/reference_scope.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/transaction_context.h>
@@ -813,6 +814,21 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
         // pin primary storages in the transaction so that lazy deletion waits for tx completion
         if (rctx->transaction()) {
             rctx->transaction()->add_storages_ref(e->mirrors()->storage_operation().storage());
+        }
+        if(auto res = sos::adapter::begin_statement(*rctx, e->mirrors()->storage_operation().storage());
+           res != status::ok) {
+            if(rctx->transaction()) {
+                abort_transaction(rctx->transaction(), req_info);
+            }
+            auto msg = "failed to begin the statement";
+            on_completion(res,
+                create_error_info(
+                    error_code::sql_execution_exception,
+                    msg,
+                    res
+                ), nullptr);
+            utils::print_error(*rctx, msg);
+            return true; // false is for unrecoverable abnormal error. This case is normal error.
         }
     }
 

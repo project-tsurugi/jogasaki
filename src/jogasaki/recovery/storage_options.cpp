@@ -30,10 +30,10 @@
 #include <jogasaki/error/error_info.h>
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/error_code.h>
-#include <jogasaki/executor/global.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/proto/metadata/storage.pb.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/status.h>
 #include <jogasaki/utils/proto_debug_string.h>
 #include <jogasaki/utils/storage_metadata_serializer.h>
@@ -48,7 +48,7 @@ std::shared_ptr<error::error_info> set_storage_option_delete_reserved(
     yugawara::storage::index const& idx,
     std::string_view storage_key
 ) {
-    auto stg = global::db()->get_storage(storage_key);
+    auto stg = sos::adapter::get_storage(storage_key);
     if (! stg) {
         return {}; // storage already gone, nothing to update
     }

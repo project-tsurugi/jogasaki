@@ -27,6 +27,7 @@
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/abort_transaction.h>
@@ -87,7 +88,7 @@ status index_field_mapper::process(
     std::string_view key,
     std::string_view value,
     accessor::record_ref target,
-    kvs::storage& stg,
+    sos::adapter::storage& stg,
     kvs::transaction& tx,
     index_field_mapper::memory_resource* resource,
     request_context& req_context
@@ -131,13 +132,13 @@ std::string_view index_field_mapper::extract_primary_key(std::string_view key) {
 
 status index_field_mapper::find_primary_index(
     std::string_view key,
-    kvs::storage& stg,
+    sos::adapter::storage& stg,
     kvs::transaction& tx,
     std::string_view& value_out,
     request_context& req_context
 ) {
     std::string_view v{};
-    if(auto res = stg.content_get(tx, key, v); res != status::ok) {
+    if(auto res = stg.content_get(req_context, tx, key, v); res != status::ok) {
         std::stringstream ss{};
         // we cannot use utils::modify_concurrent_operation_status here because missing entry is an inconsistency
         // between primary/secondary and should be treated as an error.

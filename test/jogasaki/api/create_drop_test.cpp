@@ -35,6 +35,7 @@
 #include <jogasaki/model/port.h>
 #include <jogasaki/recovery/storage_options.h>
 #include <jogasaki/scheduler/hybrid_execution_mode.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/storage/maintenance_storage.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/utils/create_tx.h>
@@ -85,10 +86,13 @@ public:
         db_teardown();
     }
 
-    bool has_storage_key(kvs::storage& s);
+    // Storage is kvs::storage (system table) or sos::adapter::storage (table or index)
+    template <class Storage>
+    bool has_storage_key(Storage& s);
 };
 
-bool create_drop_test::has_storage_key(kvs::storage& s) {
+template <class Storage>
+bool create_drop_test::has_storage_key(Storage& s) {
     sharksfin::StorageOptions options{};
     EXPECT_EQ(status::ok, s.get_options(options));
 

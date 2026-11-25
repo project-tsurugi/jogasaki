@@ -27,6 +27,8 @@
 #include <jogasaki/kvs/iterator.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/transaction.h>
+#include <jogasaki/sos/adapter/iterator.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/transaction_context.h>
 
 #include "context_base.h"
@@ -53,8 +55,8 @@ public:
     find_context(
         class abstract::task_context* ctx,
         variables_view variables,
-        std::unique_ptr<kvs::storage> stg,
-        std::unique_ptr<kvs::storage> secondary_stg,
+        std::unique_ptr<sos::adapter::storage> stg,
+        std::unique_ptr<sos::adapter::storage> secondary_stg,
         transaction_context* tx,
         memory_resource* resource,
         memory_resource* varlen_resource,
@@ -69,14 +71,14 @@ public:
 
     [[nodiscard]] kvs::transaction* strand() const noexcept;
 private:
-    std::unique_ptr<kvs::storage> stg_{};
-    std::unique_ptr<kvs::storage> secondary_stg_{};
+    std::unique_ptr<sos::adapter::storage> stg_{};
+    std::unique_ptr<sos::adapter::storage> secondary_stg_{};
     transaction_context* tx_{};
     data::aligned_buffer key_{};
     kvs::transaction* strand_{};
 
     // frame variables for yield
-    std::unique_ptr<kvs::iterator> it_{};
+    std::unique_ptr<sos::adapter::iterator> it_{};
     std::size_t keylen_{};
     std::string value_{};
     std::string key_scanned_{};

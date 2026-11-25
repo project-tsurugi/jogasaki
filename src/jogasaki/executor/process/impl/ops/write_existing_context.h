@@ -30,6 +30,7 @@
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/transaction.h>
 #include <jogasaki/meta/record_meta.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/transaction_context.h>
 
 #include "context_base.h"
@@ -55,7 +56,7 @@ public:
     write_existing_context(
         class abstract::task_context* ctx,
         variables_view variables,
-        std::unique_ptr<kvs::storage> stg,
+        std::unique_ptr<sos::adapter::storage> stg,
         transaction_context* tx,
         maybe_shared_ptr<meta::record_meta> key_meta,
         maybe_shared_ptr<meta::record_meta> value_meta,

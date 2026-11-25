@@ -52,7 +52,9 @@
 #include <jogasaki/meta/type_helper.h>
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/model/port.h>
+#include <jogasaki/request_context.h>
 #include <jogasaki/scheduler/hybrid_execution_mode.h>
+#include <jogasaki/sos/adapter/iterator.h>
 #include <jogasaki/status.h>
 #include <jogasaki/test_utils/secondary_index.h>
 #include <jogasaki/transaction_context.h>
@@ -454,8 +456,9 @@ std::unordered_set<std::int32_t> secondary_index_dml_test::get_secondary_entries
             }
 
             auto tx = wrap(get_impl(*db_).kvs_db()->create_transaction());
-            std::unique_ptr<kvs::iterator> it{};
-            if(status::ok != index->content_scan(*tx->object(), buf, end_point_kind::prefixed_inclusive, buf, end_point_kind::prefixed_inclusive, it)) {
+            std::unique_ptr<sos::adapter::iterator> it{};
+            request_context rctx{};
+            if(status::ok != index->content_scan(rctx, *tx->object(), buf, end_point_kind::prefixed_inclusive, buf, end_point_kind::prefixed_inclusive, it)) {
                 fail();
             };
             while(status::ok == it->next()) {

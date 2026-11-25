@@ -43,6 +43,8 @@
 #include <jogasaki/meta/field_type_kind.h>
 #include <jogasaki/meta/type_helper.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/kvs_storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/test_root.h>
 #include <jogasaki/transaction_context.h>
@@ -78,6 +80,7 @@ using k = meta::field_type_kind;
 
 TEST_F(index_field_mapper_test, simple) {
     auto t1 = db_->create_storage("T1");
+    sos::adapter::kvs_storage t1_handle{db_->get_storage("T1")};
     auto i2 = db_->create_storage("I2");
     memory::page_pool pool{};
     lifo_paged_memory_resource resource{&pool};
@@ -156,7 +159,7 @@ TEST_F(index_field_mapper_test, simple) {
                 ASSERT_EQ(status::ok, it->read_key(key));
                 ASSERT_EQ(status::ok, it->read_value(value));
                 request_context req_context{};  // to receive error info
-                ASSERT_EQ(status::ok, mapper.process(key, value, result.ref(), *t1, *tx->object(), &resource, req_context));
+                ASSERT_EQ(status::ok, mapper.process(key, value, result.ref(), t1_handle, *tx->object(), &resource, req_context));
                 it.reset();
                 ASSERT_EQ(status::ok, tx->commit());
                 ASSERT_EQ((create_nullable_record<k::int8, k::int4>(10, 100)), result);
@@ -167,6 +170,7 @@ TEST_F(index_field_mapper_test, simple) {
 
 TEST_F(index_field_mapper_test, without_secondary) {
     auto t1 = db_->create_storage("T1");
+    sos::adapter::kvs_storage t1_handle{db_->get_storage("T1")};
     memory::page_pool pool{};
     lifo_paged_memory_resource resource{&pool};
     {
@@ -222,7 +226,7 @@ TEST_F(index_field_mapper_test, without_secondary) {
                 ASSERT_EQ(status::ok, it->read_key(key));
                 ASSERT_EQ(status::ok, it->read_value(value));
                 request_context req_context{};  // to receive error info
-                ASSERT_EQ(status::ok, mapper.process(key, value, result.ref(), *t1, *tx->object(), &resource, req_context));
+                ASSERT_EQ(status::ok, mapper.process(key, value, result.ref(), t1_handle, *tx->object(), &resource, req_context));
                 it.reset();
                 ASSERT_EQ(status::ok, tx->commit());
                 ASSERT_EQ((create_nullable_record<k::int8, k::int4>(10, 100)), result);

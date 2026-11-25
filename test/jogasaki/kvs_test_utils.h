@@ -36,6 +36,7 @@
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/scheduler/dag_controller.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/test_utils/record.h>
 
@@ -89,7 +90,7 @@ public:
         std::vector<std::pair<mock::basic_record, mock::basic_record>>& result
     );
 
-    std::unique_ptr<kvs::storage> get_storage(
+    std::unique_ptr<sos::adapter::storage> get_storage(
         kvs::database& db,
         std::string_view name
     );

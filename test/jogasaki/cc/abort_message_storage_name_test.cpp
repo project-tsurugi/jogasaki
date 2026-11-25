@@ -42,6 +42,8 @@
 #include <jogasaki/kvs/iterator.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/iterator.h>
 #include <jogasaki/utils/abort_error.h>
 #include <jogasaki/utils/binary_printer.h>
 #include <jogasaki/utils/create_tx.h>
@@ -272,8 +274,9 @@ TEST_F(abort_message_storage_name_test, occ_conflict_decodes_null_secondary_key)
     auto index = utils::get_storage_by_index_name("I0");
     ASSERT_TRUE(index);
     auto context = db_impl()->find_transaction(*tx);
-    std::unique_ptr<kvs::iterator> it{};
-    ASSERT_EQ(status::ok, index->content_scan(*context->object(), {}, kvs::end_point_kind::unbound,
+    std::unique_ptr<sos::adapter::iterator> it{};
+    request_context rctx{};
+    ASSERT_EQ(status::ok, index->content_scan(rctx, *context->object(), {}, kvs::end_point_kind::unbound,
         {}, kvs::end_point_kind::unbound, it));
     ASSERT_EQ(status::ok, it->next());
     std::string_view key{};

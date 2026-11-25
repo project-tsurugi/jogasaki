@@ -19,6 +19,7 @@
 #include <string_view>
 
 #include <jogasaki/kvs/storage.h>
+#include <jogasaki/sos/adapter/storage.h>
 
 namespace jogasaki::utils {
 
@@ -28,7 +29,7 @@ namespace jogasaki::utils {
  * @return storage object for the given index name
  * @return nullptr if the storage key is not found or storage does not exist
  */
-std::unique_ptr<kvs::storage> get_storage_by_index_name(std::string_view index_name);
+std::unique_ptr<sos::adapter::storage> get_storage_by_index_name(std::string_view index_name);
 
 /**
  * @brief get storage by index name, throwing an exception if it is not found
@@ -39,6 +40,6 @@ std::unique_ptr<kvs::storage> get_storage_by_index_name(std::string_view index_n
  * @return storage object for the given index name (never nullptr)
  * @throws std::logic_error if the storage key is not found or storage does not exist
  */
-std::unique_ptr<kvs::storage> get_existing_storage_by_index_name(std::string_view index_name);
+std::unique_ptr<sos::adapter::storage> get_existing_storage_by_index_name(std::string_view index_name);
 
 }  // namespace jogasaki::utils

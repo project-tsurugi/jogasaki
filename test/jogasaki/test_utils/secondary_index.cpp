@@ -47,6 +47,8 @@
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/iterator.h>
 #include <jogasaki/status.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/binary_printer.h>
@@ -178,9 +180,10 @@ std::vector<std::pair<mock::basic_record, mock::basic_record>> get_secondary_ent
             data::aligned_buffer buf{};
             auto tx = wrap(db.create_transaction());
 
-            std::unique_ptr<kvs::iterator> it{};
+            std::unique_ptr<sos::adapter::iterator> it{};
             auto stg = utils::get_storage_by_index_name(secondary.simple_name());
-            if(status::ok != stg->content_scan(*tx->object(), buf, kvs::end_point_kind::unbound, buf, kvs::end_point_kind::unbound, it)) {
+            request_context rctx{};
+            if(status::ok != stg->content_scan(rctx, *tx->object(), buf, kvs::end_point_kind::unbound, buf, kvs::end_point_kind::unbound, it)) {
                 fail_with_exception();
             };
 

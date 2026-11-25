@@ -22,6 +22,7 @@
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/storage.h>
 
 namespace jogasaki::index {
 
@@ -42,7 +43,7 @@ public:
      * @brief create new object
      */
     secondary_context(
-        std::unique_ptr<kvs::storage> stg,
+        std::unique_ptr<sos::adapter::storage> stg,
         request_context* rctx
     );
 
@@ -53,7 +54,7 @@ public:
     [[nodiscard]] request_context* req_context() const noexcept;
 
 private:
-    std::unique_ptr<kvs::storage> stg_{};
+    std::unique_ptr<sos::adapter::storage> stg_{};
     data::aligned_buffer encoded_secondary_key_{};
     request_context* rctx_{};
 };

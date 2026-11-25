@@ -62,6 +62,7 @@
 #include <jogasaki/plan/compiler.h>
 #include <jogasaki/scan_impl_kind.h>
 #include <jogasaki/plan/plan_exception.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/utils/assert.h>
 #include <jogasaki/utils/from_endpoint.h>
 #include <jogasaki/utils/get_storage_by_index_name.h>
@@ -556,14 +557,14 @@ std::vector<std::shared_ptr<impl::scan_range>> operator_builder::create_scan_ran
     const bool splittable = ! node.row_slice() && ! node.direction().has_value() &&
         (io_exchange_map_ == nullptr || ! requires_single_partition(*info_, *io_exchange_map_));
     if (rtx_parallel_scan_enabled && scan_parallel_count > 1 && is_rtx && !is_empty && splittable) {
-        std::unique_ptr<kvs::storage> stg{};
+        std::unique_ptr<sos::adapter::storage> stg{};
         std::unique_ptr<dist::key_distribution> distribution{};
         if(global::config_pool()->key_distribution() == key_distribution_kind::uniform) {
             stg = utils::get_existing_storage_by_index_name(secondary_or_primary_index.simple_name());
             distribution = std::make_unique<dist::uniform_key_distribution>(
                 *stg,
                 *request_context_->transaction()->object(),
-                request_context_
+                *request_context_
             );
         } else {
             distribution = std::make_unique<dist::simple_key_distribution>();

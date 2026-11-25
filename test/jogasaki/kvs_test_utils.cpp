@@ -31,6 +31,7 @@
 #include <jogasaki/kvs/transaction.h>
 #include <jogasaki/kvs/writable_stream.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/sos/adapter/kvs_storage.h>
 #include <jogasaki/status.h>
 
 namespace jogasaki {
@@ -239,12 +240,12 @@ void kvs_test_utils::get(
     }
 }
 
-std::unique_ptr<kvs::storage> kvs_test_utils::get_storage(
+std::unique_ptr<sos::adapter::storage> kvs_test_utils::get_storage(
     kvs::database& db,
     std::string_view name
 ) {
     if(auto ret = db.get_storage(name)) {
-        return ret;
+        return std::make_unique<sos::adapter::kvs_storage>(std::move(ret));
     }
     fail();
 }

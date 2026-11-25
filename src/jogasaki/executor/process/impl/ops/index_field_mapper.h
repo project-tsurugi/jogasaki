@@ -25,6 +25,7 @@
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/interference_size.h>
@@ -126,7 +127,7 @@ public:
         std::string_view key,
         std::string_view value,
         accessor::record_ref target,
-        kvs::storage& stg,
+        sos::adapter::storage& stg,
         kvs::transaction& tx,
         memory_resource* resource,
         request_context& req_context
@@ -149,7 +150,7 @@ private:
 
     status find_primary_index(
         std::string_view key,
-        kvs::storage& stg,
+        sos::adapter::storage& stg,
         kvs::transaction& tx,
         std::string_view& value_out,
         request_context& req_context

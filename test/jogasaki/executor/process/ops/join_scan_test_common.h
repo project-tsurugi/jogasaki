@@ -59,6 +59,7 @@
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/operator_test_utils.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/test_root.h>
 #include <jogasaki/test_utils.h>
@@ -104,8 +105,8 @@ struct join_scan_executor {
         optional_ptr<scalar::expression const> condition,
         yugawara::storage::index const* secondary_idx,
         std::unique_ptr<operator_base> downstream,
-        std::unique_ptr<kvs::storage> primary_stg,
-        std::unique_ptr<kvs::storage> secondary_stg,
+        std::unique_ptr<sos::adapter::storage> primary_stg,
+        std::unique_ptr<sos::adapter::storage> secondary_stg,
         transaction_context* tx_raw,
         std::shared_ptr<transaction_context> tx_shared,
         memory::lifo_paged_memory_resource* res,
@@ -313,8 +314,8 @@ public:
         yugawara::storage::index const& primary_idx,
         yugawara::storage::index const* secondary_idx,
         record_verifier_sink& down,
-        std::unique_ptr<kvs::storage> primary_stg,
-        std::unique_ptr<kvs::storage> secondary_stg,
+        std::unique_ptr<sos::adapter::storage> primary_stg,
+        std::unique_ptr<sos::adapter::storage> secondary_stg,
         std::shared_ptr<transaction_context> tx,
         variable_table* host_vars = nullptr,
         relation::join_kind jk = relation::join_kind::inner

@@ -66,6 +66,7 @@
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/operator_test_utils.h>
 #include <jogasaki/plan/compiler.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/test_root.h>
 #include <jogasaki/test_utils.h>
 #include <jogasaki/transaction_context.h>
@@ -114,8 +115,8 @@ public:
             sequence_view<relation::scan::column const> columns,
             yugawara::storage::index const* secondary_idx,
             std::unique_ptr<operator_base> downstream,
-            std::unique_ptr<kvs::storage> primary_stg,
-            std::unique_ptr<kvs::storage> secondary_stg,
+            std::unique_ptr<sos::adapter::storage> primary_stg,
+            std::unique_ptr<sos::adapter::storage> secondary_stg,
             transaction_context* tx_raw,
             memory::lifo_paged_memory_resource* resource,
             memory::lifo_paged_memory_resource* varlen_resource,
@@ -246,8 +247,8 @@ public:
         yugawara::storage::index const& primary_idx,
         yugawara::storage::index const* secondary_idx,
         record_verifier_sink& down,
-        std::unique_ptr<kvs::storage> primary_stg,
-        std::unique_ptr<kvs::storage> secondary_stg,
+        std::unique_ptr<sos::adapter::storage> primary_stg,
+        std::unique_ptr<sos::adapter::storage> secondary_stg,
         std::shared_ptr<transaction_context> tx,
         variable_table* host_vars = nullptr
     ) {

@@ -24,6 +24,7 @@
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/plan/plan_exception.h>
+#include <jogasaki/sos/adapter/iterator.h>
 #include <jogasaki/utils/binary_printer.h>
 #include <jogasaki/utils/handle_generic_error.h>
 #include <jogasaki/utils/handle_kvs_errors.h>
@@ -46,7 +47,7 @@ std::optional<double> uniform_key_distribution::estimate_value_size(range_type c
 }
 
 static status read_key_entry(
-    std::unique_ptr<kvs::iterator>& it,
+    std::unique_ptr<sos::adapter::iterator>& it,
     kvs::transaction& tx,
     std::string& out
 ) {
@@ -64,8 +65,9 @@ static status read_key_entry(
 }
 
 status uniform_key_distribution::scan_one(bool reverse, uniform_key_distribution::pivot_type& out) {
-    std::unique_ptr<kvs::iterator> it{};
+    std::unique_ptr<sos::adapter::iterator> it{};
     if(auto res = stg_->content_scan(
+            *req_ctx_,
             *tx_,
             "",
             kvs::end_point_kind::unbound,
@@ -75,21 +77,19 @@ status uniform_key_distribution::scan_one(bool reverse, uniform_key_distribution
             1, // fetch only one entry
             reverse
         ); res != status::ok) {
-        if(req_ctx_) {
-            handle_kvs_errors(*req_ctx_, res);
-            handle_generic_error(*req_ctx_, res, error_code::sql_execution_exception);
-        }
+        handle_kvs_errors(*req_ctx_, res);
+        handle_generic_error(*req_ctx_, res, error_code::sql_execution_exception);
         return res;
     }
     if(auto res = it->next(); res != status::ok) {
-        if(res != status::not_found && req_ctx_) {
+        if(res != status::not_found) {
             handle_kvs_errors(*req_ctx_, res);
             handle_generic_error(*req_ctx_, res, error_code::sql_execution_exception);
         }
         return res;
     }
     if(auto res = read_key_entry(it, *tx_, out); res != status::ok) {
-        if(res != status::not_found && req_ctx_) {
+        if(res != status::not_found) {
             handle_kvs_errors(*req_ctx_, res);
             handle_generic_error(*req_ctx_, res, error_code::sql_execution_exception);
         }

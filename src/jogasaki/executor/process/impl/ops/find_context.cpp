@@ -24,8 +24,8 @@ namespace jogasaki::executor::process::impl::ops {
 find_context::find_context(
     class abstract::task_context* ctx,
     variables_view variables,
-    std::unique_ptr<kvs::storage> stg,
-    std::unique_ptr<kvs::storage> secondary_stg,
+    std::unique_ptr<sos::adapter::storage> stg,
+    std::unique_ptr<sos::adapter::storage> secondary_stg,
     transaction_context* tx,
     context_base::memory_resource* resource,
     context_base::memory_resource* varlen_resource,

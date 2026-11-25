@@ -22,6 +22,7 @@
 #include <jogasaki/request_context.h>
 #include <jogasaki/dist/key_distribution.h>
 #include <jogasaki/kvs/storage.h>
+#include <jogasaki/sos/adapter/storage.h>
 
 namespace jogasaki::dist {
 
@@ -47,13 +48,13 @@ public:
     uniform_key_distribution& operator=(uniform_key_distribution&&) = delete;
 
     uniform_key_distribution(
-        kvs::storage& stg,
+        sos::adapter::storage& stg,
         kvs::transaction& tx,
-        request_context* req_ctx = nullptr
+        request_context& req_ctx
     ) :
       stg_(std::addressof(stg)),
       tx_(std::addressof(tx)),
-      req_ctx_(req_ctx)
+      req_ctx_(std::addressof(req_ctx))
     {}
 
     [[nodiscard]] std::optional<double> estimate_count(range_type const& range) override;
@@ -85,9 +86,9 @@ public:
     status highkey(pivot_type& out);
 
 private:
-    kvs::storage* stg_{};
+    sos::adapter::storage* stg_{};
     kvs::transaction* tx_{};
-    request_context* req_ctx_{}; // for error report
+    request_context* req_ctx_{};
 
     status scan_one(bool reverse, uniform_key_distribution::pivot_type& out);
 };

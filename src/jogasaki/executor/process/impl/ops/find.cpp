@@ -212,7 +212,7 @@ operation_status find::operator()(class find_context& ctx, abstract::task_contex
     }
     k = {static_cast<char*>(ctx.key_.data()), ctx.keylen_};
     if (! use_secondary_) {
-        if(auto res = ctx.stg_->content_get(tx, k, v); res != status::ok) {
+        if(auto res = ctx.stg_->content_get(*ctx.req_context(), tx, k, v); res != status::ok) {
             finish(context);
             utils::modify_concurrent_operation_status(*ctx.tx_->object(), res, false);
             if (res == status::not_found) {
@@ -234,7 +234,7 @@ resume_calling_child_1:
     }
 
     // find on secondary index
-    if(auto res = ctx.secondary_stg_->content_scan(tx,
+    if(auto res = ctx.secondary_stg_->content_scan(*ctx.req_context(), tx,
             k, kvs::end_point_kind::prefixed_inclusive,
             k, kvs::end_point_kind::prefixed_inclusive,
             ctx.it_

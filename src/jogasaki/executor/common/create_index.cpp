@@ -43,6 +43,7 @@
 #include <jogasaki/proto/metadata/storage.pb.h>
 #include <jogasaki/recovery/storage_options.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/iterator.h>
 #include <jogasaki/status.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/transaction_context.h>
@@ -81,9 +82,9 @@ bool create_index::validate_empty_table(request_context& context, std::string_vi
         );
         return false;
     }
-    std::unique_ptr<kvs::iterator> it{};
+    std::unique_ptr<sos::adapter::iterator> it{};
     if(auto res =
-           stg->content_scan(*context.transaction()->object(), {}, kvs::end_point_kind::unbound, {}, kvs::end_point_kind::unbound, it);
+           stg->content_scan(context, *context.transaction()->object(), {}, kvs::end_point_kind::unbound, {}, kvs::end_point_kind::unbound, it);
        res != status::ok) {
         handle_kvs_errors(context, res);
         handle_generic_error(context, res, error_code::sql_execution_exception);

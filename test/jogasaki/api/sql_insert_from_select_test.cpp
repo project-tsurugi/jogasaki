@@ -238,24 +238,14 @@ TEST_F(sql_insert_from_select_test, secondary_index) {
             *get_impl(*db_).tables()->find_index("i1"),
             create_nullable_record<kind::int4>(),
             create_nullable_record<kind::int4>());
-        ASSERT_EQ(3, entries.size());
-        bool found_10_1{};
-        bool found_null_2{};
-        bool found_30_3{};
-        for(auto const& [secondary_key, primary_key] : entries) {
-            found_10_1 = found_10_1 ||
-                (secondary_key == create_nullable_record<kind::int4>(10) &&
-                 primary_key == create_nullable_record<kind::int4>(1));
-            found_null_2 = found_null_2 ||
-                (secondary_key == create_nullable_record<kind::int4>(std::nullopt) &&
-                 primary_key == create_nullable_record<kind::int4>(2));
-            found_30_3 = found_30_3 ||
-                (secondary_key == create_nullable_record<kind::int4>(30) &&
-                 primary_key == create_nullable_record<kind::int4>(3));
-        }
-        EXPECT_TRUE(found_10_1);
-        EXPECT_TRUE(found_null_2);
-        EXPECT_TRUE(found_30_3);
+        decltype(entries) expected{
+            {create_nullable_record<kind::int4>(std::nullopt), create_nullable_record<kind::int4>(2)},
+            {create_nullable_record<kind::int4>(10), create_nullable_record<kind::int4>(1)},
+            {create_nullable_record<kind::int4>(30), create_nullable_record<kind::int4>(3)},
+        };
+        std::sort(entries.begin(), entries.end());
+        std::sort(expected.begin(), expected.end());
+        EXPECT_EQ(expected, entries);
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -264,13 +254,14 @@ TEST_F(sql_insert_from_select_test, secondary_index) {
             *get_impl(*db_).tables()->find_index("i2"),
             create_nullable_record<kind::int4>(),
             create_nullable_record<kind::int4>());
-        ASSERT_EQ(3, entries.size());
-        for(std::int32_t value = 1; value <= 3; ++value) {
-            auto const expected = create_nullable_record<kind::int4>(value);
-            EXPECT_TRUE(std::any_of(entries.begin(), entries.end(), [&](auto const& entry) {
-                return entry.first == expected && entry.second == expected;
-            }));
-        }
+        decltype(entries) expected{
+            {create_nullable_record<kind::int4>(1), create_nullable_record<kind::int4>(1)},
+            {create_nullable_record<kind::int4>(2), create_nullable_record<kind::int4>(2)},
+            {create_nullable_record<kind::int4>(3), create_nullable_record<kind::int4>(3)},
+        };
+        std::sort(entries.begin(), entries.end());
+        std::sort(expected.begin(), expected.end());
+        EXPECT_EQ(expected, entries);
     }
 }
 

@@ -46,6 +46,11 @@ public:
 
     ~write_create_context() override;
 
+    write_create_context(write_create_context const&) = delete;
+    write_create_context& operator=(write_create_context const&) = delete;
+    write_create_context(write_create_context&&) noexcept = delete;
+    write_create_context& operator=(write_create_context&&) noexcept = delete;
+
     /**
      * @brief create new object
      */

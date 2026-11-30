@@ -1,5 +1,5 @@
 /*
- * Copyright 2018-2025 Project Tsurugi.
+ * Copyright 2018-2026 Project Tsurugi.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -105,10 +105,10 @@ public:
         memory_resource* varlen_resource
     );
 
-    context_base(context_base const& other) = default;
-    context_base& operator=(context_base const& other) = default;
-    context_base(context_base&& other) noexcept = default;
-    context_base& operator=(context_base&& other) noexcept = default;
+    context_base(context_base const& other) = delete;
+    context_base& operator=(context_base const& other) = delete;
+    context_base(context_base&& other) noexcept = delete;
+    context_base& operator=(context_base&& other) noexcept = delete;
 
     /**
      * @brief destory the object

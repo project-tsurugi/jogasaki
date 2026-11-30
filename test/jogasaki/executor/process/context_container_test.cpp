@@ -15,6 +15,7 @@
  */
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 
 #include <gtest/gtest.h>
 
@@ -33,6 +34,11 @@ public:
 
     void release() override {}
 };
+
+static_assert(!std::is_copy_constructible_v<test_context>);
+static_assert(!std::is_copy_assignable_v<test_context>);
+static_assert(!std::is_move_constructible_v<test_context>);
+static_assert(!std::is_move_assignable_v<test_context>);
 
 TEST_F(context_container_test, set) {
     context_container container{1};

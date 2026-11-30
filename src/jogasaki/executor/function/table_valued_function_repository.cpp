@@ -15,18 +15,23 @@
  */
 #include "table_valued_function_repository.h"
 
+#include <string>
 #include <utility>
 
 #include <takatori/util/maybe_shared_ptr.h>
 
 #include <jogasaki/executor/function/table_valued_function_info.h>
+#include <jogasaki/utils/fail.h>
 
 namespace jogasaki::executor::function {
 
 using takatori::util::maybe_shared_ptr;
 
 void table_valued_function_repository::add(std::size_t id, maybe_shared_ptr<table_valued_function_info> info) {
-    map_.emplace(id, std::move(info));
+    auto const inserted = map_.emplace(id, std::move(info)).second;
+    if(! inserted) {
+        fail_with_exception_msg("duplicate table-valued function id: " + std::to_string(id));
+    }
 }
 
 table_valued_function_info const* table_valued_function_repository::find(std::size_t id) const noexcept {

@@ -56,7 +56,7 @@ void verify_registration_contract(
     EXPECT_EQ(second.get(), repo.find(second_id));
 }
 
-TEST(FunctionRepositoryTest, Scalar) {
+TEST(function_repository_test, scalar) {
     scalar_function_repository repo{};
     verify_registration_contract(
         repo,
@@ -67,7 +67,7 @@ TEST(FunctionRepositoryTest, Scalar) {
     );
 }
 
-TEST(FunctionRepositoryTest, Aggregate) {
+TEST(function_repository_test, aggregate) {
     aggregate_function_repository repo{};
     verify_registration_contract(
         repo,
@@ -78,7 +78,7 @@ TEST(FunctionRepositoryTest, Aggregate) {
     );
 }
 
-TEST(FunctionRepositoryTest, IncrementalAggregate) {
+TEST(function_repository_test, incremental_aggregate) {
     incremental::aggregate_function_repository repo{};
     using info = incremental::aggregate_function_info_impl<incremental::aggregate_function_kind::sum>;
     verify_registration_contract(
@@ -90,7 +90,7 @@ TEST(FunctionRepositoryTest, IncrementalAggregate) {
     );
 }
 
-TEST(FunctionRepositoryTest, TableValued) {
+TEST(function_repository_test, table_valued) {
     table_valued_function_repository repo{};
     verify_registration_contract(
         repo,

@@ -168,9 +168,12 @@ class partition_calculation_test : public ::testing::Test {
     }
 
     std::shared_ptr<::yugawara::aggregate::configurable_provider> aggregate_functions() {
-        auto provider = std::make_shared<::yugawara::aggregate::configurable_provider>();
-        executor::function::incremental::add_builtin_aggregate_functions(
-            *provider, global::incremental_aggregate_function_repository());
+        static auto provider = [] {
+            auto result = std::make_shared<::yugawara::aggregate::configurable_provider>();
+            executor::function::incremental::add_builtin_aggregate_functions(
+                *result, global::incremental_aggregate_function_repository());
+            return result;
+        }();
         return provider;
     }
 };

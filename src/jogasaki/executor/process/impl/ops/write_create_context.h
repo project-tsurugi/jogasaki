@@ -15,6 +15,8 @@
  */
 #pragma once
 
+#include <memory>
+
 #include <jogasaki/data/aligned_buffer.h>
 #include <jogasaki/data/small_record_store.h>
 #include <jogasaki/executor/process/abstract/task_context.h>
@@ -24,6 +26,10 @@
 #include <jogasaki/transaction_context.h>
 
 #include "context_base.h"
+
+namespace jogasaki::executor::wrt {
+class write_context;
+}
 
 namespace jogasaki::executor::process::impl::ops {
 
@@ -38,6 +44,8 @@ public:
      */
     write_create_context() = default;
 
+    ~write_create_context() override;
+
     /**
      * @brief create new object
      */
@@ -46,7 +54,8 @@ public:
         variables_view variables,
         transaction_context* tx,
         memory_resource* resource,
-        memory_resource* varlen_resource
+        memory_resource* varlen_resource,
+        std::unique_ptr<wrt::write_context> write_context
     );
 
     [[nodiscard]] operator_kind kind() const noexcept override;
@@ -55,8 +64,11 @@ public:
 
     [[nodiscard]] transaction_context* transaction() const noexcept;
 
+    [[nodiscard]] wrt::write_context& write_context() noexcept;
+
 private:
     transaction_context* tx_{};
+    std::unique_ptr<wrt::write_context> write_context_{};
 };
 
 }  // namespace jogasaki::executor::process::impl::ops

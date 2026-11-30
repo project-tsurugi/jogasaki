@@ -190,7 +190,7 @@ TEST_F(service_api_test, dump_error_with_query_result) {
             ASSERT_EQ(error_code::value_evaluation_exception, error.code_);
         }
     } while(0);
-    test_commit(tx_handle);
+    test_commit(tx_handle, false, error_code::inactive_transaction_exception); // error in dump aborts the transaction
     test_dispose_prepare(query_handle);
 }
 

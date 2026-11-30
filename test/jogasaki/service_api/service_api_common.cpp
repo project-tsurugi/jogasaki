@@ -442,7 +442,11 @@ void service_api_test::test_dump(std::vector<std::string>& files, std::string_vi
             ASSERT_TRUE(success);
         }
     } while(0);
-    test_commit(tx_handle);
+    if (expected == error_code::none) {
+        test_commit(tx_handle);
+    } else {
+        test_commit(tx_handle, false, error_code::inactive_transaction_exception); // error in dump aborts the transaction
+    }
     test_dispose_prepare(query_handle);
 }
 

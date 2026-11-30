@@ -763,6 +763,15 @@ static bool validate_authorization(
     return true;
 }
 
+// Any error in a DML request aborts the transaction, so that the partial writes made by the failed statement
+// are never committed. Operators abort the transaction only on some errors (e.g. writing records) and others only
+// stop the processing (e.g. expression evaluation error), so abort here regardless of the error kind.
+static void abort_transaction_on_error(request_context& rctx, request_info const& req_info) {
+    if(rctx.transaction() && rctx.error_info()) {
+        abort_transaction(rctx.transaction(), req_info);
+    }
+}
+
 bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexity)
     api::impl::database& database,
     std::shared_ptr<request_context> rctx,  //NOLINT
@@ -847,6 +856,7 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
             }
             rctx->storage_lock(nullptr); // release storage lock as soon as request complete
             external_log_stmt_end(*rctx, req_info, statement);
+            abort_transaction_on_error(*rctx, req_info);
             on_completion(rctx->status_code(), rctx->error_info(), rctx->stats());
         });
 
@@ -873,6 +883,7 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
             (void)statement;
             rctx->storage_lock(nullptr); // release storage lock as soon as request complete
             external_log_stmt_end(*rctx, req_info, statement);
+            abort_transaction_on_error(*rctx, req_info);
             on_completion(rctx->status_code(), rctx->error_info(), rctx->stats());
         });
 

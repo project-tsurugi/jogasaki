@@ -153,7 +153,8 @@ public:
             LOG(INFO) << x;
         }
         EXPECT_TRUE(ch.all_writers_released());
-        ASSERT_EQ(status::ok, executor::commit(get_impl(*db_), tx));
+        // error in dump aborts the transaction
+        ASSERT_EQ(expected == status::ok ? status::ok : status::err_inactive_transaction, executor::commit(get_impl(*db_), tx));
     }
     void test_dump(
         std::string_view sql,

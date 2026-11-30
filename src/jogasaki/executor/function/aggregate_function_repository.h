@@ -1,5 +1,5 @@
 /*
- * Copyright 2018-2024 Project Tsurugi.
+ * Copyright 2018-2026 Project Tsurugi.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,8 +21,6 @@
 #include <takatori/util/maybe_shared_ptr.h>
 
 #include <jogasaki/executor/function/aggregate_function_info.h>
-#include <jogasaki/utils/fail.h>
-
 namespace jogasaki::executor::function {
 
 using takatori::util::maybe_shared_ptr;
@@ -44,6 +42,7 @@ public:
      * @brief register and store the aggregate function info
      * @param id the identifier used to distinguish the aggregate function
      * @param info the aggregate function info to store
+     * @throws std::logic_error if the identifier is already registered
      */
     void add(std::size_t id, maybe_shared_ptr<aggregate_function_info> info);
 

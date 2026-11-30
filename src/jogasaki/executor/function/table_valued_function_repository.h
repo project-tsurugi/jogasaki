@@ -43,6 +43,7 @@ public:
      * @brief registers and stores the table-valued function info.
      * @param id the identifier used to distinguish the function
      * @param info the function info to store
+     * @throws std::logic_error if the identifier is already registered
      */
     void add(std::size_t id, maybe_shared_ptr<table_valued_function_info> info);
 

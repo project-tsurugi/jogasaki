@@ -265,6 +265,42 @@ TEST_F(sql_insert_from_select_test, secondary_index) {
     }
 }
 
+TEST_F(sql_insert_from_select_test, reused_context_does_not_retain_varlen_or_null_values) {
+    execute_statement("create table t0 (c0 int, c1 varchar(100), c2 int)");
+    execute_statement(
+        "insert into t0 values "
+        "(1, 'abcdefghijklmnopqrstuvwxyz0123456789', 10), "
+        "(2, null, null), "
+        "(3, 'x', 30)"
+    );
+    execute_statement("create table t1 (c0 int primary key, c1 varchar(100), c2 int)");
+    execute_statement("create index i1 on t1 (c1)");
+    execute_statement("create index i2 on t1 (c2)");
+    execute_statement("insert into t1 select * from t0 order by c0");
+
+    std::vector<mock::basic_record> result{};
+    execute_query("select * from t1 order by c0", result);
+    ASSERT_EQ(3, result.size());
+    EXPECT_EQ((typed_nullable_record<kind::int4, kind::character, kind::int4>(
+        std::tuple{int4_type(), character_type(true, 100), int4_type()},
+        1,
+        accessor::text{"abcdefghijklmnopqrstuvwxyz0123456789"},
+        10
+    )), result[0]);
+    EXPECT_EQ((typed_nullable_record<kind::int4, kind::character, kind::int4>(
+        std::tuple{int4_type(), character_type(true, 100), int4_type()},
+        2,
+        std::nullopt,
+        std::nullopt
+    )), result[1]);
+    EXPECT_EQ((typed_nullable_record<kind::int4, kind::character, kind::int4>(
+        std::tuple{int4_type(), character_type(true, 100), int4_type()},
+        3,
+        accessor::text{"x"},
+        30
+    )), result[2]);
+}
+
 TEST_F(sql_insert_from_select_test, insert_or_replace) {
     execute_statement("create table t0 (c0 int, c1 int)");
     execute_statement("INSERT INTO t0 VALUES (1, 10), (1, 20), (1, 30)");
@@ -326,6 +362,34 @@ TEST_F(sql_insert_from_select_test, insert_or_ignore) {
         EXPECT_EQ((create_nullable_record<kind::int4>(30)), entries[0].first);
         EXPECT_EQ((create_nullable_record<kind::int4>(1)), entries[0].second);
     }
+}
+
+TEST_F(sql_insert_from_select_test, insert_or_ignore_continues_with_reused_context) {
+    execute_statement("create table t0 (c0 int, c1 int)");
+    execute_statement("insert into t0 values (1, 10), (1, 20), (2, 30)");
+    execute_statement("create table t1 (c0 int primary key, c1 int)");
+    execute_statement("create index i1 on t1 (c1)");
+    execute_statement("insert or ignore into t1 select * from t0 order by c1");
+
+    std::vector<mock::basic_record> result{};
+    execute_query("select * from t1 order by c0", result);
+    ASSERT_EQ(2, result.size());
+    EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(1, 10)), result[0]);
+    EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(2, 30)), result[1]);
+
+    auto entries = utils::get_secondary_entries(
+        *get_impl(*db_).kvs_db(),
+        *get_impl(*db_).tables()->find_index("t1"),
+        *get_impl(*db_).tables()->find_index("i1"),
+        create_nullable_record<kind::int4>(),
+        create_nullable_record<kind::int4>());
+    decltype(entries) expected{
+        {create_nullable_record<kind::int4>(10), create_nullable_record<kind::int4>(1)},
+        {create_nullable_record<kind::int4>(30), create_nullable_record<kind::int4>(2)},
+    };
+    std::sort(entries.begin(), entries.end());
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(expected, entries);
 }
 
 TEST_F(sql_insert_from_select_test, duplicate_pk) {

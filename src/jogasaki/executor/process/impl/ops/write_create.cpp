@@ -121,15 +121,7 @@ operation_status write_create::operator()(write_create_context& ctx) {
         return operation_status_kind::aborted;
     }
 
-    wrt::write_context wctx(
-        *ctx.req_context(),
-        storage_name(),
-        core_->primary().key_meta(),
-        core_->primary().value_meta(),
-        core_->secondaries(),
-        *ctx.req_context()->database(),
-        ctx.varlen_resource()
-    );  // currently common::write uses the same resource for building mirror and executing runtime
+    auto& wctx = ctx.write_context();
 
     // create record from input variables
 
@@ -181,7 +173,16 @@ operation_status write_create::process_record(abstract::task_context* context) {
             block_index(),
             ctx.transaction(),
             ctx.resource(),
-            ctx.varlen_resource()
+            ctx.varlen_resource(),
+            std::make_unique<wrt::write_context>(
+                *ctx.req_context(),
+                storage_name(),
+                core_->primary().key_meta(),
+                core_->primary().value_meta(),
+                core_->secondaries(),
+                *ctx.req_context()->database(),
+                ctx.varlen_resource()
+            )  // currently common::write uses the same resource for building mirror and executing runtime
         );
     }
     return (*this)(*p);

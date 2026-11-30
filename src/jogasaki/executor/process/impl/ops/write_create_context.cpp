@@ -15,6 +15,10 @@
  */
 #include "write_create_context.h"
 
+#include <utility>
+
+#include <jogasaki/executor/wrt/insert_new_record.h>
+
 #include "context_base.h"
 
 namespace jogasaki::executor::process::impl::ops {
@@ -24,22 +28,30 @@ write_create_context::write_create_context(
     variables_view variables,
     transaction_context* tx,
     context_base::memory_resource* resource,
-    context_base::memory_resource* varlen_resource
+    context_base::memory_resource* varlen_resource,
+    std::unique_ptr<wrt::write_context> write_context
 ) :
     context_base(ctx, variables, resource, varlen_resource),
-    tx_(tx)
+    tx_(tx),
+    write_context_(std::move(write_context))
 {}
+
+write_create_context::~write_create_context() = default;
 
 operator_kind write_create_context::kind() const noexcept {
     return operator_kind::write_create;
 }
 
 void write_create_context::release() {
-    //no-op
+    write_context_.reset();
 }
 
 transaction_context* write_create_context::transaction() const noexcept {
     return tx_;
+}
+
+wrt::write_context& write_create_context::write_context() noexcept {
+    return *write_context_;
 }
 
 }  // namespace jogasaki::executor::process::impl::ops

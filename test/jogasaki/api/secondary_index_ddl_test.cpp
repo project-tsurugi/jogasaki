@@ -72,6 +72,19 @@ public:
     void TearDown() override {
         db_teardown();
     }
+
+    [[nodiscard]] std::string index_binding_fragment(
+        std::string_view table_name,
+        std::string_view index_name
+    ) const {
+        auto index = get_impl(*db_).tables()->find_index(index_name);
+        if (!index || !index->definition_id()) {
+            return {};
+        }
+        return R"("source":{"kind":"relation","binding":{"kind":"index","definition_id":)" +
+               std::to_string(*index->definition_id()) + R"(,"table":")" + std::string{table_name} +
+               R"(","simple_name":")" + std::string{index_name} + R"(")";
+    }
 };
 
 using namespace std::string_view_literals;
@@ -94,10 +107,9 @@ TEST_F(secondary_index_ddl_test, basic) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
         // verify 1. find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2",)" + binding));
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -126,10 +138,9 @@ TEST_F(secondary_index_ddl_test, pkless_table) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
         // verify 1. find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2",)" + binding));
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -182,7 +193,7 @@ TEST_F(secondary_index_ddl_test, drop) {
     {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
-        // verify index is not used (using same string as below)
+        // verify the removed index is not used
         EXPECT_FALSE(contains(plan,
             R"("table":"T","simple_name":"I")"
         ));
@@ -199,10 +210,9 @@ TEST_F(secondary_index_ddl_test, drop) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
         // verify 1. find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2",)" + binding));
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -227,7 +237,7 @@ TEST_F(secondary_index_ddl_test, cascading_drop_secondary) {
     {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
-        // verify index is not used (using same string as below)
+        // verify the removed index is not used
         EXPECT_FALSE(contains(plan,
             R"("table":"T","simple_name":"I")"
         ));
@@ -244,10 +254,9 @@ TEST_F(secondary_index_ddl_test, cascading_drop_secondary) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
         // verify 1. find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2",)" + binding));
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -278,10 +287,9 @@ TEST_F(secondary_index_ddl_test, non_nullable_index_key) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1=10", plan);
         // verify 1. find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2",)" + binding));
     }
     {
         auto entries = utils::get_secondary_entries(

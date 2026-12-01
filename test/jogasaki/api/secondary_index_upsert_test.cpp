@@ -96,6 +96,20 @@ public:
     void TearDown() override {
         db_teardown();
     }
+
+    [[nodiscard]] std::string index_binding_fragment(
+        std::string_view table_name,
+        std::string_view index_name
+    ) const {
+        auto index = get_impl(*db_).tables()->find_index(index_name);
+        if (!index || !index->definition_id()) {
+            return {};
+        }
+        return R"("source":{"kind":"relation","binding":{"kind":"index","definition_id":)" +
+               std::to_string(*index->definition_id()) + R"(,"table":")" + std::string{table_name} +
+               R"(","simple_name":")" + std::string{index_name} + R"(")";
+    }
+
     std::shared_ptr<table> table_{};
 };
 
@@ -119,9 +133,9 @@ TEST_F(secondary_index_upsert_test, upsert_creates_new_entry_on_secondary_index)
         explain_statement("SELECT C0, C1, C2 FROM T WHERE C1 = 10 ORDER BY C0", plan);
         // verify the secondary index I is used. The operator can be find or scan depending on the compiler
         // (e.g. range scan is used for ORDER BY with index_feature::ties_ordered_by_primary_key)
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, binding));
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -151,9 +165,9 @@ TEST_F(secondary_index_upsert_test, upsert_updates_existing_entry_on_secondary_i
         explain_statement("SELECT C0, C1, C2 FROM T WHERE C1 = 10 ORDER BY C0", plan);
         // verify the secondary index I is used. The operator can be find or scan depending on the compiler
         // (e.g. range scan is used for ORDER BY with index_feature::ties_ordered_by_primary_key)
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, binding));
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -183,9 +197,9 @@ TEST_F(secondary_index_upsert_test, upsert_updates_existing_entry_on_secondary_i
         explain_statement("SELECT C0, C1, C2 FROM T WHERE C1 = 10 ORDER BY C0", plan);
         // verify the secondary index I is used. The operator can be find or scan depending on the compiler
         // (e.g. range scan is used for ORDER BY with index_feature::ties_ordered_by_primary_key)
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, binding));
     }
     {
         auto entries = utils::get_secondary_entries(

@@ -41,6 +41,7 @@
 #include <yugawara/variable/nullity.h>
 
 #include <jogasaki/accessor/text.h>
+#include <jogasaki/api/impl/database.h>
 #include <jogasaki/configuration.h>
 #include <jogasaki/executor/process/impl/variable_table_info.h>
 #include <jogasaki/meta/field_type.h>
@@ -68,6 +69,7 @@ using takatori::util::unsafe_downcast;
 using index = yugawara::storage::index;
 
 using kind = meta::field_type_kind;
+using api::impl::get_impl;
 
 class secondary_index_types_test :
     public ::testing::Test,
@@ -87,6 +89,19 @@ public:
 
     void TearDown() override {
         db_teardown();
+    }
+
+    [[nodiscard]] std::string index_binding_fragment(
+        std::string_view table_name,
+        std::string_view index_name
+    ) const {
+        auto index = get_impl(*db_).tables()->find_index(index_name);
+        if (!index || !index->definition_id()) {
+            return {};
+        }
+        return R"("source":{"kind":"relation","binding":{"kind":"index","definition_id":)" +
+               std::to_string(*index->definition_id()) + R"(,"table":")" + std::string{table_name} +
+               R"(","simple_name":")" + std::string{index_name} + R"(")";
     }
 };
 
@@ -125,10 +140,9 @@ TEST_F(secondary_index_types_test, find_by_char_column) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1='123  '", plan);
         // verify 1. find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"T","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("T", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2",)" + binding));
     }
 }
 
@@ -214,10 +228,9 @@ TEST_F(secondary_index_types_test, scan_by_char_column) {
         std::string plan{};
         explain_statement("SELECT * FROM CHARTAB WHERE C1='123  '", plan);
         // verify 1. scan op exists 2. with target index I_CHARTAB_C1
-        EXPECT_TRUE(contains(plan, R"({"kind":"scan","this":"@2")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"CHARTAB","simple_name":"I_CHARTAB_C1")"
-        ));
+        auto binding = index_binding_fragment("CHARTAB", "I_CHARTAB_C1");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(plan, R"({"kind":"scan","this":"@2",)" + binding));
     }
 }
 
@@ -244,10 +257,11 @@ TEST_F(secondary_index_types_test, join_find_by_char_column) {
         std::string plan{};
         explain_statement("SELECT T.C0, S.C0 FROM T, S WHERE T.C1=S.C1", plan);
         // verify 1. join_find op exists 2. with target index I
-        EXPECT_TRUE(contains(plan, R"({"kind":"join_find","this":"@5")"));
-        EXPECT_TRUE(contains(plan,
-            R"("table":"S","simple_name":"I")"
-        ));
+        auto binding = index_binding_fragment("S", "I");
+        ASSERT_FALSE(binding.empty());
+        EXPECT_TRUE(contains(
+            plan,
+            R"({"kind":"join_find","this":"@5","operator_kind":"inner",)" + binding));
     }
 }
 

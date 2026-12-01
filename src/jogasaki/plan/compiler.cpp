@@ -132,6 +132,7 @@
 #include <jogasaki/executor/process/impl/ops/emit.h>
 #include <jogasaki/executor/process/impl/ops/write_kind.h>
 #include <jogasaki/executor/process/io_exchange_map.h>
+#include <jogasaki/executor/process/process_preparation.h>
 #include <jogasaki/executor/process/processor_info.h>
 #include <jogasaki/executor/process/relation_io_map.h>
 #include <jogasaki/executor/process/step.h>
@@ -990,13 +991,12 @@ executor::process::step create(
     variable_table const* host_variables
 ) {
     auto& mirror = mirrors->at(std::addressof(process));
-    auto pinfo = std::make_shared<executor::process::processor_info>(
+    auto pinfo = executor::process::prepare_processor(
         const_cast<relation::graph_type&>(process.operators()),
         info,
         mirror.first,
         mirror.second,
-        host_variables
-    );
+        host_variables);
     pinfo->statement_reads_written_tables(mirrors->reads_written_tables());
 
     yugawara::binding::factory bindings{};
@@ -1010,10 +1010,8 @@ executor::process::step create(
     for(std::size_t i=0, n=offers.size(); i < n; ++i) {
         outputs[offers[i]] = i;
     }
-    return {
-        std::move(pinfo),
-        std::make_shared<executor::process::relation_io_map>(std::move(inputs), std::move(outputs))
-    };
+    return executor::process::prepare_process(std::move(pinfo),
+        std::make_shared<executor::process::relation_io_map>(std::move(inputs), std::move(outputs)));
 }
 
 executor::exchange::forward::step create(

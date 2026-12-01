@@ -533,7 +533,9 @@ TEST_F(remote_catalog_rpc_test, local_catalog_handler_serves_local_definitions) 
     for (auto const& table : message.table_list()) {
         if (table.table_name() != "LT") continue;
         found = true;
-        EXPECT_EQ(local->definition_id().has_value(), table.has_remote_definition_id());
+        EXPECT_EQ(
+            local->definition_id().has_value(),
+            table.remote_definition_id_presence_case() == wire::RemoteTable::kRemoteDefinitionId);
         if (local->definition_id()) EXPECT_EQ(*local->definition_id(), table.remote_definition_id());
         ASSERT_EQ(2, table.column_index_list_size());
         auto const& c1 = message.column_list(static_cast<int>(table.column_index_list(1)));

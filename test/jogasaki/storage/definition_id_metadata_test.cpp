@@ -35,34 +35,7 @@ using yugawara::variable::nullity;
 
 class definition_id_metadata_test : public ::testing::Test {};
 
-TEST_F(definition_id_metadata_test, omits_definition_ids_from_persistent_metadata) {
-    yugawara::storage::configurable_provider provider{};
-    auto table = provider.add_table({
-        std::optional<std::size_t>{101},
-        "T",
-        {{"K", type::int8(), nullity{false}}},
-    });
-    auto index = provider.add_index({
-        std::optional<std::size_t>{102},
-        table,
-        "T",
-        {table->columns()[0]},
-        {},
-        {yugawara::storage::index_feature::primary},
-    });
-
-    proto::metadata::storage::IndexDefinition metadata{};
-    ASSERT_FALSE(recovery::serialize_index(*index, metadata, utils::metadata_serializer_option{}));
-    EXPECT_EQ(
-        proto::metadata::storage::IndexDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
-        metadata.definition_id_optional_case());
-    ASSERT_TRUE(metadata.has_table_definition());
-    EXPECT_EQ(
-        proto::metadata::storage::TableDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
-        metadata.table_definition().definition_id_optional_case());
-}
-
-TEST_F(definition_id_metadata_test, replaces_definition_ids_from_persistent_metadata) {
+TEST_F(definition_id_metadata_test, ignores_input_definition_ids) {
     yugawara::storage::configurable_provider source{};
     auto table = source.add_table({
         std::optional<std::size_t>{101},

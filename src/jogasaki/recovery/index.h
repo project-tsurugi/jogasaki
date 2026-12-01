@@ -56,7 +56,6 @@ std::shared_ptr<error::error_info> deserialize_into_provider(
  * @param idx the index to serialize
  * @param out [out] the output serialized index definition
  * @param option the serialization option
- * @details table/index definition IDs are omitted because they are process-local and must not be persisted
  * @return an error_info if the serialization fails
  * Known error codes:
  *   error_code::unsupported_runtime_feature_exception if the default value data type is not supported

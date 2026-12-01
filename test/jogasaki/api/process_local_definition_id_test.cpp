@@ -19,15 +19,11 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <gtest/gtest.h>
 
 #include <jogasaki/api/impl/database.h>
-#include <jogasaki/executor/global.h>
-#include <jogasaki/kvs/database.h>
 #include <jogasaki/kvs/id.h>
-#include <jogasaki/proto/metadata/storage.pb.h>
 
 #include "api_test_base.h"
 
@@ -49,32 +45,6 @@ protected:
         return {*index->table().definition_id(), *index->definition_id()};
     }
 
-    void expect_no_persisted_definition_ids() {
-        std::vector<std::string> names{};
-        ASSERT_EQ(status::ok, global::db()->list_storages(names));
-        for (auto const& name : names) {
-            auto target = global::db()->get_storage(name);
-            ASSERT_TRUE(target);
-            sharksfin::StorageOptions options{};
-            ASSERT_EQ(status::ok, target->get_options(options));
-            if (options.payload().empty()) {
-                continue;
-            }
-            proto::metadata::storage::Storage metadata{};
-            ASSERT_TRUE(metadata.ParseFromString(std::string{options.payload()}));
-            if (!metadata.has_index()) {
-                continue;
-            }
-            EXPECT_EQ(
-                proto::metadata::storage::IndexDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
-                metadata.index().definition_id_optional_case());
-            if (metadata.index().has_table_definition()) {
-                EXPECT_EQ(
-                    proto::metadata::storage::TableDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
-                    metadata.index().table_definition().definition_id_optional_case());
-            }
-        }
-    }
 };
 
 TEST_F(process_local_definition_id_test, assigns_unique_ids_to_tables_and_indexes) {
@@ -99,7 +69,6 @@ TEST_F(process_local_definition_id_test, assigns_unique_ids_to_tables_and_indexe
         plan.find(
             R"("kind":"index","definition_id":)" + std::to_string(*secondary->definition_id()) +
             R"(,"table":"A","simple_name":"A_V")"));
-    expect_no_persisted_definition_ids();
 }
 
 TEST_F(process_local_definition_id_test, truncate_retains_definition_ids) {
@@ -115,7 +84,6 @@ TEST_F(process_local_definition_id_test, truncate_retains_definition_ids) {
     EXPECT_EQ(
         db_impl()->tables()->find_table("T").get(),
         std::addressof(db_impl()->tables()->find_index("T_V")->table()));
-    expect_no_persisted_definition_ids();
 }
 
 TEST_F(process_local_definition_id_test, drop_and_recreate_does_not_reuse_ids) {
@@ -130,17 +98,14 @@ TEST_F(process_local_definition_id_test, drop_and_recreate_does_not_reuse_ids) {
     EXPECT_NE(before[0], after[0]);
     EXPECT_NE(before[1], after[1]);
     ASSERT_EQ(status::ok, db_->destroy_statement(prepared));
-    expect_no_persisted_definition_ids();
 }
 
-TEST_F(process_local_definition_id_test, startup_assigns_ids_without_persisting_them) {
+TEST_F(process_local_definition_id_test, startup_assigns_ids) {
     if (kvs::implementation_id() == "memory") {
         GTEST_SKIP();
     }
     execute_statement("CREATE TABLE T(K BIGINT PRIMARY KEY, V BIGINT)");
     execute_statement("CREATE INDEX T_V ON T(V)");
-    expect_no_persisted_definition_ids();
-
     ASSERT_EQ(status::ok, db_->stop());
     ASSERT_EQ(status::ok, db_->start());
 
@@ -151,7 +116,6 @@ TEST_F(process_local_definition_id_test, startup_assigns_ids_without_persisting_
     ASSERT_TRUE(secondary->definition_id());
     EXPECT_EQ(primary[0], secondary->table().definition_id());
     EXPECT_NE(primary[1], *secondary->definition_id());
-    expect_no_persisted_definition_ids();
 }
 
 }  // namespace jogasaki::testing

@@ -90,10 +90,6 @@ std::shared_ptr<error::error_info> serialize_index(
     utils::storage_metadata_serializer ser{};
     try {
         ser.serialize(idx, out, option);
-        out.clear_definition_id_optional();
-        if (out.has_table_definition()) {
-            out.mutable_table_definition()->clear_definition_id_optional();
-        }
     } catch (utils::storage_metadata_exception const& e) {
         return create_error_from_exception(e);
     }

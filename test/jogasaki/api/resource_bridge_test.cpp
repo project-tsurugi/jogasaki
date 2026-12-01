@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -587,7 +588,7 @@ namespace {
 class configuration_log_capture final : public google::LogSink {
 public:
     void send(google::LogSeverity severity, char const*, char const*, int,
-              google::LogMessageTime const&, char const* message, std::size_t length) override {
+              std::tm const*, char const* message, std::size_t length) override {
         if (severity != google::GLOG_INFO) return;
         std::lock_guard lock{mutex_};
         messages_.append(message, length).append("\n");

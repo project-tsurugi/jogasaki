@@ -17,6 +17,7 @@
 #include "remote_server_channel_manager.h"
 #include "remote_server_configuration_validation.h"
 
+#include <algorithm>
 #include <mutex>
 #include <array>
 #include <unordered_set>
@@ -36,10 +37,10 @@ constexpr int max_message_size = 64 * 1024 * 1024;
 
 std::array<char, 129> channel_log_name(std::string_view input) noexcept {
     std::array<char, 129> result{};
-    std::size_t position{};
-    for (unsigned char ch : input.substr(0, result.size() - 1)) {
-        result[position++] = ch >= 0x21 && ch <= 0x7e ? static_cast<char>(ch) : '_';
-    }
+    auto name = input.substr(0, result.size() - 1);
+    std::transform(name.begin(), name.end(), result.begin(), [](unsigned char ch) {
+        return ch >= 0x21 && ch <= 0x7e ? static_cast<char>(ch) : '_';
+    });
     return result;
 }
 

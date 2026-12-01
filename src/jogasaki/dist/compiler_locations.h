@@ -32,12 +32,24 @@ public:
             infos_.emplace(id, yugawara::remote::location_info{id, symbols_->of(id).name});
         }
     }
-    yugawara::remote::location_info const& of(location_id_type id) const override { return infos_.at(id); }
-    location_id_set_type const& available_location_ids() const override { return symbols_->available_location_ids(); }
-    location_id_set_type find(yugawara::storage::table const& v) const override { return symbols_->find(v); }
-    location_id_set_type find(yugawara::function::declaration const& v) const override { return symbols_->find(v); }
-    location_id_set_type find(yugawara::aggregate::declaration const& v) const override { return symbols_->find(v); }
-    location_id_set_type find(yugawara::variable::declaration const& v) const override { return symbols_->find(v); }
+    [[nodiscard]] yugawara::remote::location_info const& of(location_id_type id) const override {
+        return infos_.at(id);
+    }
+    [[nodiscard]] location_id_set_type const& available_location_ids() const override {
+        return symbols_->available_location_ids();
+    }
+    [[nodiscard]] location_id_set_type find(yugawara::storage::table const& v) const override {
+        return symbols_->find(v);
+    }
+    [[nodiscard]] location_id_set_type find(yugawara::function::declaration const& v) const override {
+        return symbols_->find(v);
+    }
+    [[nodiscard]] location_id_set_type find(yugawara::aggregate::declaration const& v) const override {
+        return symbols_->find(v);
+    }
+    [[nodiscard]] location_id_set_type find(yugawara::variable::declaration const& v) const override {
+        return symbols_->find(v);
+    }
 private:
     std::shared_ptr<symbol_locations const> symbols_;
     std::map<location_id_type, yugawara::remote::location_info> infos_{};
@@ -47,12 +59,14 @@ private:
 class compiler_operation_locations final : public operation_locations {
 public:
     compiler_operation_locations(yugawara::remote::operation_location_query const& query,
-                                 symbol_locations const& symbols) : query_(query), symbols_(symbols) {}
-    location_id_set_type find(takatori::plan::step const& step) const override { return query_.find(step); }
-    std::string location_name(location_id_type id) const override { return symbols_.of(id).name; }
+                                 symbol_locations const& symbols) : query_(&query), symbols_(&symbols) {}
+    [[nodiscard]] location_id_set_type find(takatori::plan::step const& step) const override {
+        return query_->find(step);
+    }
+    [[nodiscard]] std::string location_name(location_id_type id) const override { return symbols_->of(id).name; }
 private:
-    yugawara::remote::operation_location_query const& query_;
-    symbol_locations const& symbols_;
+    yugawara::remote::operation_location_query const* query_;
+    symbol_locations const* symbols_;
 };
 
 /** @brief Enables only the Phase-1 operations supported by Portable IR (L3-04). */

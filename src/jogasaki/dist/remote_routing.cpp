@@ -60,7 +60,7 @@ remote_execution_server_selection select_remote_execution_server(
         if (!dispatch_allowed) {
             return {{}, "Remote query execution is not available in this execution context."};
         }
-        return {*captured, {}};
+        return {captured, {}};
     }
     if (has_remote_source(info.relations(), context.remote_catalogs().get())) {
         return {{}, dispatch_allowed

@@ -105,6 +105,23 @@ std::size_t flow::check_empty_input_and_calculate_partitions() {
     return empty_input_from_shuffle_ ? 1 : step_->partitions();
 }
 
+// Sets the error information and returns an empty sequence if the remote process task cannot be created.
+static sequence_view<std::shared_ptr<model::task>> create_remote_process_tasks(
+    request_context& context,
+    process::step& target,
+    processor_info const& info,
+    std::string const& server,
+    std::vector<std::shared_ptr<model::task>>& tasks
+) {
+    try {
+        tasks.emplace_back(dist::make_remote_process_task(context, target, info, server));
+        return tasks;
+    } catch (std::exception const& e) {
+        error::set_error_info(context, create_error_info(error_code::sql_execution_exception, e.what(), status::err_unsupported));
+        return {};
+    }
+}
+
 sequence_view<std::shared_ptr<model::task>> flow::create_tasks() {
     auto selected = dist::select_remote_execution_server(*context_, *info_);
     if (!selected.error.empty()) {
@@ -113,13 +130,7 @@ sequence_view<std::shared_ptr<model::task>> flow::create_tasks() {
         return {};
     }
     if (selected.server) {
-        try {
-            tasks_.emplace_back(dist::make_remote_process_task(*context_, *step_, *info_, *selected.server));
-            return tasks_;
-        } catch (std::exception const& e) {
-            error::set_error_info(*context_, create_error_info(error_code::sql_execution_exception, e.what(), status::err_unsupported));
-            return {};
-        }
+        return create_remote_process_tasks(*context_, *step_, *info_, *selected.server, tasks_);
     }
     std::shared_ptr<impl::processor> proc{};
     try {

@@ -1486,7 +1486,8 @@ status database::recover_index_metadata(  //NOLINT(readability-function-cognitiv
     return status::ok;
 }
 
-status database::recover_metadata() {
+// Metadata recovery deliberately keeps declaration repair and definition-ID migration in their durable order.
+status database::recover_metadata() {  // NOLINT(readability-function-cognitive-complexity)
     std::vector<std::string> names{};
     if(auto res = kvs_db_->list_storages(names); res != status::ok) {
         return res;

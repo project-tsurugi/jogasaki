@@ -48,7 +48,7 @@ public:
         std::chrono::system_clock::time_point deadline,
         remote_catalog_information& result,
         std::string& diagnostic,
-        std::shared_ptr<error::error_info>* failure = nullptr) override;
+        std::shared_ptr<error::error_info>* failure) override;
 };
 
 }  // namespace jogasaki::dist

@@ -17,6 +17,7 @@
 
 #include <charconv>
 
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <queue>
@@ -160,8 +161,9 @@ template <class T> [[nodiscard]] static bool add_unique(std::unordered_set<T>& v
     }
     return {};
 }
-
-std::optional<std::string> validate_remote_scalar_expressions(remote_execution_block const& block, bool* unsupported) {
+// Checks run in index order and determine both the first error and whether it is unsupported; keep them together.
+std::optional<std::string> validate_remote_scalar_expressions(  // NOLINT(readability-function-cognitive-complexity)
+    remote_execution_block const& block, bool* unsupported) {
     if (unsupported) *unsupported = false;
     if (block.scalar_expressions.size() > remote_scalar_expression_limit) {
         return "too many scalar expressions";
@@ -516,7 +518,8 @@ private:
         return {};
     }
 
-    std::optional<std::string> validate_operators() {
+    // The connection graph checks are order dependent and determine which plan error is reported first.
+    std::optional<std::string> validate_operators() {  // NOLINT(readability-function-cognitive-complexity)
         // Build the single chain from connection IDs, never from operator IDs or array positions.
         std::unordered_set<std::uint64_t> producers{};
         std::unordered_map<std::uint64_t, std::size_t> consumers{};
@@ -612,7 +615,20 @@ std::optional<std::string> validate_remote_execution_block(
     return {};
 }
 
-static std::optional<std::string> decode_operator(dqproto::Operator const& op, remote_operator& target, bool& unsupported) {
+// Only the canonical decimal form is accepted, so one definition ID has one wire representation.
+[[nodiscard]] static std::optional<std::uint64_t> parse_definition_id(std::string_view identity) {
+    std::uint64_t value{};
+    auto const* last = std::next(identity.data(), static_cast<std::ptrdiff_t>(identity.size()));
+    auto [end, error] = std::from_chars(identity.data(), last, value);
+    if (error != std::errc{} || end != last || identity != std::to_string(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// Keep field decoding in wire order so the first reported decode error remains stable.
+static std::optional<std::string> decode_operator(  // NOLINT(readability-function-cognitive-complexity)
+    dqproto::Operator const& op, remote_operator& target, bool& unsupported) {
     auto kind = decode(op.kind());
     if (!kind) {
         unsupported = op.kind() != dqproto::OPERATOR_KIND_UNSPECIFIED;
@@ -638,10 +654,8 @@ static std::optional<std::string> decode_operator(dqproto::Operator const& op, r
         decoded_source.index_name = op.source().storage().index_name();
         auto const& identity = op.source().storage().remote_definition_id();
         if (!identity.empty()) {
-            std::uint64_t value{};
-            auto [end, error] = std::from_chars(identity.data(), identity.data() + identity.size(), value);
-            if (error != std::errc{} || end != identity.data() + identity.size() ||
-                identity != std::to_string(value)) {
+            auto value = parse_definition_id(identity);
+            if (!value) {
                 return "invalid remote storage definition ID";
             }
             decoded_source.definition_id = value;

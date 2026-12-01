@@ -637,7 +637,9 @@ status remote_catalog_manager::create(remote_catalog_reference const& reference,
     return create(reference, channel_manager, diagnostic);
 }
 
-status remote_catalog_manager::create(remote_catalog_reference const& reference,
+// Reservation, remote fetch, validation, and publication form one ordered state transition.
+status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive-complexity)
+                                      remote_catalog_reference const& reference,
                                       remote_server_channel_manager const& channel_manager, std::string& diagnostic,
                                       std::shared_ptr<error::error_info>* failure) {
     diagnostic.clear();

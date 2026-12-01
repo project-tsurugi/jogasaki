@@ -37,6 +37,8 @@ namespace jogasaki::recovery {
  * @param src the source configurable provider that the index definition depends on
  * @param out [out] the target configurable provider to extract the index definition into
  * @param overwrite whether to overwrite the objects in the target configurable provider
+ * @details table/index definition IDs in @p idef are ignored. The resulting declarations receive
+ * process-local IDs. Each declaration published through this function receives a new ID.
  * @return an error_info if the deserialization fails
  * Known error codes:
      * error_code::target_already_exists_exception, if the deserialized object already exists (and `overwrite` is false)
@@ -54,6 +56,7 @@ std::shared_ptr<error::error_info> deserialize_into_provider(
  * @param idx the index to serialize
  * @param out [out] the output serialized index definition
  * @param option the serialization option
+ * @details table/index definition IDs are omitted because they are process-local and must not be persisted
  * @return an error_info if the serialization fails
  * Known error codes:
  *   error_code::unsupported_runtime_feature_exception if the default value data type is not supported

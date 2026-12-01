@@ -618,8 +618,9 @@ std::optional<std::string> validate_remote_execution_block(
 // Only the canonical decimal form is accepted, so one definition ID has one wire representation.
 [[nodiscard]] static std::optional<std::uint64_t> parse_definition_id(std::string_view identity) {
     std::uint64_t value{};
-    auto const* last = std::next(identity.data(), static_cast<std::ptrdiff_t>(identity.size()));
-    auto [end, error] = std::from_chars(identity.data(), last, value);
+    auto const* first = identity.data();
+    auto const* last = std::next(first, static_cast<std::ptrdiff_t>(identity.size()));
+    auto [end, error] = std::from_chars(first, last, value);
     if (error != std::errc{} || end != last || identity != std::to_string(value)) {
         return std::nullopt;
     }

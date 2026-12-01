@@ -30,7 +30,8 @@ std::shared_ptr<error::error_info> assign_process_local_definition_ids(
     proto::metadata::storage::IndexDefinition& definition
 ) {
     auto& generator = storage::process_definition_id_generator();
-    auto assign = [&](auto* target) -> bool {
+    auto assign_next_definition_id = [&generator](auto* target) -> bool {
+        // next() returns empty after the nonzero ID space is exhausted, preventing wraparound and reuse.
         if (auto id = generator.next()) {
             target->set_definition_id(*id);
             return true;
@@ -40,7 +41,7 @@ std::shared_ptr<error::error_info> assign_process_local_definition_ids(
 
     if (definition.has_table_definition()) {
         auto* table = definition.mutable_table_definition();
-        if (!assign(table)) {
+        if (!assign_next_definition_id(table)) {
             return create_error_info(
                 error_code::sql_limit_reached_exception,
                 "table/index definition ID space is exhausted",
@@ -48,7 +49,7 @@ std::shared_ptr<error::error_info> assign_process_local_definition_ids(
         }
     }
 
-    if (!assign(std::addressof(definition))) {
+    if (!assign_next_definition_id(std::addressof(definition))) {
         return create_error_info(
             error_code::sql_limit_reached_exception,
             "table/index definition ID space is exhausted",

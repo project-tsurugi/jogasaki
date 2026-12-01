@@ -19,6 +19,7 @@
 #include <vector>
 #include <gtest/gtest.h>
 
+#include <jogasaki/api/impl/database.h>
 #include <jogasaki/configuration.h>
 #include <jogasaki/meta/field_type_kind.h>
 #include <jogasaki/mock/basic_record.h>
@@ -31,6 +32,7 @@ using namespace jogasaki;
 using namespace jogasaki::mock;
 
 using kind = meta::field_type_kind;
+using api::impl::get_impl;
 
 /**
  * @brief tests on the combination of the columns composing a secondary index
@@ -76,8 +78,14 @@ bool secondary_index_combination_test::uses_secondary(
 ) {
     std::string plan{};
     explain_statement(query, plan);
-    return contains(plan, R"("kind":"index","definition_id":)") &&
-           contains(plan, R"("table":"T","simple_name":")" + std::string{index_name} + R"(")");
+    auto index = get_impl(*db_).tables()->find_index(index_name);
+    if (!index || !index->definition_id()) {
+        return false;
+    }
+    return contains(
+        plan,
+        R"("kind":"index","definition_id":)" + std::to_string(*index->definition_id()) +
+            R"(,"table":"T","simple_name":")" + std::string{index_name} + R"(")");
 }
 
 TEST_F(secondary_index_combination_test, index_on_primary_key_column) {

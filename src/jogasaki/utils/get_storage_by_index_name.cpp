@@ -23,23 +23,23 @@
 #include <takatori/util/string_builder.h>
 
 #include <jogasaki/executor/global.h>
-#include <jogasaki/kvs/database.h>
-#include <jogasaki/kvs/storage.h>
+#include <jogasaki/sos/adapter/adapter.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/utils/fail.h>
 
 namespace jogasaki::utils {
 
-std::unique_ptr<kvs::storage> get_storage_by_index_name(std::string_view index_name) {
+std::unique_ptr<sos::adapter::storage> get_storage_by_index_name(std::string_view index_name) {
     auto& smgr = *global::storage_manager();
     std::optional<std::string> storage_key = smgr.get_storage_key(index_name);
     if (! storage_key) {
         return nullptr;
     }
-    return global::db()->get_storage(*storage_key);
+    return sos::adapter::get_storage(*storage_key);
 }
 
-std::unique_ptr<kvs::storage> get_existing_storage_by_index_name(std::string_view index_name) {
+std::unique_ptr<sos::adapter::storage> get_existing_storage_by_index_name(std::string_view index_name) {
     using takatori::util::string_builder;
     auto ret = get_storage_by_index_name(index_name);
     if (! ret) {

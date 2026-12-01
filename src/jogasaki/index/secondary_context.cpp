@@ -19,11 +19,12 @@
 
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/storage.h>
 
 namespace jogasaki::index {
 
 secondary_context::secondary_context(
-    std::unique_ptr<kvs::storage> stg,
+    std::unique_ptr<sos::adapter::storage> stg,
     request_context* rctx
 ) :
     stg_(std::move(stg)),

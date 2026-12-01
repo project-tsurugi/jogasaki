@@ -29,6 +29,7 @@
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/storage.h>
 
 namespace jogasaki::index {
 
@@ -52,7 +53,7 @@ public:
      * @brief create new object
      */
     primary_context(
-        std::unique_ptr<kvs::storage> stg,
+        std::unique_ptr<sos::adapter::storage> stg,
         maybe_shared_ptr<meta::record_meta> key_meta,
         maybe_shared_ptr<meta::record_meta> value_meta,
         request_context* rctx
@@ -87,7 +88,7 @@ public:
 
 private:
 
-    std::unique_ptr<kvs::storage> stg_{};
+    std::unique_ptr<sos::adapter::storage> stg_{};
     data::aligned_buffer key_buf_{};  // internal buffer used from primary_target
     data::aligned_buffer value_buf_{};  // internal buffer used from primary_target
     data::small_record_store extracted_key_store_{};

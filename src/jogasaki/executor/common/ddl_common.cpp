@@ -31,12 +31,12 @@
 #include <jogasaki/executor/sequence/exception.h>
 #include <jogasaki/executor/sequence/manager.h>
 #include <jogasaki/executor/sequence/metadata_store.h>
-#include <jogasaki/kvs/database.h>
 #include <jogasaki/kvs/transaction.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/recovery/storage_options.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/status.h>
 #include <jogasaki/storage/storage_list.h>
 #include <jogasaki/storage/storage_manager.h>
@@ -237,7 +237,7 @@ bool create_primary_storage(
 
     sharksfin::StorageOptions options{};
     options.payload(std::move(storage));
-    if(auto stg = context.database()->create_storage(
+    if(auto stg = sos::adapter::create_storage(
            (opt.has_value() ? opt.value() : primary_idx.simple_name()), options); ! stg) {
         set_error_context(
             context,
@@ -306,7 +306,7 @@ bool create_secondary_storage(
 
     sharksfin::StorageOptions options{};
     options.payload(std::move(storage));
-    if(auto stg = context.database()->create_storage(
+    if(auto stg = sos::adapter::create_storage(
            (opt.has_value() ? opt.value() : sec_idx.simple_name()), options); ! stg) {
         VLOG_LP(log_warning) << "storage " << sec_idx.simple_name() << " already exists ";
         set_error_context(

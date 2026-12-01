@@ -24,6 +24,7 @@
 #include <jogasaki/dist/uniform_key_distribution.h>
 #include <jogasaki/kvs/id.h>
 #include <jogasaki/kvs_test_utils.h>
+#include <jogasaki/request_context.h>
 #include <jogasaki/utils/binary_printer.h>
 #include <jogasaki/utils/create_tx.h>
 #include <jogasaki/utils/get_storage_by_index_name.h>
@@ -66,9 +67,11 @@ TEST_F(uniform_distribution_test, basic) {
     auto tx = utils::create_transaction(*db_);
     auto tctx = get_transaction_context(*tx);
 
+    request_context rctx{};
     uniform_key_distribution dist{
         *stg,
-        *tctx->object()
+        *tctx->object(),
+        rctx
     };
     std::string hi{};
     std::string lo{};
@@ -92,9 +95,11 @@ TEST_F(uniform_distribution_test, complex_primary_key) {
     auto tx = utils::create_transaction(*db_);
     auto tctx = get_transaction_context(*tx);
 
+    request_context rctx{};
     uniform_key_distribution dist{
         *stg,
-        *tctx->object()
+        *tctx->object(),
+        rctx
     };
     std::string hi{};
     std::string lo{};
@@ -200,9 +205,11 @@ TEST_F(uniform_distribution_test, compute_pivots) {
     auto tx = utils::create_transaction(*db_);
     auto tctx = get_transaction_context(*tx);
 
+    request_context rctx{};
     uniform_key_distribution dist{
         *stg,
-        *tctx->object()
+        *tctx->object(),
+        rctx
     };
     std::string hi{};
     std::string lo{};

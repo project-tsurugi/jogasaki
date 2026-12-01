@@ -301,6 +301,7 @@ status scan::open(scan_context& ctx) {  //NOLINT(readability-make-member-functio
     // the scan range (begin and end) is in the order of the index key also for the reverse scan
     options.reverse_ = reverse_;
     if(auto res = stg.content_scan(
+            *ctx.req_context(),
             tx,
             begin.key(),
             begin.endpointkind(),

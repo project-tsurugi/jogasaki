@@ -22,11 +22,12 @@
 #include <jogasaki/data/small_record_store.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/storage.h>
 
 namespace jogasaki::index {
 
 primary_context::primary_context(
-    std::unique_ptr<kvs::storage> stg,
+    std::unique_ptr<sos::adapter::storage> stg,
     maybe_shared_ptr<meta::record_meta> key_meta,
     maybe_shared_ptr<meta::record_meta> value_meta,
     request_context* rctx

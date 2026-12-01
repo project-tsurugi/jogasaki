@@ -26,6 +26,7 @@
 #include <jogasaki/kvs/iterator.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/transaction.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/transaction_context.h>
 
 #include "context_base.h"
@@ -64,8 +65,8 @@ public:
     index_join_context(
         class abstract::task_context* ctx,
         variables_view variables,
-        std::unique_ptr<kvs::storage> primary_stg,
-        std::unique_ptr<kvs::storage> secondary_stg,
+        std::unique_ptr<sos::adapter::storage> primary_stg,
+        std::unique_ptr<sos::adapter::storage> secondary_stg,
         transaction_context* tx,
         std::unique_ptr<details::matcher<MatchInfo>> matcher,
         memory_resource* resource,
@@ -94,8 +95,8 @@ public:
     }
 
 private:
-    std::unique_ptr<kvs::storage> primary_stg_{};
-    std::unique_ptr<kvs::storage> secondary_stg_{};
+    std::unique_ptr<sos::adapter::storage> primary_stg_{};
+    std::unique_ptr<sos::adapter::storage> secondary_stg_{};
     transaction_context* tx_{};
     std::unique_ptr<details::matcher<MatchInfo>> matcher_{};
     kvs::transaction* strand_{};

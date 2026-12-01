@@ -47,6 +47,8 @@
 #include <jogasaki/kvs/iterator.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
+#include <jogasaki/sos/adapter/iterator.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/handle_encode_errors.h>
@@ -149,8 +151,8 @@ public:
         expr::evaluator_context& ectx,
         request_context& ctx,
         variables_view variables,
-        kvs::storage& primary_stg,
-        kvs::storage* secondary_stg,
+        sos::adapter::storage& primary_stg,
+        sos::adapter::storage* secondary_stg,
         kvs::transaction& tx,
         memory_resource* resource = nullptr
     ) {
@@ -172,7 +174,7 @@ public:
         std::string_view value{};
 
         if (! use_secondary_) {
-            auto res = primary_stg.content_get(tx, key, value);
+            auto res = primary_stg.content_get(ctx, tx, key, value);
             status_ = res;
             if (res != status::ok) {
                 utils::modify_concurrent_operation_status(*ctx.transaction(), res, false);
@@ -196,6 +198,7 @@ public:
         }
         // handle secondary index
         if(auto res = secondary_stg->content_scan(
+               ctx,
                tx,
                key,
                kvs::end_point_kind::prefixed_inclusive,
@@ -234,8 +237,8 @@ public:
         expr::evaluator_context& ectx,
         request_context& ctx,
         variables_view variables,
-        kvs::storage& primary_stg,
-        kvs::storage* secondary_stg,
+        sos::adapter::storage& primary_stg,
+        sos::adapter::storage* secondary_stg,
         kvs::transaction& tx,
         memory_resource* resource = nullptr
     ) {
@@ -262,7 +265,7 @@ public:
         std::string_view e{static_cast<char*>(buf2_.data()), end_len};
 
         auto& stg = use_secondary_ ? *secondary_stg : primary_stg;
-        if(auto res = stg.content_scan(tx,
+        if(auto res = stg.content_scan(ctx, tx,
                 b, begin_kind_actual,
                 e, end_kind_actual,
                 it_
@@ -366,10 +369,10 @@ private:
     index_field_mapper field_mapper_{};
 
     accessor::record_ref output_ref_{};
-    kvs::storage* primary_storage_{};
+    sos::adapter::storage* primary_storage_{};
     kvs::transaction* tx_{};
     matcher::memory_resource* resource_{};
-    std::unique_ptr<kvs::iterator> it_{};
+    std::unique_ptr<sos::adapter::iterator> it_{};
 };
 
 }  // namespace jogasaki::executor::process::impl::ops::details

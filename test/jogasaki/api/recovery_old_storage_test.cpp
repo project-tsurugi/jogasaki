@@ -49,6 +49,7 @@
 #include <jogasaki/meta/field_type_kind.h>
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/recovery/storage_options.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/storage/maintenance_storage.h>
 #include <jogasaki/storage/storage_manager.h>
@@ -96,11 +97,14 @@ public:
     void TearDown() override {
         db_teardown();
     }
-    bool has_storage_key(kvs::storage& s);
+    // Storage is kvs::storage (system table) or sos::adapter::storage (table or index)
+    template <class Storage>
+    bool has_storage_key(Storage& s);
 };
 
 // copied from create_drop_test
-bool recovery_old_storage_test::has_storage_key(kvs::storage& s) {
+template <class Storage>
+bool recovery_old_storage_test::has_storage_key(Storage& s) {
     sharksfin::StorageOptions options{};
     EXPECT_EQ(status::ok, s.get_options(options));
 

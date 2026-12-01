@@ -29,7 +29,9 @@
 #include <jogasaki/executor/common/graph.h>
 #include <jogasaki/executor/tables.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/request_context.h>
 #include <jogasaki/scheduler/dag_controller.h>
+#include <jogasaki/sos/adapter/iterator.h>
 #include <jogasaki/utils/get_storage_by_index_name.h>
 #include <jogasaki/utils/storage_data.h>
 
@@ -84,11 +86,12 @@ void concurrent_op_test::test_content_scan_err(
 ) {
     auto index = utils::get_storage_by_index_name(index_name);
 
-    std::unique_ptr<kvs::iterator> it{};
+    std::unique_ptr<sos::adapter::iterator> it{};
     std::string buf{};
     auto tctx = api::get_transaction_context(tx);
+    request_context rctx{};
     if(status::ok !=
-       index->content_scan(*tctx->object(), buf, kvs::end_point_kind::unbound, buf, kvs::end_point_kind::unbound, it)) {
+       index->content_scan(rctx, *tctx->object(), buf, kvs::end_point_kind::unbound, buf, kvs::end_point_kind::unbound, it)) {
         fail();
     };
     std::size_t cnt = 0;

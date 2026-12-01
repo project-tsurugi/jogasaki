@@ -27,6 +27,8 @@
 #include <jogasaki/executor/process/step.h>
 #include <jogasaki/kvs/iterator.h>
 #include <jogasaki/kvs/storage.h>
+#include <jogasaki/sos/adapter/iterator.h>
+#include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/lazy_checkpoint_holder.h>
 
@@ -51,8 +53,8 @@ public:
     scan_context(
         class abstract::task_context* ctx,
         variables_view variables,
-        std::unique_ptr<kvs::storage> stg,
-        std::unique_ptr<kvs::storage> secondary_stg,
+        std::unique_ptr<sos::adapter::storage> stg,
+        std::unique_ptr<sos::adapter::storage> secondary_stg,
         transaction_context* tx,
         impl::scan_range const* range,
         memory_resource* resource,
@@ -73,10 +75,10 @@ public:
 
     [[nodiscard]] kvs::transaction* strand() const noexcept;
 private:
-    std::unique_ptr<kvs::storage> stg_{};
-    std::unique_ptr<kvs::storage> secondary_stg_{};
+    std::unique_ptr<sos::adapter::storage> stg_{};
+    std::unique_ptr<sos::adapter::storage> secondary_stg_{};
     transaction_context* tx_{};
-    std::unique_ptr<kvs::iterator> it_{};
+    std::unique_ptr<sos::adapter::iterator> it_{};
     std::size_t yield_count_{};
     std::size_t record_count_{};
     impl::scan_range const* range_{};

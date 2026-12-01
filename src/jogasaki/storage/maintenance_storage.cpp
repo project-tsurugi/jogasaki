@@ -27,6 +27,7 @@
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/proto/metadata/storage.pb.h>
 #include <jogasaki/recovery/storage_options.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/status.h>
 #include <jogasaki/storage/maintenance_storage.h>
 #include <jogasaki/storage/storage_manager.h>
@@ -67,7 +68,7 @@ std::vector<std::string> maintenance_storage(std::atomic_bool const* stop_reques
         if (stop_requested != nullptr && stop_requested->load()) {
             break;
         }
-        auto stg = global::db()->get_storage(ctrl->derived_storage_key());
+        auto stg = sos::adapter::get_storage(ctrl->derived_storage_key());
         if (stg) {
             auto res = stg->delete_storage();
             if (res != status::ok && res != status::not_found) {

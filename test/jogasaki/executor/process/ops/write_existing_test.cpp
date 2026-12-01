@@ -61,6 +61,7 @@
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/operator_test_utils.h>
+#include <jogasaki/sos/adapter/kvs_storage.h>
 #include <jogasaki/status.h>
 #include <jogasaki/test_root.h>
 #include <jogasaki/test_utils.h>
@@ -307,7 +308,7 @@ TEST_F(write_existing_test , simple_update) {
     put( *db_, i1_->simple_name(), create_record<kind::int4>(20), create_record<kind::float8, kind::int8>(2.0, 200));
 
     auto tx = wrap(db_->create_transaction());
-    auto stg = db_->get_storage(i1_->simple_name());
+    auto stg = std::make_unique<sos::adapter::kvs_storage>(db_->get_storage(i1_->simple_name()));
     lifo_paged_memory_resource resource{&global::page_pool()};
     lifo_paged_memory_resource varlen_resource{&global::page_pool()};
 
@@ -361,7 +362,7 @@ TEST_F(write_existing_test , nullable_columns) {
     put( *db_, i1nullable_->simple_name(), create_nullable_record<kind::int4>(20), create_nullable_record<kind::float8, kind::int8>(2.0, 200));
 
     auto tx = wrap(db_->create_transaction());
-    auto stg = db_->get_storage(i1nullable_->simple_name());
+    auto stg = std::make_unique<sos::adapter::kvs_storage>(db_->get_storage(i1nullable_->simple_name()));
     lifo_paged_memory_resource resource{&global::page_pool()};
     lifo_paged_memory_resource varlen_resource{&global::page_pool()};
 
@@ -416,7 +417,7 @@ TEST_F(write_existing_test , update_multi_columns) {
     put( *db_, i1_->simple_name(), create_record<kind::int4>(20), create_record<kind::float8, kind::int8>(2.0, 200));
 
     auto tx = wrap(db_->create_transaction());
-    auto stg = db_->get_storage(i1_->simple_name());
+    auto stg = std::make_unique<sos::adapter::kvs_storage>(db_->get_storage(i1_->simple_name()));
     lifo_paged_memory_resource resource{&global::page_pool()};
     lifo_paged_memory_resource varlen_resource{&global::page_pool()};
 
@@ -477,13 +478,13 @@ TEST_F(write_existing_test , update_secondary) {
     }
 
     auto tx = wrap(db_->create_transaction());
-    auto stg = db_->get_storage(i100_->simple_name());
+    auto stg = std::make_unique<sos::adapter::kvs_storage>(db_->get_storage(i100_->simple_name()));
     lifo_paged_memory_resource resource{&global::page_pool()};
     lifo_paged_memory_resource varlen_resource{&global::page_pool()};
 
     std::vector<jogasaki::index::secondary_context> secondaries{};
     secondaries.emplace_back(
-        db_->get_storage(i100_secondary_->simple_name()),
+        std::make_unique<sos::adapter::kvs_storage>(db_->get_storage(i100_secondary_->simple_name())),
         nullptr
     );
 

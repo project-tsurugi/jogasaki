@@ -436,6 +436,9 @@ static bool process_sql_config(std::shared_ptr<jogasaki::configuration>& ret, ta
     if (auto v = jogasaki_config->get<bool>("dev_enable_truncate")) {
         ret->enable_truncate(v.value());
     }
+    if (auto v = jogasaki_config->get<bool>("dev_enable_partitioned_table")) {
+        ret->enable_partitioned_table(v.value());
+    }
     if (auto v = jogasaki_config->get<bool>("dev_enable_scan_limit")) {
         ret->enable_scan_limit(v.value());
     }

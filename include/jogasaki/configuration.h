@@ -606,6 +606,17 @@ public:
     }
 
     /**
+     * @brief whether to accept the partitioned table statements (CREATE TABLE ... PARTITION BY, DROP PARTITION)
+     */
+    [[nodiscard]] bool enable_partitioned_table() const noexcept {
+        return enable_partitioned_table_;
+    }
+
+    void enable_partitioned_table(bool arg) noexcept {
+        enable_partitioned_table_ = arg;
+    }
+
+    /**
      * @brief whether the scan operator honors the row count of the scan (runtime_feature::scan_limit)
      */
     [[nodiscard]] bool enable_scan_limit() const noexcept {
@@ -899,6 +910,7 @@ public:
         print_non_default(secure);
         print_non_default(enable_disjunction_range_hinting);
         print_non_default(enable_truncate);
+        print_non_default(enable_partitioned_table);
         print_non_default(enable_scan_limit);
         print_non_default(enable_early_stop);
         print_non_default(enable_ordered_scan);
@@ -993,6 +1005,7 @@ private:
     std::vector<bool> secure_values_{false};
     bool enable_disjunction_range_hinting_ = true;
     bool enable_truncate_ = true;
+    bool enable_partitioned_table_ = false;
     bool enable_scan_limit_ = true;
     bool enable_early_stop_ = true;
     bool enable_ordered_scan_ = true;

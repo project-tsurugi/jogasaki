@@ -747,6 +747,17 @@ static status compile_analysis(
         yugawara::restricted_feature::statement_drop_foreign_catalog,
     };
 
+    // Reject partitioned table DDL unless it is enabled, including text-only EXPLAIN.
+    // The runtime support is not complete yet, and CREATE TABLE ... PARTITION BY silently creates a non-partitioned
+    // table.
+    if(! cfg || ! cfg->enable_partitioned_table()) {
+        c_options.restricted_features() += {
+            yugawara::restricted_feature::statement_create_table_partition,
+            yugawara::restricted_feature::statement_create_table_virtual_column,
+            yugawara::restricted_feature::statement_drop_partition,
+        };
+    }
+
     // restricted features - jogasaki does not implement yet
     if(! ctx.option().explain_by_text_only()) {
         c_options.restricted_features() += {

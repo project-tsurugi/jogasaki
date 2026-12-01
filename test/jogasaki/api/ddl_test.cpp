@@ -139,6 +139,55 @@ TEST_F(ddl_test, foreign_catalog_ddl_is_restricted) {
     }
 }
 
+TEST_F(ddl_test, partitioned_table_ddl_is_restricted) {
+    // DROP PARTITION is also restricted, but it is not tested here because no partitioned table can be created
+    // and it fails in the analysis for non-partitioned tables before the restriction is checked.
+    for (bool text_only_explain : {false, true}) {
+        SCOPED_TRACE(text_only_explain);
+        plan::compile_option option{};
+        option.explain_by_text_only(text_only_explain);
+        for (auto sql : {
+                 "CREATE TABLE p (a INT, b DATE, PRIMARY KEY(a, b)) PARTITION BY RANGE (a)",
+                 "CREATE TABLE p (a INT, b DATE, PRIMARY KEY(a, b)) PARTITION BY RANGE (a, EXTRACT(YEAR FROM b) AS y)",
+             }) {
+            SCOPED_TRACE(sql);
+            api::statement_handle prepared{};
+            std::unordered_map<std::string, api::field_type_kind> variables{};
+            std::shared_ptr<error::error_info> error{};
+            EXPECT_EQ(status::err_compiler_error,
+                get_impl(*db_).prepare(sql, variables, prepared, error, option));
+            ASSERT_TRUE(error);
+            EXPECT_EQ(error_code::unsupported_compiler_feature_exception, error->code());
+        }
+    }
+}
+
+TEST_F(ddl_test, partitioned_table_ddl_is_accepted_if_enabled) {
+    db_teardown();
+    auto cfg = std::make_shared<configuration>();
+    cfg->enable_partitioned_table(true);
+    db_setup(cfg);
+    for (bool text_only_explain : {false, true}) {
+        SCOPED_TRACE(text_only_explain);
+        plan::compile_option option{};
+        option.explain_by_text_only(text_only_explain);
+        for (auto sql : {
+                 "CREATE TABLE p (a INT, b DATE, PRIMARY KEY(a, b)) PARTITION BY RANGE (a)",
+                 "CREATE TABLE p (a INT, b DATE, PRIMARY KEY(a, b)) PARTITION BY RANGE (a, EXTRACT(YEAR FROM b) AS y)",
+             }) {
+            SCOPED_TRACE(sql);
+            api::statement_handle prepared{};
+            std::unordered_map<std::string, api::field_type_kind> variables{};
+            std::shared_ptr<error::error_info> error{};
+            EXPECT_EQ(status::ok, get_impl(*db_).prepare(sql, variables, prepared, error, option));
+            EXPECT_FALSE(error) << *error;
+            if(prepared) {
+                db_->destroy_statement(prepared);
+            }
+        }
+    }
+}
+
 TEST_F(ddl_test, catalog_and_server_remain_available_as_identifiers) {
     execute_statement("CREATE TABLE catalog (server BIGINT PRIMARY KEY)");
     execute_statement("INSERT INTO catalog VALUES (1)");

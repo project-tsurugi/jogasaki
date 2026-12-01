@@ -228,6 +228,7 @@ static void dump_public_configurations(configuration const& cfg) {
     LOGCFG << "(dev_enable_maintenance_thread) " << cfg.enable_maintenance_thread() << " : whether to start the maintenance background thread";
     LOGCFG << "(dev_maintenance_interval_ms) " << cfg.maintenance_interval_ms() << " : interval (ms) between maintenance thread activations";
     LOGCFG << "(dev_enable_truncate) " << cfg.enable_truncate() << " : whether to enable TRUNCATE TABLE statement";
+    LOGCFG << "(dev_enable_partitioned_table) " << cfg.enable_partitioned_table() << " : whether to enable partitioned table statements (CREATE TABLE ... PARTITION BY, DROP PARTITION)";
     LOGCFG << "(dev_enable_scan_limit) " << cfg.enable_scan_limit() << " : whether the scan operator honors the row count given by the compiler";
     LOGCFG << "(dev_enable_early_stop) " << cfg.enable_early_stop() << " : whether the forward exchange with row count stops its upstream early when it receives the records of the count";
     LOGCFG << "(dev_enable_ordered_scan) " << cfg.enable_ordered_scan() << " : whether the scan operator outputs records in the order of its direction given by the compiler";

@@ -381,7 +381,8 @@ TEST(remote_execution_block_test, creates_ordered_operator_and_value_graph) {
     EXPECT_EQ(3, decoded.version());
     ASSERT_TRUE(!decoded.operators(0).source().storage().remote_definition_id().empty());
     EXPECT_EQ("1257", decoded.operators(0).source().storage().remote_definition_id());
-    ASSERT_TRUE(decoded.operators(0).source().columns(0).has_column_index());
+    ASSERT_EQ(tateyama::grpc::proto::SourceColumn::kColumnIndex,
+        decoded.operators(0).source().columns(0).column_index_presence_case());
     EXPECT_EQ(0U, decoded.operators(0).source().columns(0).column_index());
     ASSERT_EQ(4, decoded.operators_size());
     EXPECT_EQ(tateyama::grpc::proto::OPERATOR_KIND_SCAN, decoded.operators(0).kind());

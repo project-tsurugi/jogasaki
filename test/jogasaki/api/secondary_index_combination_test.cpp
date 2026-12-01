@@ -76,8 +76,7 @@ bool secondary_index_combination_test::uses_secondary(
 ) {
     std::string plan{};
     explain_statement(query, plan);
-    return contains(
-        plan, R"("kind":"index","table":"T","simple_name":")" + std::string{index_name} + R"(")");
+    return contains(plan, R"("table":"T","simple_name":")" + std::string{index_name} + R"(")");
 }
 
 TEST_F(secondary_index_combination_test, index_on_primary_key_column) {

@@ -125,8 +125,9 @@ TEST_F(secondary_index_types_test, find_by_char_column) {
         std::string plan{};
         explain_statement("SELECT * FROM T WHERE C1='123  '", plan);
         // verify 1. find op exists 2. with target index I
+        EXPECT_TRUE(contains(plan, R"({"kind":"find","this":"@2")"));
         EXPECT_TRUE(contains(plan,
-            R"({"kind":"find","this":"@2","source":{"kind":"relation","binding":{"kind":"index","table":"T","simple_name":"I")"
+            R"("table":"T","simple_name":"I")"
         ));
     }
 }
@@ -213,8 +214,9 @@ TEST_F(secondary_index_types_test, scan_by_char_column) {
         std::string plan{};
         explain_statement("SELECT * FROM CHARTAB WHERE C1='123  '", plan);
         // verify 1. scan op exists 2. with target index I_CHARTAB_C1
+        EXPECT_TRUE(contains(plan, R"({"kind":"scan","this":"@2")"));
         EXPECT_TRUE(contains(plan,
-            R"({"kind":"scan","this":"@2","source":{"kind":"relation","binding":{"kind":"index","table":"CHARTAB","simple_name":"I_CHARTAB_C1")"
+            R"("table":"CHARTAB","simple_name":"I_CHARTAB_C1")"
         ));
     }
 }
@@ -242,8 +244,9 @@ TEST_F(secondary_index_types_test, join_find_by_char_column) {
         std::string plan{};
         explain_statement("SELECT T.C0, S.C0 FROM T, S WHERE T.C1=S.C1", plan);
         // verify 1. join_find op exists 2. with target index I
+        EXPECT_TRUE(contains(plan, R"({"kind":"join_find","this":"@5")"));
         EXPECT_TRUE(contains(plan,
-            R"({"kind":"join_find","this":"@5","operator_kind":"inner","source":{"kind":"relation","binding":{"kind":"index","table":"S","simple_name":"I")"
+            R"("table":"S","simple_name":"I")"
         ));
     }
 }

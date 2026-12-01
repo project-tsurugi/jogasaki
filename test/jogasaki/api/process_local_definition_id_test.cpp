@@ -91,6 +91,14 @@ TEST_F(process_local_definition_id_test, assigns_unique_ids_to_tables_and_indexe
     EXPECT_EQ(a[0], secondary->table().definition_id());
     EXPECT_EQ(db_impl()->tables()->find_table("A").get(), std::addressof(secondary->table()));
     EXPECT_EQ(5, (std::set<std::uint64_t>{a[0], a[1], b[0], b[1], *secondary->definition_id()}).size());
+
+    std::string plan{};
+    explain_statement("SELECT K FROM A WHERE V = 'x'", plan);
+    EXPECT_NE(
+        std::string::npos,
+        plan.find(
+            R"("kind":"index","definition_id":)" + std::to_string(*secondary->definition_id()) +
+            R"(,"table":"A","simple_name":"A_V")"));
     expect_no_persisted_definition_ids();
 }
 

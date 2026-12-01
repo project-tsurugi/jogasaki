@@ -394,7 +394,9 @@ TEST(remote_catalog_codec_test, missing_definition_id_preserves_absence) {
     wire::RemoteCatalog message{};
     ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
     ASSERT_EQ(1, message.table_list_size());
-    EXPECT_FALSE(message.table_list(0).has_remote_definition_id());
+    EXPECT_NE(
+        wire::RemoteTable::kRemoteDefinitionId,
+        message.table_list(0).remote_definition_id_presence_case());
     EXPECT_EQ(0, message.index_list_size());
 }
 
@@ -413,8 +415,12 @@ TEST(remote_catalog_codec_test, table_and_index_ids_distinguish_zero_from_absenc
         ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
         ASSERT_EQ(1, message.table_list_size());
         ASSERT_EQ(1, message.index_list_size());
-        EXPECT_EQ(id.has_value(), message.table_list(0).has_remote_definition_id());
-        EXPECT_EQ(id.has_value(), message.index_list(0).has_remote_definition_id());
+        EXPECT_EQ(
+            id.has_value(),
+            message.table_list(0).remote_definition_id_presence_case() == wire::RemoteTable::kRemoteDefinitionId);
+        EXPECT_EQ(
+            id.has_value(),
+            message.index_list(0).remote_definition_id_presence_case() == wire::RemoteIndex::kRemoteDefinitionId);
         wire::RemoteCatalog received{};
         ASSERT_TRUE(received.ParseFromString(message.SerializeAsString()));
         remote_catalog_information decoded{};

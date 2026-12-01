@@ -38,10 +38,8 @@ std::shared_ptr<error::error_info> assign_process_local_definition_ids(
         return false;
     };
 
-    definition.clear_definition_id_optional();
     if (definition.has_table_definition()) {
         auto* table = definition.mutable_table_definition();
-        table->clear_definition_id_optional();
         if (!assign(table)) {
             return create_error_info(
                 error_code::sql_limit_reached_exception,

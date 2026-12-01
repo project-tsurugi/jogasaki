@@ -100,6 +100,11 @@ public:
     using create_transaction_callback_error_info = std::function<void(transaction_handle, status, std::shared_ptr<api::error_info>)>;
 
     database();
+    ~database() override;
+    database(database const& other) = delete;
+    database& operator=(database const& other) = delete;
+    database(database&& other) noexcept = delete;
+    database& operator=(database&& other) noexcept = delete;
 
     /**
      * @brief create new object with new kvs instance (sharksfin)

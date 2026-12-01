@@ -80,7 +80,7 @@ bool bridge::setup(framework::environment& env) {
     remote_enabled_ = false;
     try {
         auto remote = env.configuration()->get_section("distributed_query_remote");
-        remote_enabled_ = remote && remote->get<bool>("enabled").value_or(false);
+        remote_enabled_ = remote != nullptr && remote->get<bool>("enabled").value_or(false);
     } catch (std::exception const& e) {
         LOG_LP(ERROR) << "invalid configuration - distributed_query_remote.enabled: " << e.what();
         return false;
@@ -622,6 +622,19 @@ static bool process_grpc_server_config(std::shared_ptr<jogasaki::configuration>&
     return contents;
 }
 
+// A scalar default applies to every server; an explicitly supplied list must match its count.
+template <class T, class Client>
+static void expand_scalar_default(
+    std::vector<T>& values,
+    Client const& configured_client,
+    char const* key,
+    std::size_t count) {
+    if (configured_client && !configured_client->template get_optional<std::string>(key) && values.size() == 1) {
+        T const default_value = values.front();
+        values.assign(count, default_value);
+    }
+}
+
 static bool process_distributed_query_client_config(
     std::shared_ptr<jogasaki::configuration>& ret,
     tateyama::api::configuration::whole& cfg)
@@ -650,11 +663,7 @@ static bool process_distributed_query_client_config(
 
     auto const configured_client = cfg.get_ptree().get_child_optional("distributed_query_client");
     auto secure_values = section->get_vector<bool>("secure", "|").value_or(std::vector<bool>(names->size(), false));
-    // A scalar default applies to every server; an explicitly supplied list must match its count.
-    if (configured_client && !configured_client->get_optional<std::string>("secure") && secure_values.size() == 1) {
-        bool const default_secure = secure_values.front();
-        secure_values.assign(names->size(), default_secure);
-    }
+    expand_scalar_default(secure_values, configured_client, "secure", names->size());
     if (secure_values.size() != names->size()) {
         LOG_LP(ERROR) << "invalid configuration - distributed_query_client.secure count mismatch";
         return false;
@@ -662,10 +671,7 @@ static bool process_distributed_query_client_config(
 
     auto root_cert_values = section->get_vector<std::string>("root_cert", "|")
         .value_or(std::vector<std::string>(names->size(), "grpc_default"));
-    if (configured_client && !configured_client->get_optional<std::string>("root_cert") && root_cert_values.size() == 1) {
-        auto const default_root_cert = root_cert_values.front();
-        root_cert_values.assign(names->size(), default_root_cert);
-    }
+    expand_scalar_default(root_cert_values, configured_client, "root_cert", names->size());
     if (root_cert_values.size() != names->size()) {
         LOG_LP(ERROR) << "invalid configuration - distributed_query_client.root_cert count mismatch";
         return false;

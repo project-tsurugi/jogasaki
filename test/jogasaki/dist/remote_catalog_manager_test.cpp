@@ -58,7 +58,7 @@ public:
     remote_catalog_information info{};
     std::function<void()> before_fetch{};
     status fetch(remote_catalog_reference const&, std::shared_ptr<grpc::Channel> const&,
-        std::chrono::system_clock::time_point deadline, remote_catalog_information& out, std::string&, std::shared_ptr<error::error_info>* = nullptr) override {
+        std::chrono::system_clock::time_point deadline, remote_catalog_information& out, std::string&, std::shared_ptr<error::error_info>*) override {
         ++calls;
         EXPECT_GT(deadline, std::chrono::system_clock::now());
         if (before_fetch) before_fetch();

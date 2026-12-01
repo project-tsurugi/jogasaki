@@ -314,7 +314,8 @@ public:
         return index;
     }
 
-    [[nodiscard]] bool create_offer_payload(relation::step::offer const& offer, remote_operator& op) {
+    // Output mapping checks are ordered to keep the first reported mismatch stable.
+    [[nodiscard]] bool create_offer_payload(relation::step::offer const& offer, remote_operator& op) {  // NOLINT(readability-function-cognitive-complexity)
         auto external = yugawara::binding::extract_if<yugawara::binding::external_relation_info>(offer.destination());
         auto external_relation_id = external ? static_cast<std::uint64_t>(external->relation_id()) : 0;
         if (external && external->columns().size() != offer.columns().size()) {
@@ -336,7 +337,7 @@ public:
                 return false;
             }
             destinations.emplace_back(mapping.destination());
-            if (result_order_ && std::find(result_order_->begin(), result_order_->end(), mapping.destination()) == result_order_->end()) {
+            if (result_order_ != nullptr && std::find(result_order_->begin(), result_order_->end(), mapping.destination()) == result_order_->end()) {
                 fail(status::err_invalid_argument, "unresolved output column order");
                 return false;
             }
@@ -491,6 +492,13 @@ template <class Source>
     }
 }
 
+[[nodiscard]] static bool has_incomplete_source(remote_operator const& op) {
+    return op.source && (!op.source->definition_id ||
+        std::any_of(op.source->columns.begin(), op.source->columns.end(), [](auto const& column) {
+            return !column.column_index || column.type_payload.empty();
+        }));
+}
+
 std::optional<remote_execution_block> create_remote_execution_block(relation::graph_type const& graph,
                                                                     yugawara::compiled_info const* compiled_info,
                                                                     meta::record_meta const* result_meta,
@@ -501,8 +509,10 @@ std::optional<remote_execution_block> create_remote_execution_block(relation::gr
     remote_execution_block_generation_error diagnostic{};
     if (error) *error = {};
     auto failure = [&](status code, std::string message) -> std::optional<remote_execution_block> {
-        if (error) *error = diagnostic.code == status::ok
-            ? remote_execution_block_generation_error{code, std::move(message)} : diagnostic;
+        if (error) {
+            *error = diagnostic.code == status::ok
+                ? remote_execution_block_generation_error{code, std::move(message)} : diagnostic;
+        }
         return {};
     };
     if (!is_remote_process_execution_block_shape(graph)) {
@@ -526,10 +536,7 @@ std::optional<remote_execution_block> create_remote_execution_block(relation::gr
             if (!create_operator_payload(*current, op, context) || context.failed()) {
                 return failure(status::err_unsupported, "unsupported remote expression, type, or operator");
             }
-            if (op.source && (!op.source->definition_id ||
-                std::any_of(op.source->columns.begin(), op.source->columns.end(), [](auto const& column) {
-                    return !column.column_index || column.type_payload.empty();
-                }))) {
+            if (has_incomplete_source(op)) {
                 return failure(status::err_invalid_argument, "missing storage definition identity, column position, or type");
             }
             block.operators.emplace_back(std::move(op));

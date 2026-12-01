@@ -15,6 +15,8 @@
  */
 #include "remote_server_configuration_validation.h"
 
+#include <algorithm>
+#include <array>
 #include <arpa/inet.h>
 #include <charconv>
 #include <functional>
@@ -34,7 +36,7 @@ std::string_view remote_server_uri_scheme(std::string_view uri) noexcept {
 }
 
 bool valid_remote_server_uri(std::string_view uri, bool secure) noexcept {
-    if (uri.find('\0') != std::string_view::npos) return false;
+    if (std::find(uri.begin(), uri.end(), '\0') != uri.end()) return false;
     constexpr std::string_view unix_prefix{"unix://"};
     if (uri.substr(0, unix_prefix.size()) == unix_prefix) {
         auto path = uri.substr(unix_prefix.size());
@@ -52,10 +54,10 @@ bool valid_remote_server_uri(std::string_view uri, bool secure) noexcept {
         auto host = target.substr(1, end - 1);
         // The literal is bounded by the maximum IPv6 text representation; no allocation is required.
         if (host.empty() || host.size() >= INET6_ADDRSTRLEN) return false;
-        char text[INET6_ADDRSTRLEN]{};
-        host.copy(text, host.size());
+        std::array<char, INET6_ADDRSTRLEN> text{};
+        host.copy(text.data(), host.size());
         in6_addr address{};
-        if (::inet_pton(AF_INET6, text, &address) != 1) return false;
+        if (::inet_pton(AF_INET6, text.data(), &address) != 1) return false;
         port = target.substr(end + 2);
     } else {
         auto colon = target.find(':');

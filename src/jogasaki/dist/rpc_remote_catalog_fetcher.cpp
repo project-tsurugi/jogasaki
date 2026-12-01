@@ -43,7 +43,9 @@ namespace wire = ::tateyama::grpc::proto;
     return "catalog-" + reference.catalog_name + "-" + std::to_string(++sequence);
 }
 
-status rpc_remote_catalog_fetcher::fetch(remote_catalog_reference const& reference,
+// The RPC lifecycle and its SQL-error mapping must preserve their current diagnostic order.
+status rpc_remote_catalog_fetcher::fetch(  // NOLINT(readability-function-cognitive-complexity)
+                                         remote_catalog_reference const& reference,
                                          std::shared_ptr<grpc::Channel> const& channel,
                                          std::chrono::system_clock::time_point deadline,
                                          remote_catalog_information& result, std::string& diagnostic,

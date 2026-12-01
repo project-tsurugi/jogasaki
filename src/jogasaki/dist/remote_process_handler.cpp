@@ -128,7 +128,6 @@ namespace {
 
 namespace scalar = takatori::scalar;
 namespace type = takatori::type;
-namespace value = takatori::value;
 namespace dq = tateyama::grpc::distributed_query;
 using remote_error = dq::remote_process_error_kind;
 
@@ -704,7 +703,9 @@ dq::remote_process_result remote_process_handler::execute_stream(std::string_vie
     return execute_impl(payload, is_cancelled, sink);
 }
 
-dq::remote_process_result remote_process_handler::execute_impl(std::string_view payload,
+// Decode, validation, transaction setup, and result streaming intentionally share one ordered failure path.
+dq::remote_process_result remote_process_handler::execute_impl(  // NOLINT(readability-function-cognitive-complexity)
+                                                               std::string_view payload,
                                                                cancellation_check const& is_cancelled,
                                                                result_sink const& sink,
                                                                record_sink const& records) {

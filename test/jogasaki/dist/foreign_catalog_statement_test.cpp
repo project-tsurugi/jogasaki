@@ -52,7 +52,7 @@ public:
     std::shared_ptr<error::error_info> remote_failure{};
     status fetch(dist::remote_catalog_reference const&, std::shared_ptr<grpc::Channel> const&,
         std::chrono::system_clock::time_point, dist::remote_catalog_information& out,
-        std::string& diagnostic, std::shared_ptr<error::error_info>* failure = nullptr) override {
+        std::string& diagnostic, std::shared_ptr<error::error_info>* failure) override {
         if (failure) *failure = remote_failure;
         ++calls;
         if (before_fetch) before_fetch();

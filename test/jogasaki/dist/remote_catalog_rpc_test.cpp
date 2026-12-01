@@ -633,7 +633,7 @@ TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_
     std::string diagnostic{};
     ASSERT_EQ(status::ok, fetcher.fetch({"empty", "worker"},
         db_impl()->remote_server_channels().find_channel("worker"),
-        std::chrono::system_clock::now() + std::chrono::seconds(5), result, diagnostic)) << diagnostic;
+        std::chrono::system_clock::now() + std::chrono::seconds(5), result, diagnostic, nullptr)) << diagnostic;
     EXPECT_TRUE(result.schemas.empty());
     EXPECT_TRUE(result.tables.empty());
     EXPECT_TRUE(result.columns.empty());
@@ -663,7 +663,7 @@ TEST_F(remote_catalog_rpc_test, rpc_preserves_the_described_catalog_contract) {
     dist::remote_catalog_reference reference{"remote_source", "worker"};
     ASSERT_EQ(status::ok, dist::describe_remote_catalog(*source, expected, diagnostic)) << diagnostic;
     ASSERT_EQ(status::ok, rpc.fetch(reference, db_impl()->remote_server_channels().find_channel("worker"),
-        std::chrono::system_clock::now() + std::chrono::seconds(5), actual, diagnostic)) << diagnostic;
+        std::chrono::system_clock::now() + std::chrono::seconds(5), actual, diagnostic, nullptr)) << diagnostic;
     ASSERT_EQ(1, actual.schemas.size()); ASSERT_EQ(1, expected.schemas.size());
     EXPECT_EQ(expected.schemas[0].name, actual.schemas[0].name);
     EXPECT_EQ(expected.schemas[0].tables, actual.schemas[0].tables);
@@ -719,7 +719,7 @@ TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry
     unchanged.schemas.push_back({"previous", {}, {}});
     EXPECT_EQ(status::err_time_out, fetcher.fetch({"retry", "worker"},
         db_impl()->remote_server_channels().find_channel("worker"),
-        std::chrono::system_clock::now() + std::chrono::milliseconds{500}, unchanged, diagnostic));
+        std::chrono::system_clock::now() + std::chrono::milliseconds{500}, unchanged, diagnostic, nullptr));
     ASSERT_EQ(1U, unchanged.schemas.size());
     EXPECT_EQ("previous", unchanged.schemas.front().name);
     EXPECT_NE(status::ok, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic));

@@ -61,6 +61,50 @@ namespace jogasaki::utils {
 using takatori::util::string_builder;
 using takatori::util::throw_exception;
 
+std::string index_source_fragment(
+    api::impl::database const& db,
+    std::string_view table_name,
+    std::string_view index_name
+) {
+    auto index = db.tables()->find_index(index_name);
+    if (!index) {
+        throw_exception(std::invalid_argument{
+            string_builder{} << "index not found: " << index_name << string_builder::to_string
+        });
+    }
+    if (!index->definition_id()) {
+        throw_exception(std::invalid_argument{
+            string_builder{} << "index has no definition ID: " << index_name << string_builder::to_string
+        });
+    }
+    return R"("source":{"kind":"relation","binding":{"kind":"index","definition_id":)" +
+           std::to_string(*index->definition_id()) + R"(,"table":")" + std::string{table_name} +
+           R"(","simple_name":")" + std::string{index_name} + R"(")";
+}
+
+std::string index_operator_fragment(
+    api::impl::database const& db,
+    index_operator_kind kind,
+    std::string_view operator_id,
+    std::string_view table_name,
+    std::string_view index_name
+) {
+    std::string result{};
+    switch (kind) {
+        case index_operator_kind::find:
+            result = R"({"kind":"find","this":")" + std::string{operator_id} + R"(",)";
+            break;
+        case index_operator_kind::scan:
+            result = R"({"kind":"scan","this":")" + std::string{operator_id} + R"(",)";
+            break;
+        case index_operator_kind::join_find_inner:
+            result = R"({"kind":"join_find","this":")" + std::string{operator_id} +
+                     R"(","operator_kind":"inner",)";
+            break;
+    }
+    return result + index_source_fragment(db, table_name, index_name);
+}
+
 std::vector<yugawara::storage::index::key> keys(
     std::shared_ptr<yugawara::storage::table const> t,
     std::initializer_list<std::size_t> key_indices
@@ -224,4 +268,3 @@ std::vector<std::pair<mock::basic_record, mock::basic_record>> get_secondary_ent
     }
 }
 }
-

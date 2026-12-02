@@ -15,6 +15,8 @@
  */
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -66,6 +68,15 @@ struct metadata_serializer_option {
 
     // optional override for the delete_reserved flag
     std::optional<bool> delete_reserved_{};  //NOLINT
+};
+
+/**
+ * @brief deserializer option
+ */
+struct metadata_deserializer_option {
+
+    // optional source of process-local table/index definition IDs
+    std::function<std::optional<std::uint64_t>()> definition_id_assigner_{};  //NOLINT
 };
 
 /**
@@ -135,7 +146,8 @@ public:
         std::string_view src,
         yugawara::storage::configurable_provider const& in,
         yugawara::storage::configurable_provider& out,
-        bool overwrite = false
+        bool overwrite = false,
+        metadata_deserializer_option const& option = metadata_deserializer_option{}
     );
 
     /**
@@ -153,9 +165,9 @@ public:
         proto::metadata::storage::IndexDefinition const& idef,
         yugawara::storage::configurable_provider const& in,
         yugawara::storage::configurable_provider& out,
-        bool overwrite = false
+        bool overwrite = false,
+        metadata_deserializer_option const& option = metadata_deserializer_option{}
     );
 };
 
 }
-

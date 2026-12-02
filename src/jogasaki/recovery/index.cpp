@@ -24,56 +24,19 @@
 
 namespace jogasaki::recovery {
 
-namespace {
-
-std::shared_ptr<error::error_info> assign_process_local_definition_ids(
-    proto::metadata::storage::IndexDefinition& definition
-) {
-    auto& generator = storage::process_definition_id_generator();
-    auto assign_next_definition_id = [&generator](auto* target) -> bool {
-        // next() returns empty after the nonzero ID space is exhausted, preventing wraparound and reuse.
-        if (auto id = generator.next()) {
-            target->set_definition_id(*id);
-            return true;
-        }
-        return false;
-    };
-
-    if (definition.has_table_definition()) {
-        auto* table = definition.mutable_table_definition();
-        if (!assign_next_definition_id(table)) {
-            return create_error_info(
-                error_code::sql_limit_reached_exception,
-                "table/index definition ID space is exhausted",
-                status::err_resource_limit_reached);
-        }
-    }
-
-    if (!assign_next_definition_id(std::addressof(definition))) {
-        return create_error_info(
-            error_code::sql_limit_reached_exception,
-            "table/index definition ID space is exhausted",
-            status::err_resource_limit_reached);
-    }
-    return {};
-}
-
-}  // namespace
-
 std::shared_ptr<error::error_info> deserialize_into_provider(
     proto::metadata::storage::IndexDefinition const& idef,
     yugawara::storage::configurable_provider const& src,
     yugawara::storage::configurable_provider& out,
     bool overwrite
 ) {
-    proto::metadata::storage::IndexDefinition runtime_definition{};
-    runtime_definition.CopyFrom(idef);
-    if (auto error = assign_process_local_definition_ids(runtime_definition)) {
-        return error;
-    }
     utils::storage_metadata_serializer ser{};
     try {
-        ser.deserialize(runtime_definition, src, out, overwrite);
+        utils::metadata_deserializer_option option{};
+        option.definition_id_assigner_ = [] {
+            return storage::process_definition_id_generator().next();
+        };
+        ser.deserialize(idef, src, out, overwrite, option);
     } catch(utils::storage_metadata_exception const& e) {
         return create_error_from_exception(e);
     }

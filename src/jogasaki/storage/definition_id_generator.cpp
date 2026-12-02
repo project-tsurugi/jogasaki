@@ -24,17 +24,13 @@ definition_id_generator::definition_id_generator(value_type first) noexcept :
 {}
 
 std::optional<definition_id_generator::value_type> definition_id_generator::next() noexcept {
-    auto candidate = next_.load(std::memory_order_relaxed);
+    auto candidate = next_.load();
     for (;;) {
         if (candidate == 0) {
             return {};
         }
         auto successor = candidate == std::numeric_limits<value_type>::max() ? 0 : candidate + 1;
-        if (next_.compare_exchange_weak(
-                candidate,
-                successor,
-                std::memory_order_relaxed,
-                std::memory_order_relaxed)) {
+        if (next_.compare_exchange_weak(candidate, successor)) {
             return candidate;
         }
     }

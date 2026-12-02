@@ -67,4 +67,47 @@ TEST_F(definition_id_metadata_test, ignores_input_definition_ids) {
     EXPECT_NE(restored_index->table().definition_id(), restored_index->definition_id());
 }
 
+TEST_F(definition_id_metadata_test, omits_process_local_definition_ids_from_persistent_metadata) {
+    yugawara::storage::configurable_provider source{};
+    auto table = source.add_table({
+        std::optional<std::size_t>{101},
+        "T",
+        {{"K", type::int8(), nullity{false}}},
+    });
+    auto index = source.add_index({
+        std::optional<std::size_t>{102},
+        table,
+        "T",
+        {table->columns()[0]},
+        {},
+        {yugawara::storage::index_feature::primary},
+    });
+
+    utils::storage_metadata_serializer serializer{};
+    proto::metadata::storage::IndexDefinition metadata{};
+    metadata.set_definition_id(201);
+    metadata.mutable_table_definition()->set_definition_id(202);
+    ASSERT_NO_THROW(serializer.serialize(*index, metadata));
+    EXPECT_EQ(
+        proto::metadata::storage::IndexDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
+        metadata.definition_id_optional_case());
+    ASSERT_TRUE(metadata.has_table_definition());
+    EXPECT_EQ(
+        proto::metadata::storage::TableDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
+        metadata.table_definition().definition_id_optional_case());
+
+    auto secondary = source.add_index({
+        std::optional<std::size_t>{103},
+        table,
+        "I",
+        {table->columns()[0]},
+    });
+    metadata.Clear();
+    metadata.set_definition_id(203);
+    ASSERT_NO_THROW(serializer.serialize(*secondary, metadata));
+    EXPECT_EQ(
+        proto::metadata::storage::IndexDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
+        metadata.definition_id_optional_case());
+}
+
 }  // namespace jogasaki::storage

@@ -285,9 +285,8 @@ static void serialize_table(
     proto::metadata::storage::TableDefinition& tbl,
     metadata_serializer_option const& option = metadata_serializer_option{}
 ) {
-    if(t.definition_id().has_value()) {
-        tbl.set_definition_id(*t.definition_id());
-    }
+    // Table and index definition IDs are process-local and must not be persisted.
+    tbl.clear_definition_id_optional();
     tbl.mutable_name()->mutable_element_name()->assign(t.simple_name());
     tbl.mutable_description()->assign(t.description());
     auto* cols = tbl.mutable_columns();
@@ -334,9 +333,8 @@ static void serialize_index(
     proto::metadata::storage::IndexDefinition& idef,
     metadata_serializer_option const& option
 ) {
-    if(idx.definition_id().has_value()) {
-        idef.set_definition_id(*idx.definition_id());
-    }
+    // Table and index definition IDs are process-local and must not be persisted.
+    idef.clear_definition_id_optional();
     auto* name = idef.mutable_name();
     name->mutable_element_name()->assign(idx.simple_name());
     idef.mutable_description()->assign(idx.description());
@@ -738,7 +736,8 @@ void storage_metadata_serializer::deserialize(
     std::string_view src,
     yugawara::storage::configurable_provider const& in,
     yugawara::storage::configurable_provider& out,
-    bool overwrite
+    bool overwrite,
+    metadata_deserializer_option const& option
 ) {
     proto::metadata::storage::IndexDefinition idef{};
     if (! idef.ParseFromArray(src.data(), static_cast<int>(src.size()))) {
@@ -748,22 +747,52 @@ void storage_metadata_serializer::deserialize(
             "storage metadata deserialize: parse error",
         });
     }
-    deserialize(idef, in, out, overwrite);
+    deserialize(idef, in, out, overwrite, option);
+}
+
+static void assign_process_local_definition_ids(
+    proto::metadata::storage::IndexDefinition& definition,
+    metadata_deserializer_option const& option
+) {
+    if (! option.definition_id_assigner_) {
+        return;
+    }
+    auto assign = [&](auto* target) {
+        if (auto id = option.definition_id_assigner_()) {
+            target->set_definition_id(*id);
+            return;
+        }
+        throw_exception(storage_metadata_exception{
+            status::err_resource_limit_reached,
+            error_code::sql_limit_reached_exception,
+            "table/index definition ID space is exhausted",
+        });
+    };
+    // Assign fresh process-local IDs instead of retaining values from persistent metadata.
+    if (definition.has_table_definition()) {
+        assign(definition.mutable_table_definition());
+    }
+    assign(std::addressof(definition));
 }
 
 void storage_metadata_serializer::deserialize(
     proto::metadata::storage::IndexDefinition const& idef,
     yugawara::storage::configurable_provider const& in,
     yugawara::storage::configurable_provider& out,
-    bool overwrite
+    bool overwrite,
+    metadata_deserializer_option const& option
 ) {
-    if(idef.has_table_definition()) {
+    proto::metadata::storage::IndexDefinition runtime_definition{};
+    runtime_definition.CopyFrom(idef);
+    assign_process_local_definition_ids(runtime_definition, option);
+
+    if(runtime_definition.has_table_definition()) {
         // primary index
-        auto& tdef = idef.table_definition();
+        auto& tdef = runtime_definition.table_definition();
         std::shared_ptr<yugawara::storage::table> tbl{};
         deserialize_table(tdef, tbl, out, overwrite);
         std::shared_ptr<yugawara::storage::index> idx{};
-        deserialize_index(idef, tbl, idx);
+        deserialize_index(runtime_definition, tbl, idx);
         try {
             out.add_index(idx, overwrite);
         } catch (std::invalid_argument& e) {
@@ -777,17 +806,17 @@ void storage_metadata_serializer::deserialize(
         return;
     }
     // secondary index
-    if(! idef.has_table_reference()) {
+    if(! runtime_definition.has_table_reference()) {
         throw_exception(storage_metadata_exception{
             status::err_unknown,
             error_code::sql_execution_exception,
             "metadata error: missing table reference in the index definition",
         });
     }
-    auto& tabname = idef.table_reference().name().element_name();
+    auto& tabname = runtime_definition.table_reference().name().element_name();
     std::shared_ptr<yugawara::storage::table const> t{};
     if(t = out.find_table(tabname); t == nullptr) {
-        if(t = in.find_table(idef.table_reference().name().element_name()); t == nullptr) {
+        if(t = in.find_table(runtime_definition.table_reference().name().element_name()); t == nullptr) {
             throw_exception(storage_metadata_exception{
                 status::err_unknown,
                 error_code::sql_execution_exception,
@@ -796,7 +825,7 @@ void storage_metadata_serializer::deserialize(
         }
     }
     std::shared_ptr<yugawara::storage::index> idx{};
-    deserialize_index(idef, t, idx);
+    deserialize_index(runtime_definition, t, idx);
     try {
         out.add_index(idx, overwrite);
     } catch (std::invalid_argument& e) {
@@ -809,4 +838,3 @@ void storage_metadata_serializer::deserialize(
     }
 }
 }
-

@@ -45,13 +45,15 @@ struct metadata_serializer_option {
         auth::authorized_users_action_set const* authorized_actions = nullptr,
         auth::action_set const* public_actions = nullptr,
         std::optional<std::string_view> storage_key = std::nullopt,
-        std::optional<bool> delete_reserved = std::nullopt
+        std::optional<bool> delete_reserved = std::nullopt,
+        bool omit_definition_ids = false
     ) :
         synthesized_(synthesized),
         authorized_actions_(authorized_actions),
         public_actions_(public_actions),
         storage_key_(storage_key),
-        delete_reserved_(delete_reserved)
+        delete_reserved_(delete_reserved),
+        omit_definition_ids_(omit_definition_ids)
     {}
 
     // whether the object is synthesized or not
@@ -68,6 +70,9 @@ struct metadata_serializer_option {
 
     // optional override for the delete_reserved flag
     std::optional<bool> delete_reserved_{};  //NOLINT
+
+    // whether table/index definition IDs are omitted from serialized metadata
+    bool omit_definition_ids_{};  //NOLINT
 };
 
 /**

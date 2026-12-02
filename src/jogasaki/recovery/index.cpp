@@ -51,7 +51,10 @@ std::shared_ptr<error::error_info> serialize_index(
     out = {};
     utils::storage_metadata_serializer ser{};
     try {
-        ser.serialize(idx, out, option);
+        auto persistent_option = option;
+        // Definition IDs identify process-local declarations and must not be persisted.
+        persistent_option.omit_definition_ids_ = true;
+        ser.serialize(idx, out, persistent_option);
     } catch (utils::storage_metadata_exception const& e) {
         return create_error_from_exception(e);
     }

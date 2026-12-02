@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -35,7 +36,7 @@ using yugawara::variable::nullity;
 
 class definition_id_metadata_test : public ::testing::Test {};
 
-TEST_F(definition_id_metadata_test, ignores_input_definition_ids) {
+TEST_F(definition_id_metadata_test, deserializer_assigns_definition_ids) {
     yugawara::storage::configurable_provider source{};
     auto table = source.add_table({
         std::optional<std::size_t>{101},
@@ -55,19 +56,23 @@ TEST_F(definition_id_metadata_test, ignores_input_definition_ids) {
     proto::metadata::storage::IndexDefinition metadata{};
     ASSERT_NO_THROW(serializer.serialize(*index, metadata, utils::metadata_serializer_option{}));
     metadata.mutable_table_definition()->set_definition_id(101);
-    metadata.set_definition_id(101);
+    metadata.set_definition_id(102);
 
     yugawara::storage::configurable_provider empty{};
     yugawara::storage::configurable_provider restored{};
-    ASSERT_FALSE(recovery::deserialize_into_provider(metadata, empty, restored));
+    std::uint64_t next_id = 201;
+    utils::metadata_deserializer_option option{};
+    option.definition_id_assigner_ = [&next_id] {
+        return std::optional<std::uint64_t>{next_id++};
+    };
+    ASSERT_NO_THROW(serializer.deserialize(metadata, empty, restored, false, option));
     auto restored_index = restored.find_index("T");
     ASSERT_TRUE(restored_index);
-    ASSERT_TRUE(restored_index->definition_id());
-    ASSERT_TRUE(restored_index->table().definition_id());
-    EXPECT_NE(restored_index->table().definition_id(), restored_index->definition_id());
+    EXPECT_EQ(201, restored_index->table().definition_id());
+    EXPECT_EQ(202, restored_index->definition_id());
 }
 
-TEST_F(definition_id_metadata_test, omits_process_local_definition_ids_from_persistent_metadata) {
+TEST_F(definition_id_metadata_test, serializer_preserves_definition_ids_by_default) {
     yugawara::storage::configurable_provider source{};
     auto table = source.add_table({
         std::optional<std::size_t>{101},
@@ -88,6 +93,29 @@ TEST_F(definition_id_metadata_test, omits_process_local_definition_ids_from_pers
     metadata.set_definition_id(201);
     metadata.mutable_table_definition()->set_definition_id(202);
     ASSERT_NO_THROW(serializer.serialize(*index, metadata));
+    EXPECT_EQ(102, metadata.definition_id());
+    ASSERT_TRUE(metadata.has_table_definition());
+    EXPECT_EQ(101, metadata.table_definition().definition_id());
+}
+
+TEST_F(definition_id_metadata_test, recovery_omits_process_local_definition_ids_from_persistent_metadata) {
+    yugawara::storage::configurable_provider source{};
+    auto table = source.add_table({
+        std::optional<std::size_t>{101},
+        "T",
+        {{"K", type::int8(), nullity{false}}},
+    });
+    auto index = source.add_index({
+        std::optional<std::size_t>{102},
+        table,
+        "T",
+        {table->columns()[0]},
+        {},
+        {yugawara::storage::index_feature::primary},
+    });
+
+    proto::metadata::storage::IndexDefinition metadata{};
+    ASSERT_FALSE(recovery::serialize_index(*index, metadata, utils::metadata_serializer_option{}));
     EXPECT_EQ(
         proto::metadata::storage::IndexDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
         metadata.definition_id_optional_case());
@@ -104,7 +132,7 @@ TEST_F(definition_id_metadata_test, omits_process_local_definition_ids_from_pers
     });
     metadata.Clear();
     metadata.set_definition_id(203);
-    ASSERT_NO_THROW(serializer.serialize(*secondary, metadata));
+    ASSERT_FALSE(recovery::serialize_index(*secondary, metadata, utils::metadata_serializer_option{}));
     EXPECT_EQ(
         proto::metadata::storage::IndexDefinition::DEFINITION_ID_OPTIONAL_NOT_SET,
         metadata.definition_id_optional_case());

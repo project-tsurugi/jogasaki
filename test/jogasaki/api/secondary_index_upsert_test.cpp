@@ -96,6 +96,7 @@ public:
     void TearDown() override {
         db_teardown();
     }
+
     std::shared_ptr<table> table_{};
 };
 
@@ -119,9 +120,12 @@ TEST_F(secondary_index_upsert_test, upsert_creates_new_entry_on_secondary_index)
         explain_statement("SELECT C0, C1, C2 FROM T WHERE C1 = 10 ORDER BY C0", plan);
         // verify the secondary index I is used. The operator can be find or scan depending on the compiler
         // (e.g. range scan is used for ORDER BY with index_feature::ties_ordered_by_primary_key)
-        EXPECT_TRUE(contains(plan,
-            R"("source":{"kind":"relation","binding":{"kind":"index","table":"T","simple_name":"I")"
-        ));
+        auto scan = utils::index_operator_fragment(
+            get_impl(*db_), utils::index_operator_kind::scan, "@2", "T", "I");
+        auto find = utils::index_operator_fragment(
+            get_impl(*db_), utils::index_operator_kind::find, "@2", "T", "I");
+        EXPECT_TRUE(contains(plan, scan) || contains(plan, find))
+            << "expected scan: " << scan << "\nexpected find: " << find << "\nplan: " << plan;
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -151,9 +155,12 @@ TEST_F(secondary_index_upsert_test, upsert_updates_existing_entry_on_secondary_i
         explain_statement("SELECT C0, C1, C2 FROM T WHERE C1 = 10 ORDER BY C0", plan);
         // verify the secondary index I is used. The operator can be find or scan depending on the compiler
         // (e.g. range scan is used for ORDER BY with index_feature::ties_ordered_by_primary_key)
-        EXPECT_TRUE(contains(plan,
-            R"("source":{"kind":"relation","binding":{"kind":"index","table":"T","simple_name":"I")"
-        ));
+        auto scan = utils::index_operator_fragment(
+            get_impl(*db_), utils::index_operator_kind::scan, "@2", "T", "I");
+        auto find = utils::index_operator_fragment(
+            get_impl(*db_), utils::index_operator_kind::find, "@2", "T", "I");
+        EXPECT_TRUE(contains(plan, scan) || contains(plan, find))
+            << "expected scan: " << scan << "\nexpected find: " << find << "\nplan: " << plan;
     }
     {
         auto entries = utils::get_secondary_entries(
@@ -183,9 +190,12 @@ TEST_F(secondary_index_upsert_test, upsert_updates_existing_entry_on_secondary_i
         explain_statement("SELECT C0, C1, C2 FROM T WHERE C1 = 10 ORDER BY C0", plan);
         // verify the secondary index I is used. The operator can be find or scan depending on the compiler
         // (e.g. range scan is used for ORDER BY with index_feature::ties_ordered_by_primary_key)
-        EXPECT_TRUE(contains(plan,
-            R"("source":{"kind":"relation","binding":{"kind":"index","table":"T","simple_name":"I")"
-        ));
+        auto scan = utils::index_operator_fragment(
+            get_impl(*db_), utils::index_operator_kind::scan, "@2", "T", "I");
+        auto find = utils::index_operator_fragment(
+            get_impl(*db_), utils::index_operator_kind::find, "@2", "T", "I");
+        EXPECT_TRUE(contains(plan, scan) || contains(plan, find))
+            << "expected scan: " << scan << "\nexpected find: " << find << "\nplan: " << plan;
     }
     {
         auto entries = utils::get_secondary_entries(

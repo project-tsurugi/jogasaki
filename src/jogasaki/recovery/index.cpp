@@ -18,6 +18,7 @@
 #include <jogasaki/error/error_info.h>
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/proto/metadata/storage.pb.h>
+#include <jogasaki/storage/definition_id_generator.h>
 #include <jogasaki/utils/storage_metadata_exception.h>
 #include <jogasaki/utils/storage_metadata_serializer.h>
 
@@ -31,7 +32,11 @@ std::shared_ptr<error::error_info> deserialize_into_provider(
 ) {
     utils::storage_metadata_serializer ser{};
     try {
-        ser.deserialize(idef, src, out, overwrite);
+        utils::metadata_deserializer_option option{};
+        option.definition_id_assigner_ = [] {
+            return storage::process_definition_id_generator().next();
+        };
+        ser.deserialize(idef, src, out, overwrite, option);
     } catch(utils::storage_metadata_exception const& e) {
         return create_error_from_exception(e);
     }
@@ -46,7 +51,10 @@ std::shared_ptr<error::error_info> serialize_index(
     out = {};
     utils::storage_metadata_serializer ser{};
     try {
-        ser.serialize(idx, out, option);
+        auto persistent_option = option;
+        // Definition IDs identify process-local declarations and must not be persisted.
+        persistent_option.omit_definition_ids_ = true;
+        ser.serialize(idx, out, persistent_option);
     } catch (utils::storage_metadata_exception const& e) {
         return create_error_from_exception(e);
     }

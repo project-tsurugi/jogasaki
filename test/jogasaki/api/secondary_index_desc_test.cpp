@@ -101,8 +101,14 @@ bool secondary_index_desc_test::uses_secondary(
 ) {
     std::string plan{};
     explain_statement(query, plan);
+    auto index = get_impl(*db_).tables()->find_index(index_name);
+    if (!index || !index->definition_id()) {
+        return false;
+    }
     return contains(
-        plan, R"("kind":"index","table":"T","simple_name":")" + std::string{index_name} + R"(")");
+        plan,
+        R"("kind":"index","definition_id":)" + std::to_string(*index->definition_id()) +
+            R"(,"table":"T","simple_name":")" + std::string{index_name} + R"(")");
 }
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -31,6 +32,26 @@
 #include <jogasaki/mock/basic_record.h>
 
 namespace jogasaki::utils {
+
+enum class index_operator_kind {
+    find,
+    scan,
+    join_find_inner,
+};
+
+[[nodiscard]] std::string index_source_fragment(
+    api::impl::database const& db,
+    std::string_view table_name,
+    std::string_view index_name
+);
+
+[[nodiscard]] std::string index_operator_fragment(
+    api::impl::database const& db,
+    index_operator_kind kind,
+    std::string_view operator_id,
+    std::string_view table_name,
+    std::string_view index_name
+);
 
 std::vector<yugawara::storage::index::key> keys(
     std::shared_ptr<yugawara::storage::table const> t,
@@ -58,4 +79,3 @@ std::vector<std::pair<mock::basic_record, mock::basic_record>> get_secondary_ent
     mock::basic_record const& secondary_key_template,
     mock::basic_record const& primary_key_template);
 }
-

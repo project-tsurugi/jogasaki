@@ -285,7 +285,9 @@ static void serialize_table(
     proto::metadata::storage::TableDefinition& tbl,
     metadata_serializer_option const& option = metadata_serializer_option{}
 ) {
-    if(t.definition_id().has_value()) {
+    if(option.omit_definition_ids_ || ! t.definition_id()) {
+        tbl.clear_definition_id_optional();
+    } else {
         tbl.set_definition_id(*t.definition_id());
     }
     tbl.mutable_name()->mutable_element_name()->assign(t.simple_name());
@@ -334,7 +336,9 @@ static void serialize_index(
     proto::metadata::storage::IndexDefinition& idef,
     metadata_serializer_option const& option
 ) {
-    if(idx.definition_id().has_value()) {
+    if(option.omit_definition_ids_ || ! idx.definition_id()) {
+        idef.clear_definition_id_optional();
+    } else {
         idef.set_definition_id(*idx.definition_id());
     }
     auto* name = idef.mutable_name();
@@ -610,11 +614,22 @@ static void deserialize_table(
     ::jogasaki::proto::metadata::storage::TableDefinition const& tdef,
     std::shared_ptr<yugawara::storage::table>& out,
     yugawara::storage::configurable_provider& provider,
-    bool overwrite
+    bool overwrite,
+    metadata_deserializer_option const& option
 ) {
     std::optional<yugawara::storage::table::definition_id_type> definition_id{};
     if(tdef.definition_id_optional_case() != proto::metadata::storage::TableDefinition::DefinitionIdOptionalCase::DEFINITION_ID_OPTIONAL_NOT_SET) {
         definition_id = tdef.definition_id();
+    }
+    if(option.definition_id_assigner_) {
+        definition_id = option.definition_id_assigner_();
+        if(! definition_id) {
+            throw_exception(storage_metadata_exception{
+                status::err_resource_limit_reached,
+                error_code::sql_limit_reached_exception,
+                "table/index definition ID space is exhausted",
+            });
+        }
     }
     takatori::util::reference_vector<yugawara::storage::column> columns{};
     for(auto&& c : tdef.columns()) {
@@ -688,11 +703,22 @@ static yugawara::storage::index_feature_set features(::jogasaki::proto::metadata
 static void deserialize_index(
     ::jogasaki::proto::metadata::storage::IndexDefinition const& idef,
     std::shared_ptr<yugawara::storage::table const> tbl,
-    std::shared_ptr<yugawara::storage::index>& out
+    std::shared_ptr<yugawara::storage::index>& out,
+    metadata_deserializer_option const& option
 ) {
     std::optional<yugawara::storage::index::definition_id_type> definition_id{};
     if(idef.definition_id_optional_case() != proto::metadata::storage::IndexDefinition::DefinitionIdOptionalCase::DEFINITION_ID_OPTIONAL_NOT_SET) {
         definition_id = idef.definition_id();
+    }
+    if(option.definition_id_assigner_) {
+        definition_id = option.definition_id_assigner_();
+        if(! definition_id) {
+            throw_exception(storage_metadata_exception{
+                status::err_resource_limit_reached,
+                error_code::sql_limit_reached_exception,
+                "table/index definition ID space is exhausted",
+            });
+        }
     }
 
     std::vector<yugawara::storage::index::key> keys{};
@@ -738,7 +764,8 @@ void storage_metadata_serializer::deserialize(
     std::string_view src,
     yugawara::storage::configurable_provider const& in,
     yugawara::storage::configurable_provider& out,
-    bool overwrite
+    bool overwrite,
+    metadata_deserializer_option const& option
 ) {
     proto::metadata::storage::IndexDefinition idef{};
     if (! idef.ParseFromArray(src.data(), static_cast<int>(src.size()))) {
@@ -748,22 +775,23 @@ void storage_metadata_serializer::deserialize(
             "storage metadata deserialize: parse error",
         });
     }
-    deserialize(idef, in, out, overwrite);
+    deserialize(idef, in, out, overwrite, option);
 }
 
 void storage_metadata_serializer::deserialize(
     proto::metadata::storage::IndexDefinition const& idef,
     yugawara::storage::configurable_provider const& in,
     yugawara::storage::configurable_provider& out,
-    bool overwrite
+    bool overwrite,
+    metadata_deserializer_option const& option
 ) {
     if(idef.has_table_definition()) {
         // primary index
         auto& tdef = idef.table_definition();
         std::shared_ptr<yugawara::storage::table> tbl{};
-        deserialize_table(tdef, tbl, out, overwrite);
+        deserialize_table(tdef, tbl, out, overwrite, option);
         std::shared_ptr<yugawara::storage::index> idx{};
-        deserialize_index(idef, tbl, idx);
+        deserialize_index(idef, tbl, idx, option);
         try {
             out.add_index(idx, overwrite);
         } catch (std::invalid_argument& e) {
@@ -796,7 +824,7 @@ void storage_metadata_serializer::deserialize(
         }
     }
     std::shared_ptr<yugawara::storage::index> idx{};
-    deserialize_index(idef, t, idx);
+    deserialize_index(idef, t, idx, option);
     try {
         out.add_index(idx, overwrite);
     } catch (std::invalid_argument& e) {
@@ -809,4 +837,3 @@ void storage_metadata_serializer::deserialize(
     }
 }
 }
-

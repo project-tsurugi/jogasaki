@@ -15,6 +15,8 @@
  */
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -38,18 +40,29 @@ namespace jogasaki::utils {
  */
 struct metadata_serializer_option {
 
+    /**
+     * @brief create a new option
+     * @param synthesized whether the index is synthesized
+     * @param authorized_actions authorized users' actions for the index or table
+     * @param public_actions publicly allowed actions for the index or table
+     * @param storage_key optional storage key for the index
+     * @param delete_reserved optional override for the delete-reserved flag
+     * @param omit_definition_ids whether to omit table/index definition IDs
+     */
     explicit metadata_serializer_option(
         bool synthesized = false,
         auth::authorized_users_action_set const* authorized_actions = nullptr,
         auth::action_set const* public_actions = nullptr,
         std::optional<std::string_view> storage_key = std::nullopt,
-        std::optional<bool> delete_reserved = std::nullopt
+        std::optional<bool> delete_reserved = std::nullopt,
+        bool omit_definition_ids = false
     ) :
         synthesized_(synthesized),
         authorized_actions_(authorized_actions),
         public_actions_(public_actions),
         storage_key_(storage_key),
-        delete_reserved_(delete_reserved)
+        delete_reserved_(delete_reserved),
+        omit_definition_ids_(omit_definition_ids)
     {}
 
     // whether the object is synthesized or not
@@ -66,6 +79,22 @@ struct metadata_serializer_option {
 
     // optional override for the delete_reserved flag
     std::optional<bool> delete_reserved_{};  //NOLINT
+
+    // whether table/index definition IDs are omitted from serialized metadata
+    bool omit_definition_ids_{};  //NOLINT
+};
+
+/**
+ * @brief deserializer option
+ */
+struct metadata_deserializer_option {
+
+    /**
+     * @brief optional source of process-local table/index definition IDs
+     * @details if this is empty, definition IDs in the serialized metadata are retained. If this is set,
+     * the supplied IDs replace serialized values. Returning std::nullopt reports ID space exhaustion.
+     */
+    std::function<std::optional<std::uint64_t>()> definition_id_assigner_{};  //NOLINT
 };
 
 /**
@@ -90,11 +119,12 @@ public:
     storage_metadata_serializer& operator=(storage_metadata_serializer&& other) noexcept = default;
 
     /**
-     * @brief serialize index as jogasaki::proto::metadata::storage::IndexDefinition
-     * @param idx the primary index
-     * @param out [out] to be filled with result serialized string
-     * @details the index, base table and dependant sequences (if any) are serialized and stored in the output string
-     * @throws storage_metadadata_exception to report errors
+     * @brief serialize an index into a string containing jogasaki::proto::metadata::storage::IndexDefinition
+     * @param idx the index to serialize
+     * @param out [out] to be filled with the serialized result
+     * @param option options that customize serialization
+     * @details the index, base table, and dependent sequences (if any) are serialized into the output string
+     * @throws storage_metadata_exception to report errors
      * Known errors:
      * error_code::unsupported_runtime_feature_exception if the default value data type is not supported
      */
@@ -105,12 +135,13 @@ public:
     );
 
     /**
-     * @brief serialize index as jogasaki::proto::metadata::storage::IndexDefinition
-     * @param idx the primary index
+     * @brief serialize an index into jogasaki::proto::metadata::storage::IndexDefinition
+     * @param idx the index to serialize
      * @param idef [out] to be filled with result serialized object
-     * @details the index, base table and dependant sequences (if any) are serialized and stored in the output
+     * @param option options that customize serialization
+     * @details the index, base table, and dependent sequences (if any) are serialized and stored in the output
      * index definition
-     * @throws storage_metadadata_exception to report errors
+     * @throws storage_metadata_exception to report errors
      * Known errors:
      * error_code::unsupported_runtime_feature_exception if the default value data type is not supported
      */
@@ -123,39 +154,42 @@ public:
     /**
      * @brief deserialize protobuf msg for index
      * @param src the target string to deserialize as jogasaki::proto::metadata::storage::IndexDefinition
-     * @param in configurable provider used to search base table definition (this is referenced when `out` doesn't
-     * contain the base table definition.
+     * @param in configurable provider used to search for the base table when @p out does not contain it
      * @param out [out] to be filled with result objects (index, table, sequence, etc.)
      * @param overwrite whether overwrite existing entries in `out`
-     * @throws storage_metadadata_exception to report errors
+     * @param option options that customize deserialization
+     * @throws storage_metadata_exception to report errors
      * Known errors:
      * error_code::target_already_exists_exception, if the deserialized object already exists (and `overwrite` is false)
+     * error_code::sql_limit_reached_exception, if the definition ID assigner exhausts the ID space
      */
     void deserialize(
         std::string_view src,
         yugawara::storage::configurable_provider const& in,
         yugawara::storage::configurable_provider& out,
-        bool overwrite = false
+        bool overwrite = false,
+        metadata_deserializer_option const& option = metadata_deserializer_option{}
     );
 
     /**
-     * @brief deserialize protobuf msg for primary index
+     * @brief deserialize protobuf msg for index
      * @param idef the target object to deserialize
-     * @param in configurable provider used to search base table definition (this is referenced when `out` doesn't
-     * contain the base table definition.
+     * @param in configurable provider used to search for the base table when @p out does not contain it
      * @param out [out] to be filled with result objects (index, table, sequence, etc.)
      * @param overwrite whether overwrite existing entries in `out`
-     * @throws storage_metadadata_exception to report errors
+     * @param option options that customize deserialization
+     * @throws storage_metadata_exception to report errors
      * Known errors:
      * error_code::target_already_exists_exception, if the deserialized object already exists (and `overwrite` is false)
+     * error_code::sql_limit_reached_exception, if the definition ID assigner exhausts the ID space
      */
     void deserialize(
         proto::metadata::storage::IndexDefinition const& idef,
         yugawara::storage::configurable_provider const& in,
         yugawara::storage::configurable_provider& out,
-        bool overwrite = false
+        bool overwrite = false,
+        metadata_deserializer_option const& option = metadata_deserializer_option{}
     );
 };
 
 }
-

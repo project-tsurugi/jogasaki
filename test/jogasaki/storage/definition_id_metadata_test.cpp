@@ -15,6 +15,7 @@
  */
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -70,6 +71,43 @@ TEST_F(definition_id_metadata_test, deserializer_assigns_definition_ids) {
     ASSERT_TRUE(restored_index);
     EXPECT_EQ(201, restored_index->table().definition_id());
     EXPECT_EQ(202, restored_index->definition_id());
+}
+
+TEST_F(definition_id_metadata_test, recovery_deserializer_ignores_input_definition_ids) {
+    constexpr std::uint64_t input_table_id = std::numeric_limits<std::uint64_t>::max() - 1;
+    constexpr std::uint64_t input_index_id = std::numeric_limits<std::uint64_t>::max();
+    yugawara::storage::configurable_provider source{};
+    auto table = source.add_table({
+        std::optional<std::size_t>{input_table_id},
+        "T",
+        {{"K", type::int8(), nullity{false}}},
+    });
+    auto index = source.add_index({
+        std::optional<std::size_t>{input_index_id},
+        table,
+        "T",
+        {table->columns()[0]},
+        {},
+        {yugawara::storage::index_feature::primary},
+    });
+
+    utils::storage_metadata_serializer serializer{};
+    proto::metadata::storage::IndexDefinition metadata{};
+    ASSERT_NO_THROW(serializer.serialize(*index, metadata));
+    ASSERT_TRUE(metadata.has_table_definition());
+    ASSERT_EQ(input_table_id, metadata.table_definition().definition_id());
+    ASSERT_EQ(input_index_id, metadata.definition_id());
+
+    yugawara::storage::configurable_provider empty{};
+    yugawara::storage::configurable_provider restored{};
+    ASSERT_FALSE(recovery::deserialize_into_provider(metadata, empty, restored));
+    auto restored_index = restored.find_index("T");
+    ASSERT_TRUE(restored_index);
+    ASSERT_TRUE(restored_index->table().definition_id());
+    ASSERT_TRUE(restored_index->definition_id());
+    EXPECT_NE(input_table_id, *restored_index->table().definition_id());
+    EXPECT_NE(input_index_id, *restored_index->definition_id());
+    EXPECT_NE(restored_index->table().definition_id(), restored_index->definition_id());
 }
 
 TEST_F(definition_id_metadata_test, serializer_preserves_definition_ids_by_default) {

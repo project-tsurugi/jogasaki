@@ -45,6 +45,13 @@
 #include <jogasaki/status.h>
 #include <jogasaki/utils/convert_offset_string.h>
 
+#ifdef JOGASAKI_EXPERIMENTAL_DISPATCH
+#include <jogasaki/dispatch/service.h>
+#include <jogasaki/dispatch/jogasaki_backend.h>
+#include <jogasaki/dispatch/grpc_transfer.h>
+#include <tateyama/grpc/server_resource.h>
+#endif
+
 namespace jogasaki::api::resource {
 
 namespace framework = tateyama::framework;
@@ -63,7 +70,37 @@ bool bridge::setup(framework::environment& env) {
         return true;
     }
     cfg_ = convert_config(*env.configuration());
-    return cfg_ != nullptr;
+    if (!cfg_) return false;
+#ifdef JOGASAKI_EXPERIMENTAL_DISPATCH
+    auto section = env.configuration()->get_section("data_dispatch");
+    if (section && section->get<bool>("enabled").value_or(false)) {
+        auto grpc_config = env.configuration()->get_section("grpc_server");
+        if (!grpc_config || !grpc_config->get<bool>("enabled").value_or(false)) {
+            LOG_LP(ERROR) << "data_dispatch.enabled=true requires grpc_server.enabled=true";
+            return false;
+        }
+        auto id = section->get<std::string>("dds_id").value_or("");
+        auto server = env.resource_repository().find<tateyama::grpc::grpc_server_resource>();
+        if (!server || id.empty()) {
+            LOG_LP(ERROR) << "data_dispatch requires grpc server resource and dds_id";
+            return false;
+        }
+        // The compiler-owned DISPATCH descriptor is the remaining integration boundary.
+        // Like Tateyama service adapters, this bridge owns the registered service.
+        if (!dispatch_service_) {
+            if (!dispatch_database_) dispatch_database_ = std::make_shared<std::shared_ptr<jogasaki::api::database>>();
+            auto service = std::make_shared<jogasaki::dispatch::service>(
+                id, std::make_shared<jogasaki::dispatch::jogasaki_backend>(
+                    [slot=dispatch_database_] { return std::atomic_load(slot.get()); },
+                    [](std::string const&) -> jogasaki::dispatch::distribution {
+                        throw std::runtime_error("DISPATCH compiler descriptor is not integrated");
+                    }, jogasaki::dispatch::open_grpc_transfer));
+            server->add_service(service.get());
+            dispatch_service_ = std::move(service);
+        }
+    }
+#endif
+    return true;
 }
 
 static void borrow_relay_service(framework::environment& env) {
@@ -106,10 +143,12 @@ bool bridge::start(framework::environment& env) {
 
     auto ret = db_->start() == status::ok;
     started_ = ret;
+    if (ret && dispatch_database_) std::atomic_store(dispatch_database_.get(), db_);
     return ret;
 }
 
 bool bridge::shutdown(framework::environment&) {
+    if (dispatch_database_) std::atomic_store(dispatch_database_.get(), std::shared_ptr<jogasaki::api::database>{});
     if(started_) {
         if(db_->stop() == status::ok) {
             started_ = false;
@@ -120,6 +159,7 @@ bool bridge::shutdown(framework::environment&) {
 }
 
 bridge::~bridge() {
+    if (dispatch_database_) std::atomic_store(dispatch_database_.get(), std::shared_ptr<jogasaki::api::database>{});
     if(db_ && started_) {
         db_->stop();
     }

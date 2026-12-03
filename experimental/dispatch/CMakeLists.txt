@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.20)
+project(jogasaki_dispatch LANGUAGES CXX)
+find_package(Protobuf REQUIRED)
+if(NOT TARGET gRPC::grpc++)
+  find_package(gRPC CONFIG REQUIRED)
+endif()
+if(TARGET gRPC::grpc_cpp_plugin)
+  set(dispatch_grpc_plugin $<TARGET_FILE:gRPC::grpc_cpp_plugin>)
+else()
+  find_program(dispatch_grpc_plugin grpc_cpp_plugin REQUIRED)
+endif()
+find_package(Threads REQUIRED)
+find_package(absl CONFIG REQUIRED)
+set(DISPATCH_PROTO_ROOT "" CACHE PATH "Private scheduler repository proto/ directory")
+if(NOT EXISTS "${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/control.proto")
+  message(FATAL_ERROR "Set DISPATCH_PROTO_ROOT to scheduler proto/ (single source of truth)")
+endif()
+set(gen ${CMAKE_CURRENT_BINARY_DIR}/generated)
+file(MAKE_DIRECTORY ${gen})
+set(outputs)
+foreach(name experimental control transfer)
+  list(APPEND outputs ${gen}/tsurugi/dispatch/${name}.pb.cc ${gen}/tsurugi/dispatch/${name}.pb.h
+       ${gen}/tsurugi/dispatch/${name}.grpc.pb.cc ${gen}/tsurugi/dispatch/${name}.grpc.pb.h)
+endforeach()
+add_custom_command(OUTPUT ${outputs}
+  COMMAND protobuf::protoc -I ${DISPATCH_PROTO_ROOT} --cpp_out=${gen}
+      --grpc_out=${gen} --plugin=protoc-gen-grpc=${dispatch_grpc_plugin}
+      ${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/experimental.proto
+      ${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/control.proto
+      ${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/transfer.proto
+  DEPENDS ${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/control.proto ${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/experimental.proto ${DISPATCH_PROTO_ROOT}/tsurugi/dispatch/transfer.proto)
+add_library(jogasaki_dispatch STATIC src/service.cpp ${outputs})
+set_target_properties(jogasaki_dispatch PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(jogasaki_dispatch PUBLIC cxx_std_17)
+target_compile_options(jogasaki_dispatch PRIVATE -Wall -Wextra -Werror)
+target_include_directories(jogasaki_dispatch PUBLIC include ${gen})
+target_link_libraries(jogasaki_dispatch PUBLIC gRPC::grpc++ protobuf::libprotobuf Threads::Threads absl::synchronization)
+option(DISPATCH_BUILD_TEST_SERVER "Build test-only fixture backend" OFF)
+if(DISPATCH_BUILD_TEST_SERVER)
+  add_executable(dispatch_test_server test/server.cpp)
+  target_link_libraries(dispatch_test_server PRIVATE jogasaki_dispatch)
+endif()

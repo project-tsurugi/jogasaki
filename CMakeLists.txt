@@ -150,7 +150,11 @@ target_link_libraries(api
         INTERFACE yugawara
 )
 
+option(ENABLE_EXPERIMENTAL_DISPATCH "Build experimental DDS control service" OFF)
 if (NOT INSTALL_API_ONLY)
+if(ENABLE_EXPERIMENTAL_DISPATCH)
+    add_subdirectory(experimental/dispatch)
+endif()
 add_subdirectory(src)
 # mock provides libraries only for tests and examples
 if(BUILD_TESTS OR BUILD_EXAMPLES)

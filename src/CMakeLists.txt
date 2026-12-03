@@ -313,3 +313,13 @@ if (PERFORMANCE_TOOLS)
             )
     target_compile_definitions(jogasaki-impl INTERFACE PERFORMANCE_TOOLS)
 endif()
+
+if(ENABLE_EXPERIMENTAL_DISPATCH)
+    target_sources(arrow_objs PRIVATE jogasaki/dispatch/arrow_channel.cpp)
+    target_sources(${ENGINE} PRIVATE
+        jogasaki/dispatch/jogasaki_backend.cpp
+        jogasaki/dispatch/grpc_transfer.cpp)
+    target_link_libraries(arrow_objs PRIVATE jogasaki_dispatch)
+    target_link_libraries(${ENGINE} PRIVATE jogasaki_dispatch)
+    target_compile_definitions(${ENGINE} PRIVATE JOGASAKI_EXPERIMENTAL_DISPATCH=1)
+endif()

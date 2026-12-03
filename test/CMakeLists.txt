@@ -184,3 +184,10 @@ add_dependencies(function_registry_lifecycle_test udf_lifecycle_plugin)
 target_link_libraries(function_registry_lifecycle_test PRIVATE ${CMAKE_DL_LIBS})
 target_compile_definitions(function_registry_lifecycle_test PRIVATE
     UDF_LIFECYCLE_PLUGIN_PATH="$<TARGET_FILE:udf_lifecycle_plugin>")
+
+if(ENABLE_EXPERIMENTAL_DISPATCH)
+    foreach(dds_test dds_arrow_test dds_backend_test dds_transfer_test dds_bridge_test)
+        add_test_executable("${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/${dds_test}.cpp" TRUE)
+        target_link_libraries(${dds_test} PRIVATE jogasaki_dispatch Arrow::arrow_shared arrow_cxx_std)
+    endforeach()
+endif()

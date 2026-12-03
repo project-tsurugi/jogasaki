@@ -33,6 +33,8 @@
 #include <jogasaki/api/database.h>
 #include <jogasaki/configuration.h>
 
+namespace grpc { class Service; }
+
 namespace jogasaki::api::resource {
 
 using tateyama::api::server::request;
@@ -99,6 +101,8 @@ private:
     std::shared_ptr<jogasaki::api::database> db_;  // to use incomplete object, do not add {} after var. name.
     std::shared_ptr<jogasaki::configuration> cfg_{};
     bool started_{false};
+    std::shared_ptr<std::shared_ptr<jogasaki::api::database>> dispatch_database_{};
+    std::shared_ptr<::grpc::Service> dispatch_service_{};
 
 };
 

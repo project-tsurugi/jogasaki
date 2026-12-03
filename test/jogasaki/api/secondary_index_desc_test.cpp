@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -548,6 +549,38 @@ TEST_F(secondary_index_desc_test, desc_index_key_updated_to_null) {
         execute_query(query, result);
         ASSERT_EQ(1, result.size());
         EXPECT_EQ((create_nullable_record<kind::int4>(1)), result[0]);
+    }
+}
+
+TEST_F(secondary_index_desc_test, desc_index_range_from_min_value_excludes_null) {
+    // regression testcase for tsurugi-issues#1672
+    // in the descending index, the range from the minimum value ends right before the null entries, and
+    // the null entry with the smallest primary key is next to the end of the range in the key order
+    execute_statement("CREATE TABLE T (C0 INT NOT NULL PRIMARY KEY, C1 BIGINT)");
+    execute_statement("CREATE INDEX I1 ON T (C1 DESC)");
+    execute_statement("INSERT INTO T VALUES(-2147483647 - 1, NULL)");
+    execute_statement("INSERT INTO T VALUES(2, NULL)");
+    execute_statement("INSERT INTO T VALUES(3, 0)");
+    execute_statement("INSERT INTO T VALUES(4, -9223372036854775807 - 1)");
+    {
+        std::vector<basic_record> result{};
+        // select only the index key so that the secondary index is used without joining the primary index
+        auto query = "SELECT C1 FROM T WHERE C1 >= -9223372036854775807 - 1";
+        EXPECT_TRUE(uses_secondary(query, "I1"));
+        execute_query(query, result);
+        ASSERT_EQ(2, result.size());
+        std::sort(result.begin(), result.end());
+        EXPECT_EQ((create_nullable_record<kind::int8>(-9223372036854775807L - 1)), result[0]);
+        EXPECT_EQ((create_nullable_record<kind::int8>(0)), result[1]);
+    }
+    {
+        // MIN reads only the entry at the end of the range on the index
+        std::vector<basic_record> result{};
+        auto query = "SELECT MIN(C1) FROM T WHERE C1 >= -9223372036854775807 - 1";
+        EXPECT_TRUE(uses_secondary(query, "I1"));
+        execute_query(query, result);
+        ASSERT_EQ(1, result.size());
+        EXPECT_EQ((create_nullable_record<kind::int8>(-9223372036854775807L - 1)), result[0]);
     }
 }
 

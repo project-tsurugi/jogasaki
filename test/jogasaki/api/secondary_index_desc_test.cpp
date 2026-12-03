@@ -688,4 +688,137 @@ TEST_F(secondary_index_desc_test, desc_on_time_column) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// descending primary key (the reversed combination of tsurugi-issues#1536)
+// ---------------------------------------------------------------------------
+
+TEST_F(secondary_index_desc_test, asc_index_on_desc_primary_key_column) {
+    // the primary key column is descending and the index declares it ascending, so the direction
+    // must not be required to match when the index key element is resolved to the primary key column
+    execute_statement("CREATE TABLE T (C0 INT NOT NULL, C1 INT, PRIMARY KEY(C0 DESC))");
+    execute_statement("CREATE INDEX I1 ON T (C0)");
+    execute_statement("INSERT INTO T VALUES(1, 10)");
+    execute_statement("INSERT INTO T VALUES(3, 30)");
+    execute_statement("INSERT INTO T VALUES(2, 20)");
+    {
+        std::vector<basic_record> result{};
+        execute_query("SELECT C1 FROM T WHERE C0 = 2", result);
+        ASSERT_EQ(1, result.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(20)), result[0]);
+    }
+    {
+        auto entries = secondary_entries(
+            create_nullable_record<kind::int4>(), create_nullable_record<kind::int4>());
+        ASSERT_EQ(3, entries.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(1)), entries[0].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(1)), entries[0].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), entries[1].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), entries[1].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(3)), entries[2].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(3)), entries[2].second);
+    }
+    execute_statement("UPDATE T SET C0 = 4 WHERE C0 = 1");
+    execute_statement("DELETE FROM T WHERE C0 = 3");
+    {
+        auto entries = secondary_entries(
+            create_nullable_record<kind::int4>(), create_nullable_record<kind::int4>());
+        ASSERT_EQ(2, entries.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), entries[0].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(4)), entries[1].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(4)), entries[1].second);
+    }
+}
+
+TEST_F(secondary_index_desc_test, desc_index_on_desc_primary_key_column) {
+    execute_statement("CREATE TABLE T (C0 INT NOT NULL, C1 INT, PRIMARY KEY(C0 DESC))");
+    execute_statement("CREATE INDEX I1 ON T (C0 DESC)");
+    execute_statement("INSERT INTO T VALUES(1, 10)");
+    execute_statement("INSERT INTO T VALUES(3, 30)");
+    execute_statement("INSERT INTO T VALUES(2, 20)");
+    {
+        auto entries = secondary_entries(
+            create_nullable_record<kind::int4>(), create_nullable_record<kind::int4>());
+        ASSERT_EQ(3, entries.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(3)), entries[0].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(3)), entries[0].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), entries[1].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(1)), entries[2].first);
+    }
+}
+
+TEST_F(secondary_index_desc_test, asc_index_on_trailing_desc_primary_key_column) {
+    // the condition on the index leaves the rest of the primary key undetermined, so the secondary
+    // index is actually used for the query
+    execute_statement(
+        "CREATE TABLE T (C0 INT NOT NULL, C1 INT NOT NULL, C2 INT, PRIMARY KEY(C0, C1 DESC))");
+    execute_statement("CREATE INDEX I1 ON T (C1)");
+    execute_statement("INSERT INTO T VALUES(1, 10, 100)");
+    execute_statement("INSERT INTO T VALUES(1, 20, 200)");
+    execute_statement("INSERT INTO T VALUES(2, 10, 300)");
+    {
+        std::vector<basic_record> result{};
+        auto query = "SELECT C0, C2 FROM T WHERE C1 = 10";
+        EXPECT_TRUE(uses_secondary(query, "I1"));
+        execute_query(query, result);
+        ASSERT_EQ(2, result.size());
+        std::sort(result.begin(), result.end());
+        EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(1, 100)), result[0]);
+        EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(2, 300)), result[1]);
+    }
+    execute_statement("UPDATE T SET C1 = 30 WHERE C0 = 1 AND C1 = 10");
+    {
+        std::vector<basic_record> result{};
+        auto query = "SELECT C0, C2 FROM T WHERE C1 = 30";
+        EXPECT_TRUE(uses_secondary(query, "I1"));
+        execute_query(query, result);
+        ASSERT_EQ(1, result.size());
+        EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(1, 100)), result[0]);
+    }
+    {
+        auto entries = secondary_entries(
+            create_nullable_record<kind::int4>(), create_nullable_record<kind::int4, kind::int4>());
+        ASSERT_EQ(3, entries.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(10)), entries[0].first);
+        EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(2, 10)), entries[0].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(20)), entries[1].first);
+        EXPECT_EQ((create_nullable_record<kind::int4>(30)), entries[2].first);
+        EXPECT_EQ((create_nullable_record<kind::int4, kind::int4>(1, 30)), entries[2].second);
+    }
+}
+
+TEST_F(secondary_index_desc_test, ties_ordered_by_desc_primary_key) {
+    // the entries tied on the index key are ordered by the primary key with its own direction
+    execute_statement("CREATE TABLE T (C0 INT NOT NULL, C1 INT, PRIMARY KEY(C0 DESC))");
+    execute_statement("CREATE INDEX I1 ON T (C1)");
+    execute_statement("INSERT INTO T VALUES(1, 10)");
+    execute_statement("INSERT INTO T VALUES(3, 10)");
+    execute_statement("INSERT INTO T VALUES(2, 10)");
+    execute_statement("INSERT INTO T VALUES(4, 20)");
+    {
+        auto entries = secondary_entries(
+            create_nullable_record<kind::int4>(), create_nullable_record<kind::int4>());
+        ASSERT_EQ(4, entries.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(3)), entries[0].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), entries[1].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(1)), entries[2].second);
+        EXPECT_EQ((create_nullable_record<kind::int4>(4)), entries[3].second);
+    }
+    {
+        std::vector<basic_record> result{};
+        auto query = "SELECT C0 FROM T WHERE C1 = 10 ORDER BY C0 DESC LIMIT 2";
+        execute_query(query, result);
+        ASSERT_EQ(2, result.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(3)), result[0]);
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), result[1]);
+    }
+    {
+        std::vector<basic_record> result{};
+        auto query = "SELECT C0 FROM T WHERE C1 = 10 ORDER BY C0 LIMIT 2";
+        execute_query(query, result);
+        ASSERT_EQ(2, result.size());
+        EXPECT_EQ((create_nullable_record<kind::int4>(1)), result[0]);
+        EXPECT_EQ((create_nullable_record<kind::int4>(2)), result[1]);
+    }
+}
+
 }  // namespace jogasaki::testing

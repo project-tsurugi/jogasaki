@@ -34,16 +34,13 @@
 #include <tateyama/framework/environment.h>
 #include <tateyama/framework/repository.h>
 #include <tateyama/framework/transactional_kvs_resource.h>
-#if defined(JOGASAKI_ENABLE_GRPC)
-#include <tateyama/grpc/blob_relay/service_adapter.h>
-#endif
 
 #include <jogasaki/api/database.h>
 #include <jogasaki/api/resource/bridge.h>
 #include <jogasaki/commit_response.h>
-#include <jogasaki/executor/global.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
+#include <jogasaki/relay/blob_relay_support.h>
 #include <jogasaki/status.h>
 #include <jogasaki/utils/convert_offset_string.h>
 
@@ -68,27 +65,6 @@ bool bridge::setup(framework::environment& env) {
     return cfg_ != nullptr;
 }
 
-#if defined(JOGASAKI_ENABLE_GRPC)
-static void borrow_relay_service(framework::environment& env) {
-    // Borrow relay service instance and make it available as global::relay_service().
-    // Whether the BLOB relay service is available depends on the server configuration, but that is
-    // out of jogasaki's knowledge. So simply store whatever is given here (possibly nullptr) and
-    // check its availability lazily when the BLOB relay service is really needed.
-
-    auto proxy = env.resource_repository().find<::tateyama::grpc::blob_relay::service_adapter>();
-    if (! proxy) {
-        LOG_LP(INFO) << "data relay service is not available";
-        global::relay_service(nullptr);
-        return;
-    }
-    auto relay_service = proxy->blob_relay_service();
-    if (! relay_service) {
-        LOG_LP(INFO) << "data relay service is not available";
-    }
-    global::relay_service(std::move(relay_service));
-}
-#endif
-
 bool bridge::start(framework::environment& env) {
     // on maintenance/quiescent mode, sql resource exists, but does nothing.
     if(env.mode() == framework::boot_mode::maintenance_standalone ||
@@ -97,9 +73,7 @@ bool bridge::start(framework::environment& env) {
         return true;
     }
 
-#if defined(JOGASAKI_ENABLE_GRPC)
-    borrow_relay_service(env);
-#endif
+    relay::setup_blob_relay(env);
 
     if (! db_) {
         auto kvs = env.resource_repository().find<framework::transactional_kvs_resource>();
@@ -121,9 +95,7 @@ bool bridge::shutdown(framework::environment&) {
             started_ = false;
         }
     }
-#if defined(JOGASAKI_ENABLE_GRPC)
-    global::relay_service(nullptr);
-#endif
+    relay::shutdown_blob_relay();
     return true;
 }
 
@@ -573,4 +545,3 @@ std::shared_ptr<jogasaki::configuration> convert_config(tateyama::api::configura
 }
 
 } // namespace  jogasaki::api::resource
-

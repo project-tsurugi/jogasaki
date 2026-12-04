@@ -49,7 +49,7 @@
 #include <jogasaki/executor/function/table_valued_function_info.h>
 #include <jogasaki/executor/function/table_valued_function_kind.h>
 #include <jogasaki/executor/function/table_valued_function_repository.h>
-#include <jogasaki/executor/global.h>
+#include <jogasaki/relay/blob_relay_support.h>
 #include <jogasaki/plan/plan_exception.h>
 #include <jogasaki/status.h>
 
@@ -118,12 +118,10 @@ void check_blob_relay_availability(
     ::takatori::statement::statement const& statement,
     ::yugawara::compiled_info const& info
 ) {
-#if defined(JOGASAKI_ENABLE_GRPC)
-    if (global::relay_service() != nullptr) {
+    if (relay::blob_relay_available()) {
         // the BLOB relay service is available, so nothing to check
         return;
     }
-#endif
 
     // scalar function calls appearing anywhere in the statement
     info.expressions().each([](::takatori::scalar::expression const& e,

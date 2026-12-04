@@ -49,6 +49,7 @@
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/meta/field_type_kind.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/relay/blob_relay_support_grpc.h>
 #include <jogasaki/status.h>
 #include <jogasaki/test_utils/create_configuration.h>
 #include <jogasaki/test_utils/create_file.h>
@@ -281,7 +282,7 @@ TEST_F(sql_apply_blob_test, blob_relay_service_unavailable_for_lob_output) {
     execute_statement("INSERT INTO T VALUES (1, 'ABC'::clob)");
 
     // simulate the situation where the relay service is not available
-    global::relay_service(nullptr);
+    relay::set_blob_relay_service(nullptr);
 
     {
         auto tx = utils::create_transaction(*db_);
@@ -306,7 +307,7 @@ TEST_F(sql_apply_blob_test, blob_relay_service_unavailable_for_lob_parameter) {
     execute_statement("INSERT INTO T VALUES (1, 'ABC'::clob)");
 
     // simulate the situation where the relay service is not available
-    global::relay_service(nullptr);
+    relay::set_blob_relay_service(nullptr);
 
     {
         auto tx = utils::create_transaction(*db_);
@@ -331,7 +332,7 @@ TEST_F(sql_apply_blob_test, tvf_without_lob_works_when_relay_service_unavailable
     execute_statement("INSERT INTO T VALUES (1, 'ABC'::clob)");
 
     // simulate the situation where the relay service is not available
-    global::relay_service(nullptr);
+    relay::set_blob_relay_service(nullptr);
 
     {
         std::vector<mock::basic_record> result{};

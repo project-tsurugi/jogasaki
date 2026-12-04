@@ -120,6 +120,22 @@ file(GLOB SOURCES
         "jogasaki/udf/log/*.cpp"
 )
 
+set(GRPC_ENABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support.cpp"
+)
+set(GRPC_DISABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"
+)
+list(REMOVE_ITEM SOURCES ${GRPC_ENABLED_SOURCES} ${GRPC_DISABLED_SOURCES})
+
+if(ENABLE_GRPC)
+    list(APPEND SOURCES ${GRPC_ENABLED_SOURCES})
+else()
+    list(APPEND SOURCES ${GRPC_DISABLED_SOURCES})
+endif()
+
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_reader.cpp"

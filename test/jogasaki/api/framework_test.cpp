@@ -186,6 +186,7 @@ TEST_F(framework_test, quiescent_mode) {
     sv.shutdown();
 }
 
+#if defined(JOGASAKI_ENABLE_GRPC)
 TEST_F(framework_test, blob_relay_service) {
     auto conf = create_config();
     framework::boot_mode mode = framework::boot_mode::database_server;
@@ -227,4 +228,5 @@ TEST_F(framework_test, blob_relay_service_unavailable) {
     sv.shutdown();
 }
 
+#endif
 }

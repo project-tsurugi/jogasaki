@@ -66,9 +66,11 @@ namespace jogasaki::storage {
 class storage_manager;
 }
 
+#if defined(JOGASAKI_ENABLE_GRPC)
 namespace data_relay_grpc::blob_relay {
 class blob_relay_service;
 }
+#endif
 
 namespace jogasaki::global {
 
@@ -174,6 +176,7 @@ std::shared_ptr<api::impl::database> const& database_impl(std::shared_ptr<api::i
  */
 std::shared_ptr<storage::storage_manager> const& storage_manager(std::shared_ptr<storage::storage_manager> arg = nullptr);
 
+#if defined(JOGASAKI_ENABLE_GRPC)
 /**
  * @brief setter to the blob_relay_service
  * @details This set call is not thread-safe and must be called from a single thread.
@@ -188,5 +191,6 @@ void relay_service(std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_servi
  * @return reference to the blob_relay_service
  */
 std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> const& relay_service();
+#endif
 
 }  // namespace jogasaki::global

@@ -25,7 +25,9 @@
 #include <jogasaki/executor/function/incremental/aggregate_function_repository.h>
 #include <jogasaki/executor/function/scalar_function_repository.h>
 #include <jogasaki/executor/function/table_valued_function_repository.h>
+#if defined(JOGASAKI_ENABLE_GRPC)
 #include <jogasaki/udf/plugin_loader.h>
+#endif
 
 namespace jogasaki {
 class configuration;
@@ -67,9 +69,11 @@ public:
     [[nodiscard]] std::shared_ptr<yugawara::aggregate::configurable_provider> const& aggregate_provider() const noexcept { return aggregate_provider_; }
 
 private:
+#if defined(JOGASAKI_ENABLE_GRPC)
     // Registrations are destroyed before UDF plugin resources (reverse member order).
     std::unique_ptr<plugin::udf::plugin_loader> udf_loader_{};
     std::vector<plugin::udf::plugin_entry> udf_plugins_{};
+#endif
     std::shared_ptr<yugawara::function::configurable_provider> regular_provider_{
         std::make_shared<yugawara::function::configurable_provider>()};
     std::shared_ptr<yugawara::aggregate::configurable_provider> aggregate_provider_{

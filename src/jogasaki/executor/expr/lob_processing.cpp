@@ -41,6 +41,7 @@ namespace {
 
 constexpr std::uint64_t BLOB_CLOB_PADDING = 0xFFFFFFFFFFFFFFFFULL;
 
+#if defined(JOGASAKI_ENABLE_GRPC)
 template <typename T>
 std::enable_if_t<std::is_same_v<T, lob::clob_reference> || std::is_same_v<T, lob::blob_reference>, data::any>
 validate_reference_tag(T in, data_relay_grpc::common::blob_session& session, evaluator_context& ctx) {
@@ -119,6 +120,7 @@ post_process_lob(data::any in, evaluator_context& ctx) {
     }
     return {std::in_place_type<T>, T{id, lob::lob_data_provider::datastore}};
 }
+#endif
 
 template <typename T>
 std::enable_if_t<std::is_same_v<T, lob::clob_reference> || std::is_same_v<T, lob::blob_reference>, data::any>
@@ -160,12 +162,16 @@ data::any pre_process_if_lob(data::any in, evaluator_context& ctx) {
 }
 
 data::any post_process_if_lob(data::any in, evaluator_context& ctx) {
+#if defined(JOGASAKI_ENABLE_GRPC)
     if(in.type_index() == data::any::index<runtime_t<meta::field_type_kind::blob>>) {
         return post_process_lob<runtime_t<meta::field_type_kind::blob>>(in, ctx);
     }
     if(in.type_index() == data::any::index<runtime_t<meta::field_type_kind::clob>>) {
         return post_process_lob<runtime_t<meta::field_type_kind::clob>>(in, ctx);
     }
+#else
+    (void) ctx;
+#endif
     return in;
 }
 

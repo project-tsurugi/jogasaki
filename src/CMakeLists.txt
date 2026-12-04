@@ -129,6 +129,14 @@ set(ARROW_SOURCES
 )
 list(REMOVE_ITEM SOURCES ${ARROW_SOURCES})
 
+if(NOT ENABLE_GRPC)
+    list(FILTER SOURCES EXCLUDE REGEX "/jogasaki/udf/")
+    list(REMOVE_ITEM SOURCES
+            "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_functions.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
+    )
+endif()
+
 if(ENABLE_ALTIMETER)
 file(GLOB SRC_ALTIMETER_ENABLED
         "jogasaki/external_log/details/*.cpp"
@@ -221,7 +229,6 @@ target_link_libraries(${ENGINE}
         PRIVATE mizugaki
         PRIVATE sharksfin-${SHARKSFIN_IMPLEMENTATION}
         PRIVATE limestone
-        PRIVATE data-relay-grpc
         PRIVATE tbb
         PRIVATE numa
         PRIVATE tsl::hopscotch_map
@@ -234,8 +241,15 @@ target_link_libraries(${ENGINE}
         PRIVATE protobuf::libprotobuf
         PRIVATE arrow_objs
         PRIVATE mpdecpp
-        PRIVATE ${GRPC_LIBRARIES}
         )
+
+if(ENABLE_GRPC)
+    target_link_libraries(${ENGINE}
+            PRIVATE data-relay-grpc
+            PRIVATE ${GRPC_LIBRARIES}
+    )
+    target_compile_definitions(${ENGINE} PRIVATE JOGASAKI_ENABLE_GRPC)
+endif()
 
 if(LIKWID_ENABLE)
     target_link_libraries(${ENGINE}
@@ -283,7 +297,6 @@ target_link_libraries(jogasaki-impl
         INTERFACE takatori
         INTERFACE yugawara
         INTERFACE sharksfin-${SHARKSFIN_IMPLEMENTATION}
-        INTERFACE data-relay-grpc
         INTERFACE tbb
         INTERFACE numa
         INTERFACE tsl::hopscotch_map
@@ -295,6 +308,11 @@ target_link_libraries(jogasaki-impl
         INTERFACE protobuf::libprotobuf
         INTERFACE mpdecpp
         )
+
+if(ENABLE_GRPC)
+    target_link_libraries(jogasaki-impl INTERFACE data-relay-grpc gRPC::grpc++)
+    target_compile_definitions(jogasaki-impl INTERFACE JOGASAKI_ENABLE_GRPC)
+endif()
 
 if(MC_QUEUE)
     target_compile_definitions(jogasaki-impl INTERFACE MC_QUEUE)

@@ -118,10 +118,12 @@ void check_blob_relay_availability(
     ::takatori::statement::statement const& statement,
     ::yugawara::compiled_info const& info
 ) {
+#if defined(JOGASAKI_ENABLE_GRPC)
     if (global::relay_service() != nullptr) {
         // the BLOB relay service is available, so nothing to check
         return;
     }
+#endif
 
     // scalar function calls appearing anywhere in the statement
     info.expressions().each([](::takatori::scalar::expression const& e,

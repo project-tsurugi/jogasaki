@@ -24,20 +24,26 @@
 #include <jogasaki/executor/function/builtin_functions.h>
 #include <jogasaki/executor/function/builtin_scalar_functions.h>
 #include <jogasaki/executor/function/incremental/builtin_functions.h>
+#if defined(JOGASAKI_ENABLE_GRPC)
 #include <jogasaki/executor/function/udf_functions.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/udf/log/logging_prefix.h>
 #include <jogasaki/udf/udf_loader.h>
+#endif
 
 namespace jogasaki::executor::function {
 
 void function_registry::initialize(configuration const& cfg) {
+#if !defined(JOGASAKI_ENABLE_GRPC)
+    (void) cfg;
+#endif
     clear_registrations();
     add_builtin_scalar_functions(
         *regular_provider_,
         scalar_functions_
     );
+#if defined(JOGASAKI_ENABLE_GRPC)
     // Reuse UDF plugin objects across database stop/start; avoid reloading generated descriptors.
     if (!udf_loader_) {
         udf_loader_ = std::make_unique<plugin::udf::udf_loader>();
@@ -68,6 +74,7 @@ void function_registry::initialize(configuration const& cfg) {
     }
     add_udf_functions(*regular_provider_, scalar_functions_,
         table_functions_, udf_plugins_);
+#endif
     incremental::add_builtin_aggregate_functions(
         *aggregate_provider_,
         incremental_functions_
@@ -89,8 +96,10 @@ void function_registry::clear_registrations() {
 
 void function_registry::clear() {
     clear_registrations();
+#if defined(JOGASAKI_ENABLE_GRPC)
     udf_plugins_.clear();
     udf_loader_.reset();
+#endif
 }
 
 }

@@ -24,10 +24,13 @@
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 
+#if defined(JOGASAKI_ENABLE_GRPC)
 #include <data_relay_grpc/common/session.h>
+#endif
 
 namespace jogasaki::relay {
 
+#if defined(JOGASAKI_ENABLE_GRPC)
 /**
  * @brief RAII container for BLOB session
  * @details This template class manages the lifecycle of a BLOB session and ensures proper disposal.
@@ -138,5 +141,24 @@ private:
  * @brief type alias for BLOB session container with data_relay_grpc::common::blob_session
  */
 using blob_session_container = basic_blob_session_container<data_relay_grpc::common::blob_session>;
+#else
+/**
+ * @brief empty BLOB session container for builds without gRPC support
+ */
+class blob_session_container {
+public:
+    blob_session_container() = default;
+    explicit blob_session_container(std::optional<std::uint64_t>) noexcept {}
+    ~blob_session_container() = default;
+    blob_session_container(blob_session_container const&) = delete;
+    blob_session_container& operator=(blob_session_container const&) = delete;
+    blob_session_container(blob_session_container&&) noexcept = delete;
+    blob_session_container& operator=(blob_session_container&&) noexcept = delete;
+
+    void dispose() noexcept {}
+    [[nodiscard]] bool has_session() const noexcept { return false; }
+    [[nodiscard]] explicit operator bool() const noexcept { return false; }
+};
+#endif
 
 }

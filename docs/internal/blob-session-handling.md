@@ -37,3 +37,10 @@
 
 - BLOBセッションを利用するのはUDFの呼び出し時が主なので、evaluator_contextにblob_session_container*を持たせて、UDF呼出し時にそこからBLOBセッションを取得できるようにする
 
+
+### gRPCを使用しないビルド
+
+`ENABLE_GRPC=OFF`では、BLOB中継サービスとBLOBセッションを使用しない。
+`blob_session_container`は呼び出し側のコンテキスト構造を共通に保つための、何もしない（no-op）実装となり、セッションを生成・保持・破棄しない。
+この実装はBLOB中継機能を代替するものではなく、privileged/local BLOBなど、BLOB中継に依存しない処理は引き続き利用できる。
+任意依存の一般規則は[任意依存ライブラリの取り扱い](optional-dependencies.md)を参照する。

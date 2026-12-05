@@ -17,7 +17,7 @@ git submodule update --init --recursive
 ```dockerfile
 FROM ubuntu:22.04
 
-RUN apt update -y && apt install -y git build-essential cmake ninja-build libboost-filesystem-dev libboost-container-dev libboost-thread-dev libboost-stacktrace-dev libgoogle-glog-dev libgflags-dev doxygen libtbb-dev libnuma-dev protobuf-compiler protobuf-c-compiler libprotobuf-dev uuid-dev libicu-dev pkg-config flex bison libmpdec-dev nlohmann-json3-dev libparquet-dev=24.0.0-1 libparquet2400=24.0.0-1 libarrow-dev=24.0.0-1 libarrow2400=24.0.0-1
+RUN apt update -y && apt install -y git build-essential cmake ninja-build libboost-filesystem-dev libboost-container-dev libboost-thread-dev libboost-stacktrace-dev libgoogle-glog-dev libgflags-dev doxygen libtbb-dev libnuma-dev protobuf-compiler protobuf-c-compiler libprotobuf-dev libmsgpack-dev uuid-dev libicu-dev pkg-config flex bison libmpdec-dev nlohmann-json3-dev libparquet-dev=24.0.0-1 libparquet2400=24.0.0-1 libarrow-dev=24.0.0-1 libarrow2400=24.0.0-1
 ```
 (see "Additional file installation for Apache Arrow/Parquet" below if installing `libparquet-dev`, `libarrow-dev` fails)
 
@@ -96,7 +96,6 @@ available options:
 * `-DPERFORMANCE_TOOLS=ON` - enable performance tooling to measure engine performance
 * `-DINSTALL_API_ONLY=ON` - configure build directory just to install public header files. Use when other components require jogasaki public headers.
 * `-DENABLE_ALTIMETER=ON` - turn on altimeter logging.
-* `-DENABLE_GRPC=OFF` - build without gRPC-dependent UDF and BLOB relay features (default: `ON`).
 * `-DFORCE_CXX20_ARROW_OBJS=ON` - force C++20 compilation for the Arrow/Parquet object library (for development/testing only).
 * `-DUSE_LD=<linker>` - use an alternative linker to speed up linking (e.g. `lld` or `mold`). Passes `-fuse-ld=<linker>` to the compiler. Empty (default) means the system default linker.
 * for debugging only
@@ -209,4 +208,3 @@ Running jogasaki with likwid-perfctr command will show you the performance count
 ## License
 
 [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0)
-

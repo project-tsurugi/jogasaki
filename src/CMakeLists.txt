@@ -145,6 +145,7 @@ endif()
 
 list(APPEND SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_process_execution_block_shape.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_server_configuration_validation.cpp"
 )
 
 # Sources that directly depend on Apache Arrow / Parquet headers.

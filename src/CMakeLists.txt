@@ -115,6 +115,7 @@ file(GLOB SOURCES
 )
 
 file(GLOB GRPC_ENABLED_SOURCES
+        "jogasaki/distributed_query/remote_server_channel_manager.cpp"
         "jogasaki/udf/*.cpp"
         "jogasaki/udf/bridge/*.cpp"
         "jogasaki/udf/data/*.cpp"
@@ -141,6 +142,10 @@ if(ENABLE_GRPC)
 else()
     list(APPEND SOURCES ${GRPC_DISABLED_SOURCES})
 endif()
+
+list(APPEND SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_server_configuration_validation.cpp"
+)
 
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES

@@ -196,6 +196,7 @@ add_dependencies(function_registry_lifecycle_test udf_lifecycle_plugin)
 target_link_libraries(function_registry_lifecycle_test PRIVATE ${CMAKE_DL_LIBS})
 target_compile_definitions(function_registry_lifecycle_test PRIVATE
     UDF_LIFECYCLE_PLUGIN_PATH="$<TARGET_FILE:udf_lifecycle_plugin>")
+endif()
 
 
 if(ENABLE_DISTRIBUTED_QUERY_FIXTURES)

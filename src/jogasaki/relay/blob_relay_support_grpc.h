@@ -23,7 +23,18 @@ class blob_relay_service;
 
 namespace jogasaki::relay {
 
+/**
+ * @brief sets the BLOB relay service
+ * @details This function is not thread-safe and must be called from a single thread.
+ * @param arg the new relay service instance
+ */
 void set_blob_relay_service(std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> arg);
+
+/**
+ * @brief returns the BLOB relay service
+ * @details Once set by set_blob_relay_service(), the service can be shared by multiple threads.
+ * @return reference to the BLOB relay service
+ */
 [[nodiscard]] std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> const& get_blob_relay_service();
 
 }  // namespace jogasaki::relay

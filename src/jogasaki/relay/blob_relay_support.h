@@ -21,8 +21,21 @@ class environment;
 
 namespace jogasaki::relay {
 
+/**
+ * @brief borrows the configured BLOB relay service from the framework environment
+ * @param env the framework environment
+ */
 void setup_blob_relay(tateyama::framework::environment& env);
+
+/**
+ * @brief releases Jogasaki's reference to the BLOB relay service
+ */
 void shutdown_blob_relay() noexcept;
+
+/**
+ * @brief returns whether the BLOB relay service is available
+ * @return true if the service is available
+ */
 [[nodiscard]] bool blob_relay_available() noexcept;
 
 }  // namespace jogasaki::relay

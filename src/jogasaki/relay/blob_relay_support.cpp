@@ -41,6 +41,9 @@ std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service>& service_holder
 }  // namespace
 
 void setup_blob_relay(tateyama::framework::environment& env) {
+    // Borrow the relay service instance from Tateyama and make it available to Jogasaki.
+    // Whether the service is available depends on the server configuration, so store whatever is
+    // provided here (possibly nullptr) and check its availability only when the service is needed.
     auto proxy = env.resource_repository().find<tateyama::grpc::blob_relay::service_adapter>();
     if (! proxy) {
         LOG_LP(INFO) << "data relay service is not available";

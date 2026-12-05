@@ -32,8 +32,9 @@
 
 - BLOBセッションの作成時にはトランザクションIDが必要になる。これはwork_contextの`transaction_`メンバから取得する
 
-- `global::relay_service()`でBLOB中継サービスのインスタンスを取得する
-  - このサービスを通じてBLOBセッションの作成・disposeを行う
+- resourceの開始時に`relay::setup_blob_relay()`がTateyamaからBLOB中継サービスを借用して保持する
+  - サーバー設定によってサービスが提供されない場合は`nullptr`を保持し、実際にBLOB中継が必要になった時点で利用可否を判定する
+  - `blob_session_container`は`relay::get_blob_relay_service()`でサービスを取得し、BLOBセッションの作成・disposeを行う
 
 - BLOBセッションを利用するのはUDFの呼び出し時が主なので、evaluator_contextにblob_session_container*を持たせて、UDF呼出し時にそこからBLOBセッションを取得できるようにする
 

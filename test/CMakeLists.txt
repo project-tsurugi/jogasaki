@@ -80,6 +80,8 @@ file(GLOB SRCS
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
         "jogasaki/dist/*.cpp"
+        "jogasaki/distributed_query/remote_record_codec_test.cpp"
+        "jogasaki/distributed_query/remote_type_codec_test.cpp"
         "jogasaki/error/*.cpp"
         "jogasaki/executor/*.cpp"
         "jogasaki/executor/batch/*.cpp"

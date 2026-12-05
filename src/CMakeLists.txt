@@ -14,6 +14,10 @@ set(MetadataProtoFiles
         ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/storage.proto
         )
 
+set(DistributedQueryProtoFiles
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/portable_type.proto
+        )
+
 set(KvsserviceProtoFiles
         ${CMAKE_SOURCE_DIR}/src/tateyama/proto/kvs/data.proto
         ${CMAKE_SOURCE_DIR}/src/tateyama/proto/kvs/request.proto
@@ -27,10 +31,12 @@ set(PROTOBUF_GENERATE_CPP_APPEND_PATH OFF)
 
 PROTOBUF_GENERATE_CPP(SqlProtobufSources SqlProtobufHeaders ${SqlProtoFiles})
 PROTOBUF_GENERATE_CPP(MetadataProtobufSources MetadataProtobufHeaders ${MetadataProtoFiles})
+PROTOBUF_GENERATE_CPP(DistributedQueryProtobufSources DistributedQueryProtobufHeaders ${DistributedQueryProtoFiles})
 PROTOBUF_GENERATE_CPP(KvsserviceProtobufSources KvsserviceProtobufHeaders ${KvsserviceProtoFiles})
 
 set(GENERATED_SQL_PROTO_SRCS ${SqlProtobufSources})
 set(GENERATED_METADATA_PROTO_SRCS ${MetadataProtobufSources})
+set(GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS ${DistributedQueryProtobufSources})
 
 set(GENERATED_KVSSERVICE_PROTO_SRCS ${KvsserviceProtobufSources})
 
@@ -40,6 +46,8 @@ add_custom_target(build_protos
         ${SqlProtoFiles}
         ${MetadataProtobufSources}
         ${SqlProtoFiles}
+        ${DistributedQueryProtoFiles}
+        ${DistributedQueryProtobufSources}
         ${KvsserviceProtoFiles}
         ${KvsserviceProtobufSources}
         )
@@ -142,6 +150,11 @@ else()
     list(APPEND SOURCES ${GRPC_DISABLED_SOURCES})
 endif()
 
+list(APPEND SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_record_codec.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_type_codec.cpp"
+)
+
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_reader.cpp"
@@ -161,6 +174,7 @@ endif()
 set_source_files_properties(
         ${GENERATED_SQL_PROTO_SRCS}
         ${GENERATED_METADATA_PROTO_SRCS}
+        ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
         PROPERTIES
         GENERATED TRUE
@@ -170,6 +184,7 @@ add_library(${ENGINE}
         ${SOURCES}
         ${GENERATED_SQL_PROTO_SRCS}
         ${GENERATED_METADATA_PROTO_SRCS}
+        ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
 )
 

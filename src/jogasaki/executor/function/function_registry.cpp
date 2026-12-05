@@ -15,22 +15,19 @@
  */
 #include "function_registry.h"
 
-#include <sstream>
-#include <utility>
-
-#include <glog/logging.h>
-
 #include <jogasaki/configuration.h>
 #include <jogasaki/executor/function/builtin_functions.h>
 #include <jogasaki/executor/function/builtin_scalar_functions.h>
 #include <jogasaki/executor/function/incremental/builtin_functions.h>
-#include <jogasaki/executor/function/udf_functions.h>
-#include <jogasaki/logging.h>
-#include <jogasaki/logging_helper.h>
-#include <jogasaki/udf/log/logging_prefix.h>
-#include <jogasaki/udf/udf_loader.h>
+#include <jogasaki/executor/function/udf_support.h>
 
 namespace jogasaki::executor::function {
+
+function_registry::function_registry() :
+    udf_support_(create_udf_support())
+{}
+
+function_registry::~function_registry() = default;
 
 void function_registry::initialize(configuration const& cfg) {
     clear_registrations();
@@ -38,36 +35,7 @@ void function_registry::initialize(configuration const& cfg) {
         *regular_provider_,
         scalar_functions_
     );
-    // Reuse UDF plugin objects across database stop/start; avoid reloading generated descriptors.
-    if (!udf_loader_) {
-        udf_loader_ = std::make_unique<plugin::udf::udf_loader>();
-        auto results = udf_loader_->load(std::string(cfg.plugin_directory()));
-        for (auto const& result : results) {
-            auto const status = result.status();
-            auto const outcome = plugin::udf::classify(status);
-
-            std::ostringstream oss;
-
-            oss << jogasaki::udf::log::prefix << plugin::udf::to_string_view(outcome)
-                << " status=" << plugin::udf::to_string_view(status) << " file=" << result.file()
-                << " detail=" << result.detail();
-
-            auto const message = oss.str();
-
-            switch (outcome) {
-                case plugin::udf::load_outcome::ok: LOG_LP(INFO) << message; break;
-                case plugin::udf::load_outcome::skipped: LOG_LP(WARNING) << message; break;
-                case plugin::udf::load_outcome::fail: LOG_LP(ERROR) << message; break;
-                default: LOG_LP(ERROR) << message; break;
-            }
-        }
-        for (auto& plugin : udf_loader_->get_plugins()) {
-            udf_plugins_.emplace_back(std::move(std::get<0>(plugin)), std::move(std::get<1>(plugin)),
-                std::move(std::get<2>(plugin)));
-        }
-    }
-    add_udf_functions(*regular_provider_, scalar_functions_,
-        table_functions_, udf_plugins_);
+    udf_support_->initialize(cfg, *regular_provider_, scalar_functions_, table_functions_);
     incremental::add_builtin_aggregate_functions(
         *aggregate_provider_,
         incremental_functions_
@@ -89,8 +57,7 @@ void function_registry::clear_registrations() {
 
 void function_registry::clear() {
     clear_registrations();
-    udf_plugins_.clear();
-    udf_loader_.reset();
+    udf_support_->clear();
 }
 
 }

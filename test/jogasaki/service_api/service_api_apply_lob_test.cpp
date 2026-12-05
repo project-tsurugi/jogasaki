@@ -62,6 +62,7 @@
 #include <jogasaki/lob/lob_reference.h>
 #include <jogasaki/meta/type_helper.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/relay/blob_relay_support_grpc.h>
 #include <jogasaki/test_utils/create_configuration.h>
 #include <jogasaki/test_utils/create_file.h>
 #include <jogasaki/test_utils/data_relay_client.h>
@@ -486,7 +487,7 @@ TEST_F(service_api_apply_lob_test, blob_relay_service_unavailable_aborts_tx) {
     test_begin(tx_handle);
 
     // simulate the situation where the relay service is not available
-    global::relay_service(nullptr);
+    relay::set_blob_relay_service(nullptr);
 
     {
         auto s = encode_execute_query(
@@ -513,7 +514,7 @@ TEST_F(service_api_apply_lob_test, explain_blob_relay_service_unavailable) {
     register_lob_tvf(decl_, called, 13000UL);
 
     // simulate the situation where the relay service is not available
-    global::relay_service(nullptr);
+    relay::set_blob_relay_service(nullptr);
 
     auto s = encode_explain_by_text("select r.output from t cross apply append(t.c1) as r");
     auto req = std::make_shared<tateyama::api::server::mock::test_request>(s, session_id_);

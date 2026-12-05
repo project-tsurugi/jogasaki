@@ -59,7 +59,6 @@
 #include <jogasaki/meta/type_helper.h>
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/test_utils/create_file.h>
-#include <jogasaki/test_utils/data_relay_client.h>
 #include <jogasaki/test_utils/temporary_folder.h>
 #include <jogasaki/utils/binary_printer.h>
 #include <jogasaki/utils/command_utils.h>

@@ -16,7 +16,6 @@
 #pragma once
 
 #include <memory>
-#include <vector>
 
 #include <yugawara/aggregate/configurable_provider.h>
 #include <yugawara/function/configurable_provider.h>
@@ -25,13 +24,14 @@
 #include <jogasaki/executor/function/incremental/aggregate_function_repository.h>
 #include <jogasaki/executor/function/scalar_function_repository.h>
 #include <jogasaki/executor/function/table_valued_function_repository.h>
-#include <jogasaki/udf/plugin_loader.h>
 
 namespace jogasaki {
 class configuration;
 }
 
 namespace jogasaki::executor::function {
+
+class udf_support;
 
 /**
  * @brief declarations, implementations, and UDF plugin resources managed as one unit
@@ -40,8 +40,8 @@ namespace jogasaki::executor::function {
  */
 class function_registry {
 public:
-    function_registry() = default;
-    ~function_registry() = default;
+    function_registry();
+    ~function_registry();
     function_registry(function_registry const&) = delete;
     function_registry& operator=(function_registry const&) = delete;
     function_registry(function_registry&&) = delete;
@@ -68,8 +68,7 @@ public:
 
 private:
     // Registrations are destroyed before UDF plugin resources (reverse member order).
-    std::unique_ptr<plugin::udf::plugin_loader> udf_loader_{};
-    std::vector<plugin::udf::plugin_entry> udf_plugins_{};
+    std::unique_ptr<udf_support> udf_support_{};
     std::shared_ptr<yugawara::function::configurable_provider> regular_provider_{
         std::make_shared<yugawara::function::configurable_provider>()};
     std::shared_ptr<yugawara::aggregate::configurable_provider> aggregate_provider_{

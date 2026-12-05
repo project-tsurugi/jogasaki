@@ -45,6 +45,7 @@
 #include <jogasaki/configuration.h>
 #include <jogasaki/executor/process/impl/variable_table_info.h>
 #include <jogasaki/model/port.h>
+#include <jogasaki/relay/blob_relay_support_grpc.h>
 #include <jogasaki/scheduler/hybrid_execution_mode.h>
 #include <jogasaki/utils/command_utils.h>
 
@@ -186,6 +187,7 @@ TEST_F(framework_test, quiescent_mode) {
     sv.shutdown();
 }
 
+#ifdef JOGASAKI_ENABLE_GRPC
 TEST_F(framework_test, blob_relay_service) {
     auto conf = create_config();
     framework::boot_mode mode = framework::boot_mode::database_server;
@@ -199,9 +201,9 @@ TEST_F(framework_test, blob_relay_service) {
     auto* db = sqlsvc->database();
     sv.start();
 
-    ASSERT_TRUE(global::relay_service());
-    global::relay_service(nullptr);
-    ASSERT_TRUE(! global::relay_service());
+    ASSERT_TRUE(relay::get_blob_relay_service());
+    relay::set_blob_relay_service(nullptr);
+    ASSERT_TRUE(! relay::get_blob_relay_service());
 
     sv.shutdown();
 }
@@ -222,9 +224,10 @@ TEST_F(framework_test, blob_relay_service_unavailable) {
     auto* db = sqlsvc->database();
     sv.start();
 
-    ASSERT_TRUE(! global::relay_service());
+    ASSERT_TRUE(! relay::get_blob_relay_service());
 
     sv.shutdown();
 }
 
+#endif
 }

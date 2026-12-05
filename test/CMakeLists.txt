@@ -46,14 +46,16 @@ function (add_test_executable source_file serial_execution)
             PRIVATE atomic
             PRIVATE protobuf::libprotobuf
             PRIVATE mpdecpp
-            PRIVATE data-relay-grpc
-            PRIVATE gRPC::grpc++
             PRIVATE absl_synchronization
             )
 
     target_sources(${test_target}
             PRIVATE ${source_file}
             )
+
+    if(ENABLE_GRPC)
+        target_link_libraries(${test_target} PRIVATE data-relay-grpc gRPC::grpc++)
+    endif()
 
     if(serial_execution)
         gtest_discover_tests(
@@ -103,6 +105,15 @@ file(GLOB SRCS
         "jogasaki/kvs/*.cpp"
         "jogasaki/utils/*.cpp"
         )
+
+if(NOT ENABLE_GRPC)
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/udf")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/function_registry_lifecycle_test\.cpp$")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/relay/")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/api/sql_apply_blob_test\.cpp$")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/api/sql_lob_function_invocation_test\.cpp$")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/service_api/service_api_apply_lob_test\.cpp$")
+endif()
 
 if(${SHARKSFIN_IMPLEMENTATION} STREQUAL "memory")
     # exclusive_ddl_dml test uses many txns and goes into infinite loop with jogasaki-memory
@@ -173,6 +184,7 @@ foreach(file ${SRCS})
     endif()
 endforeach()
 
+if(ENABLE_GRPC)
 # A real shared library exercises dlopen/dlclose ownership without an RPC server.
 add_library(udf_lifecycle_plugin SHARED fixtures/udf_lifecycle_plugin.cpp)
 target_link_libraries(udf_lifecycle_plugin PRIVATE jogasaki-impl gRPC::grpc++)
@@ -184,3 +196,4 @@ add_dependencies(function_registry_lifecycle_test udf_lifecycle_plugin)
 target_link_libraries(function_registry_lifecycle_test PRIVATE ${CMAKE_DL_LIBS})
 target_compile_definitions(function_registry_lifecycle_test PRIVATE
     UDF_LIFECYCLE_PLUGIN_PATH="$<TARGET_FILE:udf_lifecycle_plugin>")
+endif()

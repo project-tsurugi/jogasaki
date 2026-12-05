@@ -68,10 +68,6 @@
 #include <jogasaki/scheduler/task_scheduler.h>
 #include <jogasaki/status.h>
 #include <jogasaki/transaction_context.h>
-#include <jogasaki/udf/generic_client.h>
-#include <jogasaki/udf/plugin_api.h>
-#include <jogasaki/udf/plugin_loader.h>
-#include <jogasaki/udf/udf_config.h>
 #include <jogasaki/utils/use_counter.h>
 #include "commit_stats.h"
 
@@ -291,10 +287,6 @@ public:
     );
 
     status destroy_statement_internal(api::statement_handle prepared);
-    void add_udf_functions(
-        ::yugawara::function::configurable_provider& functions,
-        executor::function::scalar_function_repository& repo
-    );
 protected:
     status do_create_table(
         std::shared_ptr<yugawara::storage::table> table,

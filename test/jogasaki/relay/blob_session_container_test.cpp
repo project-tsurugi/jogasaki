@@ -27,7 +27,7 @@
 #include <jogasaki/api/resource/bridge.h>
 #include <jogasaki/api/service/bridge.h>
 #include <jogasaki/configuration.h>
-#include <jogasaki/executor/global.h>
+#include <jogasaki/relay/blob_relay_support_grpc.h>
 #include <jogasaki/relay/blob_session_container.h>
 
 #include "../test_root.h"
@@ -81,7 +81,7 @@ private:
 };
 
 TEST_F(blob_session_container_test, initialize_empty_container_without_transaction) {
-    auto relay_svc = global::relay_service();
+    auto relay_svc = relay::get_blob_relay_service();
     ASSERT_TRUE(relay_svc);
 
     blob_session_container container{std::nullopt};
@@ -96,7 +96,7 @@ TEST_F(blob_session_container_test, initialize_empty_container_without_transacti
 }
 
 TEST_F(blob_session_container_test, initialize_empty_container_with_transaction) {
-    auto relay_svc = global::relay_service();
+    auto relay_svc = relay::get_blob_relay_service();
     ASSERT_TRUE(relay_svc);
 
     std::uint64_t txid = 12345;
@@ -112,7 +112,7 @@ TEST_F(blob_session_container_test, initialize_empty_container_with_transaction)
 }
 
 TEST_F(blob_session_container_test, no_op_when_container_already_has_session) {
-    auto relay_svc = global::relay_service();
+    auto relay_svc = relay::get_blob_relay_service();
     ASSERT_TRUE(relay_svc);
 
     blob_session_container container{std::nullopt};
@@ -129,7 +129,7 @@ TEST_F(blob_session_container_test, no_op_when_container_already_has_session) {
 }
 
 TEST_F(blob_session_container_test, reinitialize_after_dispose) {
-    auto relay_svc = global::relay_service();
+    auto relay_svc = relay::get_blob_relay_service();
     ASSERT_TRUE(relay_svc);
 
     blob_session_container container{std::nullopt};

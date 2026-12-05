@@ -19,7 +19,6 @@
 #include <utility>
 
 #include <yugawara/function/configurable_provider.h>
-#include <data_relay_grpc/blob_relay/service.h>
 
 #include <jogasaki/api/impl/database.h>
 #include <jogasaki/configuration.h>
@@ -104,23 +103,6 @@ std::shared_ptr<storage::storage_manager> const& storage_manager(std::shared_ptr
         mgr = std::move(arg);
     }
     return mgr;
-}
-
-static std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> const&
-relay_service_internal(std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> arg, bool set) {
-    static std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> relay_service = nullptr;
-    if(set) {
-        relay_service = std::move(arg);
-    }
-    return relay_service;
-}
-
-void relay_service(std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> arg) {
-    relay_service_internal(std::move(arg), true);
-}
-
-std::shared_ptr<data_relay_grpc::blob_relay::blob_relay_service> const& relay_service() {
-    return relay_service_internal({}, false);
 }
 
 }  // namespace jogasaki::global

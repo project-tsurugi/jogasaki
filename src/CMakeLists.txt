@@ -112,6 +112,9 @@ file(GLOB SOURCES
         "jogasaki/storage/*.cpp"
         "jogasaki/utils/*.cpp"
         "jogasaki/dist/*.cpp"
+)
+
+file(GLOB GRPC_ENABLED_SOURCES
         "jogasaki/udf/*.cpp"
         "jogasaki/udf/bridge/*.cpp"
         "jogasaki/udf/data/*.cpp"
@@ -119,12 +122,15 @@ file(GLOB SOURCES
         "jogasaki/udf/descriptor/validation/*.cpp"
         "jogasaki/udf/log/*.cpp"
 )
-
-set(GRPC_ENABLED_SOURCES
+list(APPEND GRPC_ENABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_functions.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
 )
 set(GRPC_DISABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"
 )
@@ -144,14 +150,6 @@ set(ARROW_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/parquet_writer.cpp"
 )
 list(REMOVE_ITEM SOURCES ${ARROW_SOURCES})
-
-if(NOT ENABLE_GRPC)
-    list(FILTER SOURCES EXCLUDE REGEX "/jogasaki/udf/")
-    list(REMOVE_ITEM SOURCES
-            "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_functions.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
-    )
-endif()
 
 if(ENABLE_ALTIMETER)
 file(GLOB SRC_ALTIMETER_ENABLED

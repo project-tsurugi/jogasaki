@@ -24,13 +24,13 @@
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 
-#if defined(JOGASAKI_ENABLE_GRPC)
+#ifdef JOGASAKI_ENABLE_GRPC
 #include <data_relay_grpc/common/session.h>
 #endif
 
 namespace jogasaki::relay {
 
-#if defined(JOGASAKI_ENABLE_GRPC)
+#ifdef JOGASAKI_ENABLE_GRPC
 /**
  * @brief RAII container for BLOB session
  * @details This template class manages the lifecycle of a BLOB session and ensures proper disposal.

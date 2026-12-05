@@ -142,6 +142,10 @@ else()
     list(APPEND SOURCES ${GRPC_DISABLED_SOURCES})
 endif()
 
+list(APPEND SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_process_execution_block_shape.cpp"
+)
+
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_reader.cpp"

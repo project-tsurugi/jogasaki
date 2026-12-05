@@ -15,7 +15,7 @@
  */
 #pragma once
 
-#include <jogasaki/dist/remote_catalog_command.h>
+#include <jogasaki/distributed_query/remote_catalog_command.h>
 #include <jogasaki/model/statement.h>
 #include <jogasaki/model/statement_kind.h>
 #include <jogasaki/request_context.h>
@@ -29,12 +29,12 @@ namespace jogasaki::executor::common {
  */
 class create_foreign_catalog : public model::statement {
 public:
-    explicit create_foreign_catalog(dist::create_foreign_catalog_command command);
+    explicit create_foreign_catalog(distributed_query::create_foreign_catalog_command command);
     [[nodiscard]] model::statement_kind kind() const noexcept override;
     bool operator()(request_context& context) const;
 
 private:
-    dist::create_foreign_catalog_command command_{};
+    distributed_query::create_foreign_catalog_command command_{};
 };
 
 /**
@@ -44,12 +44,12 @@ private:
  */
 class drop_foreign_catalog : public model::statement {
 public:
-    explicit drop_foreign_catalog(dist::drop_foreign_catalog_command command);
+    explicit drop_foreign_catalog(distributed_query::drop_foreign_catalog_command command);
     [[nodiscard]] model::statement_kind kind() const noexcept override;
     bool operator()(request_context& context) const;
 
 private:
-    dist::drop_foreign_catalog_command command_{};
+    distributed_query::drop_foreign_catalog_command command_{};
 };
 
 } // namespace jogasaki::executor::common

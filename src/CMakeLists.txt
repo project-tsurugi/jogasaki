@@ -9,9 +9,12 @@ set(SqlProtoFiles
         ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/sql/error.proto
         )
 
-set(DistributedQueryProtoFiles
-        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/remote_execution_block.proto
-        )
+if(ENABLE_GRPC)
+    set(DistributedQueryProtoFiles
+            ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/portable_type.proto
+            ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/remote_execution_block.proto
+            )
+endif()
 
 set(MetadataProtoFiles
         ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/common.proto
@@ -33,7 +36,9 @@ set(KvsserviceProtoFiles
 # Work-around this with PROTOBUF_GENERATE_CPP_APPEND_PATH
 set(PROTOBUF_GENERATE_CPP_APPEND_PATH OFF)
 
-PROTOBUF_GENERATE_CPP(DistributedQueryProtobufSources DistributedQueryProtobufHeaders ${DistributedQueryProtoFiles})
+if(ENABLE_GRPC)
+    PROTOBUF_GENERATE_CPP(DistributedQueryProtobufSources DistributedQueryProtobufHeaders ${DistributedQueryProtoFiles})
+endif()
 
 PROTOBUF_GENERATE_CPP(SqlProtobufSources SqlProtobufHeaders ${SqlProtoFiles})
 PROTOBUF_GENERATE_CPP(MetadataProtobufSources MetadataProtobufHeaders ${MetadataProtoFiles})
@@ -90,7 +95,6 @@ file(GLOB SOURCES
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
         "jogasaki/error/*.cpp"
-        "jogasaki/dist/*.cpp"
         "jogasaki/external_log/*.cpp"
         "jogasaki/executor/*.cpp"
         "jogasaki/executor/batch/*.cpp"
@@ -198,7 +202,7 @@ set_source_files_properties(
         COMPILE_FLAGS "-Wno-unused-parameter -Wno-array-bounds"
 )
 
-if(ENABLE_DISTRIBUTED_QUERY_TEST_METADATA)
+if(ENABLE_GRPC AND ENABLE_DISTRIBUTED_QUERY_TEST_METADATA)
     set_property(SOURCE jogasaki/executor/common/create_table.cpp APPEND PROPERTY
         COMPILE_DEFINITIONS ENABLE_DISTRIBUTED_QUERY_TEST_METADATA)
 endif()
@@ -300,7 +304,6 @@ if(ENABLE_GRPC)
     target_link_libraries(${ENGINE}
             PRIVATE data-relay-grpc
             PRIVATE ${GRPC_LIBRARIES}
-            PRIVATE OpenSSL::Crypto
     )
     target_compile_definitions(${ENGINE} PRIVATE JOGASAKI_ENABLE_GRPC)
 endif()

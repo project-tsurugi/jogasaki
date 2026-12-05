@@ -22,6 +22,7 @@
 #include <grpcpp/create_channel.h>
 #include <grpcpp/channel.h>
 #include <grpcpp/security/credentials.h>
+#include <tateyama/metrics/metrics_store.h>
 
 #include <jogasaki/distributed_query/remote_server_configuration_validation.h>
 
@@ -70,20 +71,42 @@ status remote_server_channel_manager::start(std::vector<remote_server_configurat
     }
 
     channels_ = std::move(channels);
+    statistics_->channels.store(channels_.size(), std::memory_order_relaxed);
     return status::ok;
 }
 
 std::shared_ptr<grpc::ChannelInterface> remote_server_channel_manager::find_channel(
     std::string_view remote_server_name
 ) const {
+    statistics_->acquisitions.fetch_add(1, std::memory_order_relaxed);
     if (auto it = channels_.find(std::string{remote_server_name}); it != channels_.end()) {
         return it->second;
     }
+    statistics_->failures.fetch_add(1, std::memory_order_relaxed);
     return {};
 }
 
 void remote_server_channel_manager::stop() noexcept {
     channels_.clear();
+    statistics_->channels.store(0, std::memory_order_relaxed);
+}
+
+void remote_server_channel_manager::register_metrics(tateyama::metrics::metrics_store& store) const {
+    auto stats = statistics_;
+    auto add = [&](char const* key, auto reader) {
+        // A new database manager replaces this component's previous generation of metrics.
+        store.unregister_element(key);
+        store.register_item(tateyama::metrics::metrics_metadata{key, key, {}, {}}, std::move(reader));
+    };
+    add("distributed_query_channels", [stats] {
+        return static_cast<double>(stats->channels.load(std::memory_order_relaxed));
+    });
+    add("distributed_query_channel_acquisitions_total", [stats] {
+        return static_cast<double>(stats->acquisitions.load(std::memory_order_relaxed));
+    });
+    add("distributed_query_channel_failures_total", [stats] {
+        return static_cast<double>(stats->failures.load(std::memory_order_relaxed));
+    });
 }
 
 } // namespace jogasaki::distributed_query

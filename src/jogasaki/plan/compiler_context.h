@@ -24,9 +24,9 @@
 #include <yugawara/storage/configurable_provider.h>
 #include <yugawara/variable/configurable_provider.h>
 
-#include <jogasaki/dist/operation_location.h>
-#include <jogasaki/dist/remote_catalog_provider.h>
-#include <jogasaki/dist/symbol_locations.h>
+#include <jogasaki/distributed_query/operation_location.h>
+#include <jogasaki/distributed_query/remote_catalog_provider.h>
+#include <jogasaki/distributed_query/symbol_locations.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/model/graph.h>
@@ -61,19 +61,19 @@ public:
         return executable_statement_;
     }
 
-    void remote_catalogs(std::shared_ptr<dist::remote_catalog_snapshot const> catalogs) noexcept {
+    void remote_catalogs(std::shared_ptr<distributed_query::remote_catalog_snapshot const> catalogs) noexcept {
         remote_catalogs_ = std::move(catalogs);
     }
 
-    [[nodiscard]] std::shared_ptr<dist::remote_catalog_snapshot const> const& remote_catalogs() const noexcept {
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_snapshot const> const& remote_catalogs() const noexcept {
         return remote_catalogs_;
     }
 
-    void symbol_locations(std::shared_ptr<dist::symbol_locations const> locations) noexcept {
+    void symbol_locations(std::shared_ptr<distributed_query::symbol_locations const> locations) noexcept {
         symbol_locations_ = std::move(locations);
     }
 
-    [[nodiscard]] std::shared_ptr<dist::symbol_locations const> const& symbol_locations() const noexcept {
+    [[nodiscard]] std::shared_ptr<distributed_query::symbol_locations const> const& symbol_locations() const noexcept {
         return symbol_locations_;
     }
 
@@ -167,8 +167,8 @@ private:
     std::shared_ptr<class prepared_statement> prepared_statement_{};
     std::shared_ptr<class executable_statement> executable_statement_{};
     std::shared_ptr<::yugawara::storage::configurable_provider> storage_provider_{};
-    std::shared_ptr<dist::remote_catalog_snapshot const> remote_catalogs_{};
-    std::shared_ptr<dist::symbol_locations const> symbol_locations_{};
+    std::shared_ptr<distributed_query::remote_catalog_snapshot const> remote_catalogs_{};
+    std::shared_ptr<distributed_query::symbol_locations const> symbol_locations_{};
     std::shared_ptr<::yugawara::variable::configurable_provider> variable_provider_{};
     std::shared_ptr<::yugawara::function::configurable_provider> function_provider_{};
     std::shared_ptr<::yugawara::aggregate::configurable_provider> aggregate_provider_{};

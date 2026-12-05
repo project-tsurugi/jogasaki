@@ -46,7 +46,7 @@ CMakeのオプション名はCMake内で使用し、C++の条件コンパイル�
 `ENABLE_GRPC`の既定値は`ON`とする。
 `ON`ではgRPCを使用する機能と、その依存ライブラリ、ソースコード、試験を有効にする。
 `OFF`ではこれらをビルド・インストール対象から外し、gRPCに依存しない機能を維持する。
-現時点の主なgRPC依存機能には、UDF通信とBLOB中継が含まれる。
+現時点の主なgRPC依存機能には、UDF通信、BLOB中継、分散クエリが含まれる。
 
 通常のSQL処理、privileged/local BLOB、およびprotobufを利用するgRPC非依存の処理は、`OFF`でも維持する。
 C++の条件コンパイルには`JOGASAKI_ENABLE_GRPC`を使用する。

@@ -789,8 +789,10 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
     }
     rctx->enable_stats();
     auto& e = s.body();
+#ifdef JOGASAKI_ENABLE_GRPC
     // Retain compilation metadata; admission below checks only registrations used by this plan.
     rctx->remote_catalogs(e->mirrors()->remote_catalogs());
+#endif
     auto job = rctx->job();
     auto& ts = *rctx->scheduler();
 
@@ -808,6 +810,7 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
         return true; // inactive tx error - this is normal error so return true
     }
 
+#ifdef JOGASAKI_ENABLE_GRPC
     auto const& dependencies = e->mirrors()->remote_catalog_dependencies();
     if (!dependencies.empty()) {
         // This single snapshot read orders execution admission against DROP under the manager's existing mutex.
@@ -836,6 +839,7 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
             return true;
         }
     }
+#endif
     // acquire shared lock for DML operations
     if (e->is_execute() || (!e->is_ddl() && !e->is_empty())) {
         if (! acquire_shared_lock(*rctx, *e)) {

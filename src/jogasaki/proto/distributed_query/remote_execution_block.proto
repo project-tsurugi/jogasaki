@@ -30,22 +30,3 @@ message ResultValue {
     int64 int8_value = 2;
   }
 }
-
-// Explicit type parameters; display strings are never used to reconstruct types.
-message PortableType {
-  string kind = 1;
-  // Explicit presence, including zero, for older Protobuf generators.
-  oneof precision_presence {
-    uint64 precision = 2;
-  }
-  // Explicit presence, including zero, for older Protobuf generators.
-  oneof scale_presence {
-    uint64 scale = 3;
-  }
-  // Explicit presence, including zero, for older Protobuf generators.
-  oneof length_presence {
-    uint64 length = 4;
-  }
-  bool varying = 5;
-  bool with_time_zone = 6;
-}

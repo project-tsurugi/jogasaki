@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -62,6 +63,9 @@
 #include <jogasaki/distributed_query/remote_catalog_decoder.h>
 #include <jogasaki/distributed_query/remote_catalog_encoder.h>
 #include <jogasaki/distributed_query/remote_catalog_information.h>
+#include <jogasaki/distributed_query/remote_catalog_manager.h>
+#include <jogasaki/distributed_query/remote_function_id_registry.h>
+#include <jogasaki/distributed_query/remote_server_channel_manager.h>
 
 namespace jogasaki::testing {
 namespace {
@@ -104,6 +108,18 @@ std::shared_ptr<yugawara::schema::catalog> catalog_of(
         std::move(functions), std::move(aggregates)});
     return std::make_shared<yugawara::schema::catalog>("source", std::nullopt, std::move(schemas));
 }
+
+class fixed_fetcher final : public remote_catalog_fetcher {
+public:
+    explicit fixed_fetcher(remote_catalog_information info) : info_(std::move(info)) {}
+    status fetch(remote_catalog_reference const&, std::shared_ptr<grpc::ChannelInterface> const&,
+        std::chrono::system_clock::time_point, remote_catalog_information& out, std::string&, std::shared_ptr<error::error_info>*) override {
+        out = info_;
+        return status::ok;
+    }
+private:
+    remote_catalog_information info_;
+};
 
 // a table-valued return type nesting every column attribute the RPC must keep
 type_ptr tvf_return_type() {
@@ -294,6 +310,46 @@ TEST(remote_catalog_codec_test, round_trip_preserves_types_features_and_remote_i
     }
 }
 
+TEST(remote_catalog_codec_test, decoded_catalog_is_restored_by_manager_with_new_function_ids) {
+    auto message = encoded_source();
+    remote_catalog_information decoded{};
+    std::string diagnostic{};
+    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    auto ids = std::make_shared<remote_function_id_registry>();
+    remote_catalog_manager manager{std::make_shared<fixed_fetcher>(decoded),
+        remote_catalog_manager::default_fetch_timeout, ids};
+    remote_server_channel_manager channels{};
+    ASSERT_EQ(status::ok, channels.start({{"worker", "dns:///localhost:12345", false, root_certificate_source::none, {}}}));
+    ASSERT_EQ(status::ok, manager.start());
+    auto rc = manager.create({"remote", "worker"}, channels, diagnostic);
+    // row_id is outside the remote execution signature types; the coordinator rejects the whole catalog
+    EXPECT_NE(status::ok, rc);
+    EXPECT_FALSE(manager.find_catalog("remote"));
+    EXPECT_EQ(0U, ids->reserved_count());
+
+    for (auto& function : decoded.functions) {
+        if (function.name == "f") function.parameter_types.pop_back();
+    }
+    remote_catalog_manager accepted{std::make_shared<fixed_fetcher>(decoded),
+        remote_catalog_manager::default_fetch_timeout, ids};
+    ASSERT_EQ(status::ok, accepted.start());
+    ASSERT_EQ(status::ok, accepted.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+    auto schema = accepted.find_catalog("remote")->schema_provider().find("public");
+    ASSERT_TRUE(schema);
+    auto table = schema->storage_provider().find_table("t");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(41U, accepted.snapshot()->remote_definition(*table)->remote_definition_id);
+    auto index = schema->storage_provider().find_index("t_vc");
+    ASSERT_TRUE(index);
+    EXPECT_EQ(43U, accepted.snapshot()->remote_definition(*index)->remote_definition_id);
+    EXPECT_TRUE(index->features().contains(index_feature::unique_constraint));
+    EXPECT_TRUE(index->features().contains(index_feature::ties_ordered_by_primary_key));
+    ASSERT_EQ(2U, index->keys().size());
+    EXPECT_EQ("vc", index->keys()[0].column().simple_name());
+    EXPECT_EQ(takatori::relation::sort_direction::descendant, index->keys()[0].direction());
+    EXPECT_EQ(4U, ids->reserved_count());
+}
+
 TEST(remote_catalog_codec_test, absent_tie_ordering_feature_is_not_inferred) {
     auto message = encoded_source();
     for (auto& index : *message.mutable_index_list()) {
@@ -468,6 +524,105 @@ TEST(remote_catalog_codec_test, decoder_rejects_malformed_and_unknown_wire_value
     }
 }
 
+TEST(remote_catalog_codec_test, schema_absence_is_rejected_by_catalog_validation) {
+    // wire-valid, but the tables have no owning schema (L3-02 ownership rule)
+    auto message = encoded_source();
+    message.clear_schema_list();
+    remote_catalog_information decoded{};
+    std::string diagnostic{};
+    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    auto ids = std::make_shared<remote_function_id_registry>();
+    remote_catalog_manager manager{std::make_shared<fixed_fetcher>(decoded), remote_catalog_manager::default_fetch_timeout, ids};
+    remote_server_channel_manager channels{};
+    ASSERT_EQ(status::ok, channels.start({{"worker", "dns:///localhost:12345", false, root_certificate_source::none, {}}}));
+    ASSERT_EQ(status::ok, manager.start());
+    EXPECT_NE(status::ok, manager.create({"remote", "worker"}, channels, diagnostic));
+    EXPECT_NE(std::string::npos, diagnostic.find("orphan")) << diagnostic;
+    EXPECT_TRUE(manager.entries()->empty());
+}
+
+std::vector<wire::RemoteCatalogResponse> one_element_per_fragment(wire::RemoteCatalog const& catalog) {
+    std::vector<wire::RemoteCatalogResponse> result{};
+    auto next = [&]() -> wire::RemoteCatalog& {
+        result.emplace_back();
+        result.back().set_sequence_number(result.size() - 1);
+        return *result.back().mutable_catalog_fragment();
+    };
+    for (auto const& e : catalog.schema_list()) *next().add_schema_list() = e;
+    for (auto const& e : catalog.table_list()) *next().add_table_list() = e;
+    for (auto const& e : catalog.column_list()) *next().add_column_list() = e;
+    for (auto const& e : catalog.index_list()) *next().add_index_list() = e;
+    for (auto const& e : catalog.function_list()) *next().add_function_list() = e;
+    for (auto const& e : catalog.aggregate_function_list()) *next().add_aggregate_function_list() = e;
+    return result;
+}
+
+TEST(remote_catalog_fragment_test, reassembles_fragments_in_sequence) {
+    auto message = encoded_source();
+    auto responses = one_element_per_fragment(message);
+    // referenced elements (columns, tables) arrive after the schema that refers to them
+    remote_catalog_fragment_assembler assembler{};
+    std::string diagnostic{};
+    for (auto& response : responses) {
+        ASSERT_EQ(status::ok, assembler.accept(response, diagnostic)) << diagnostic;
+    }
+    EXPECT_EQ(responses.size(), assembler.fragments());
+    remote_catalog_information whole{};
+    remote_catalog_information assembled{};
+    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, whole, diagnostic));
+    ASSERT_EQ(status::ok, assembler.finish(assembled, diagnostic)) << diagnostic;
+    EXPECT_EQ(whole.columns.size(), assembled.columns.size());
+    EXPECT_EQ(whole.schemas[0].tables, assembled.schemas[0].tables);
+    EXPECT_EQ(whole.tables[0].columns, assembled.tables[0].columns);
+    EXPECT_EQ(whole.indices[1].keys[0].column, assembled.indices[1].keys[0].column);
+}
+
+TEST(remote_catalog_fragment_test, stream_violations_discard_received_fragments) {
+    auto message = encoded_source();
+    struct violation {
+        char const* name;
+        std::function<void(std::vector<wire::RemoteCatalogResponse>&)> edit;
+        status expected;
+    };
+    std::vector<violation> cases{
+        {"sequence gap", [](auto& r) { r[1].set_sequence_number(2); }, status::err_data_corruption},
+        {"sequence not from zero", [](auto& r) { for (auto& e : r) e.set_sequence_number(e.sequence_number() + 1); },
+            status::err_data_corruption},
+        {"missing fragment", [](auto& r) { r[1].clear_catalog_fragment(); }, status::err_data_corruption},
+        {"empty fragment", [](auto& r) { r[1].mutable_catalog_fragment()->Clear(); }, status::err_data_corruption},
+        {"oversized response", [](auto& r) {
+            r[1].mutable_catalog_fragment()->mutable_column_list(0)->set_column_name(
+                std::string(remote_catalog_max_message_size, 'x')); }, status::err_resource_limit_reached},
+    };
+    for (auto const& entry : cases) {
+        // schema, column, table: the second response carries a column
+        std::vector<wire::RemoteCatalogResponse> responses(3);
+        *responses[0].mutable_catalog_fragment()->add_schema_list() = message.schema_list(0);
+        *responses[1].mutable_catalog_fragment()->add_column_list() = message.column_list(0);
+        *responses[2].mutable_catalog_fragment()->add_table_list() = message.table_list(0);
+        for (std::size_t i = 0; i < responses.size(); ++i) responses[i].set_sequence_number(i);
+        entry.edit(responses);
+        remote_catalog_fragment_assembler assembler{};
+        std::string diagnostic{};
+        status rc = status::ok;
+        for (auto& response : responses) {
+            rc = assembler.accept(response, diagnostic);
+            if (rc != status::ok) break;
+        }
+        EXPECT_EQ(entry.expected, rc) << entry.name;
+        EXPECT_EQ(0U, assembler.fragments()) << entry.name;
+        EXPECT_EQ(0U, assembler.bytes()) << entry.name;
+        // nothing received before the violation can be used
+        remote_catalog_information destination{};
+        destination.schemas.push_back({"previous", {}, {}, {}, {}});
+        EXPECT_EQ(status::err_invalid_state, assembler.finish(destination, diagnostic)) << entry.name;
+        ASSERT_EQ(1U, destination.schemas.size());
+        EXPECT_EQ("previous", destination.schemas[0].name);
+    }
+}
+
+
+// Fail deterministically before the provider's shared_mutex is acquired recursively.
 class non_reentrant_storage final : public yugawara::storage::configurable_provider {
 public:
     mutable bool callback_active{};

@@ -31,15 +31,22 @@ protected:
 
 TEST_F(remote_server_channel_manager_test, reuses_channels_and_preserves_borrowed_channels_after_stop) {
     distributed_query::remote_server_channel_manager manager{};
+    auto statistics = manager.statistics();
     EXPECT_FALSE(manager.find_channel("worker"));
+    EXPECT_EQ(1, statistics->acquisitions.load());
+    EXPECT_EQ(1, statistics->failures.load());
     ASSERT_EQ(status::ok, manager.start(servers));
+    EXPECT_EQ(1, statistics->channels.load());
     auto channel = manager.find_channel("worker");
     ASSERT_TRUE(channel);
     EXPECT_EQ(channel, manager.find_channel("worker"));
     EXPECT_FALSE(manager.find_channel("unknown"));
     manager.stop();
     manager.stop();
+    EXPECT_EQ(0, statistics->channels.load());
     EXPECT_FALSE(manager.find_channel("worker"));
+    EXPECT_EQ(5, statistics->acquisitions.load());
+    EXPECT_EQ(3, statistics->failures.load());
     EXPECT_EQ(GRPC_CHANNEL_IDLE, channel->GetState(false));
 }
 

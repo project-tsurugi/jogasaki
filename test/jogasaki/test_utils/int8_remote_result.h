@@ -26,9 +26,9 @@
 
 #include <takatori/type/primitive.h>
 #include <jogasaki/data/small_record_store.h>
-#include <jogasaki/dist/remote_execution_result.h>
-#include <jogasaki/dist/remote_record_codec.h>
-#include <jogasaki/dist/remote_type_codec.h>
+#include <jogasaki/distributed_query/remote_execution_result.h>
+#include <jogasaki/distributed_query/remote_record_codec.h>
+#include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/serializer/value_writer.h>
 #include <jogasaki/meta/record_meta.h>
 
@@ -36,7 +36,7 @@ namespace jogasaki::test_utils {
 
 // Convenience view for tests that use BIGINT rows. Production results only carry encoded rows.
 struct int8_remote_result {
-    std::vector<dist::remote_result_column> columns{};
+    std::vector<distributed_query::remote_result_column> columns{};
     std::vector<std::vector<std::optional<std::int64_t>>> rows{};
     std::vector<std::string> encoded_rows{};
 };
@@ -55,7 +55,7 @@ private:
 } // namespace detail
 
 inline std::string serialize_int8_remote_result(int8_remote_result const& source) {
-    dist::remote_execution_result result{source.columns, source.encoded_rows};
+    distributed_query::remote_execution_result result{source.columns, source.encoded_rows};
     if (result.encoded_rows.empty()) {
         for (auto const& row : source.rows) {
             detail::remote_result_buffer buffer{};
@@ -68,16 +68,16 @@ inline std::string serialize_int8_remote_result(int8_remote_result const& source
             result.encoded_rows.emplace_back(buffer.release());
         }
     }
-    return dist::serialize_remote_execution_result(result);
+    return distributed_query::serialize_remote_execution_result(result);
 }
 
 inline std::optional<int8_remote_result> deserialize_int8_remote_result(
     std::string_view payload, std::string& error) {
-    auto decoded = dist::deserialize_remote_execution_result(payload, error);
+    auto decoded = distributed_query::deserialize_remote_execution_result(payload, error);
     if (!decoded) return {};
     int8_remote_result result{std::move(decoded->columns), {}, std::move(decoded->encoded_rows)};
     auto const all_int8 = std::all_of(result.columns.begin(), result.columns.end(), [](auto const& column) {
-        auto type = dist::decode_remote_type(column.type_payload);
+        auto type = distributed_query::decode_remote_type(column.type_payload);
         return type && type->kind() == takatori::type::type_kind::int8;
     });
     if (!all_int8) {
@@ -90,7 +90,7 @@ inline std::optional<int8_remote_result> deserialize_int8_remote_result(
     auto meta = std::make_shared<meta::record_meta>(std::move(fields), std::move(nullable));
     for (auto const& encoded : result.encoded_rows) {
         data::small_record_store record{meta};
-        if (!dist::decode_remote_record(encoded, *meta, record.ref(), error)) return {};
+        if (!distributed_query::decode_remote_record(encoded, *meta, record.ref(), error)) return {};
         std::vector<std::optional<std::int64_t>> row{};
         for (std::size_t i = 0; i < meta->field_count(); ++i) {
             if (meta->nullable(i) && record.ref().is_null(meta->nullity_offset(i))) row.emplace_back(std::nullopt);

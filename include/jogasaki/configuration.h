@@ -21,7 +21,7 @@
 #include <cstdlib>
 #include <vector>
 
-#include <jogasaki/dist/remote_server_configuration.h>
+#include <jogasaki/distributed_query/remote_server_configuration.h>
 #include <jogasaki/request_cancel_config.h>
 
 #include "commit_response.h"
@@ -850,11 +850,11 @@ public:
         distributed_query_coordinator_enabled_ = arg;
     }
 
-    [[nodiscard]] std::vector<dist::remote_server_configuration> const& distributed_query_remote_servers() const noexcept {
+    [[nodiscard]] std::vector<distributed_query::remote_server_configuration> const& distributed_query_remote_servers() const noexcept {
         return distributed_query_remote_servers_;
     }
 
-    void distributed_query_remote_servers(std::vector<dist::remote_server_configuration> arg) {
+    void distributed_query_remote_servers(std::vector<distributed_query::remote_server_configuration> arg) {
         distributed_query_remote_servers_ = std::move(arg);
     }
 
@@ -1046,7 +1046,7 @@ private:
     std::size_t table_metadata_lock_shards_ = 0;
     std::size_t udf_client_timeout_ = 0;
     bool distributed_query_coordinator_enabled_{};
-    std::vector<dist::remote_server_configuration> distributed_query_remote_servers_{};
+    std::vector<distributed_query::remote_server_configuration> distributed_query_remote_servers_{};
 };
 
 }  // namespace jogasaki

@@ -37,7 +37,7 @@ namespace tateyama::grpc::distributed_query {
 class service_adapter;
 }
 
-namespace jogasaki::dist {
+namespace jogasaki::distributed_query {
 class local_catalog_handler;
 class remote_process_handler;
 }
@@ -105,12 +105,14 @@ public:
      */
     [[nodiscard]] std::string_view label() const noexcept override;
 private:
-    void unregister_remote_handlers();
-    std::weak_ptr<tateyama::grpc::distributed_query::service_adapter> remote_service_adapter_{};
     std::shared_ptr<jogasaki::api::database> db_;  // to use incomplete object, do not add {} after var. name.
     std::shared_ptr<jogasaki::configuration> cfg_{};
-    std::shared_ptr<dist::remote_process_handler> remote_process_handler_{};
-    std::shared_ptr<dist::local_catalog_handler> catalog_handler_{};
+#ifdef JOGASAKI_ENABLE_GRPC
+    void unregister_remote_handlers();
+    std::weak_ptr<tateyama::grpc::distributed_query::service_adapter> remote_service_adapter_{};
+    std::shared_ptr<distributed_query::remote_process_handler> remote_process_handler_{};
+    std::shared_ptr<distributed_query::local_catalog_handler> catalog_handler_{};
+#endif
     bool started_{false};
     bool remote_enabled_{false};
 

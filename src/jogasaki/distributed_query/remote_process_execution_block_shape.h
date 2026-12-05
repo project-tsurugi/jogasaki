@@ -15,18 +15,41 @@
  */
 #pragma once
 
+
+
+/**
+ * @file
+ * @brief validate the currently supported shape of a remote execution block.
+ * @note Supports one scan/find source followed by filter/project and a single output.
+ * @todo Extend eligibility together with graph restoration, result binding, and termination tests.
+ */
+#include <cstddef>
+
 #include <takatori/relation/graph.h>
 
 namespace jogasaki::distributed_query {
 
+enum class remote_process_source_kind {
+    scan,
+    find,
+};
+
+struct remote_process_execution_block_shape {
+    bool eligible{};
+    remote_process_source_kind source{};
+    std::size_t intermediate_count{};
+};
+
 /**
- * @brief returns whether the process graph matches the phase-1 remote execution shape
- * @details The accepted shape is scan/find followed by zero or more filter/project operators
- * and a terminal offer. Empty or disconnected graphs, branches, cycles, missing connections,
- * and any other operators are rejected. This function checks graph structure only.
- * @param graph the relation graph to inspect
- * @return true if the graph is eligible
+ * @brief inspects whether the process graph matches the remote execution remote execution block rule.
+ * @details The accepted shape is `[scan|find] -> [filter|project]* -> offer`.
+ *     This is an intentionally narrow early rule, not the fundamental remote
+ *     execution validity definition. Branches, disconnected nodes, missing offer,
+ *     and other operators are rejected by the current execution block.
  */
+[[nodiscard]] remote_process_execution_block_shape inspect_remote_process_execution_block_shape(
+    takatori::relation::graph_type const& graph);
+
 [[nodiscard]] bool is_remote_process_execution_block_shape(
     takatori::relation::graph_type const& graph);
 

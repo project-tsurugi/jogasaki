@@ -1,5 +1,5 @@
 /*
- * Copyright 2018-2024 Project Tsurugi.
+ * Copyright 2018-2026 Project Tsurugi.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,14 +24,15 @@
 #include <string_view>
 #include <unistd.h>
 #include <gtest/gtest.h>
-#include <jogasaki/dist/test_root_certificate.h>
-#include <fstream>
-#include <jogasaki/utils/finally.h>
+#ifdef JOGASAKI_ENABLE_GRPC
+#include <jogasaki/distributed_query/test_root_certificate.h>
 #include <grpcpp/grpcpp.h>
-#include <tateyama/framework/transactional_kvs_resource.h>
 #include <tateyama/grpc/server_resource.h>
 #include <tateyama/grpc/distributed_query/service_adapter.h>
 #include <tateyama/proto/distributed_query/remote_catalog.grpc.pb.h>
+#include <jogasaki/utils/finally.h>
+#endif
+#include <tateyama/framework/transactional_kvs_resource.h>
 #include <jogasaki/kvs/database.h>
 
 #include <takatori/util/downcast.h>
@@ -366,13 +367,14 @@ TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg_out_of_range) {
     }
 }
 
+#ifdef JOGASAKI_ENABLE_GRPC
 TEST_F(resource_bridge_test, remote_catalog_failure_allows_database_start_retry) {
     ASSERT_EQ(status::ok, db_impl()->stop());
     auto cfg = db_impl()->configuration();
     cfg->distributed_query_coordinator_enabled(true);
     cfg->distributed_query_remote_servers({});
     EXPECT_EQ(status::err_invalid_argument, db_impl()->start());
-    cfg->distributed_query_remote_servers({{"worker", "dns:///localhost:12345", false, dist::root_certificate_source::none, {}}});
+    cfg->distributed_query_remote_servers({{"worker", "dns:///localhost:12345", false, distributed_query::root_certificate_source::none, {}}});
     // nothing listens on the worker: catalog management starts empty and does not call GetRemoteCatalog
     ASSERT_EQ(status::ok, db_impl()->start());
     auto manager = db_impl()->remote_catalogs_manager();
@@ -431,7 +433,7 @@ TEST_F(resource_bridge_test, disabled_coordinator_does_not_initialize_channels_o
     ASSERT_EQ(status::ok, db_impl()->stop());
     auto cfg = db_impl()->configuration();
     cfg->distributed_query_coordinator_enabled(false);
-    cfg->distributed_query_remote_servers({{"worker", "dns:///localhost:12345", false, dist::root_certificate_source::none, {}}});
+    cfg->distributed_query_remote_servers({{"worker", "dns:///localhost:12345", false, distributed_query::root_certificate_source::none, {}}});
     ASSERT_EQ(status::ok, db_impl()->start());
     EXPECT_FALSE(db_impl()->remote_server_channels().find_channel("worker"));
     EXPECT_FALSE(db_impl()->remote_catalogs());
@@ -705,8 +707,8 @@ TEST(resource_bridge_configuration_test, tls_defaults_cover_each_server) {
                 ASSERT_EQ(count, converted->distributed_query_remote_servers().size());
                 for (auto const& server : converted->distributed_query_remote_servers()) {
                     EXPECT_EQ(tls, server.secure);
-                    EXPECT_EQ(tls ? dist::root_certificate_source::grpc_default_roots
-                                  : dist::root_certificate_source::none, server.root_certificate);
+                    EXPECT_EQ(tls ? distributed_query::root_certificate_source::grpc_default_roots
+                                  : distributed_query::root_certificate_source::none, server.root_certificate);
                     EXPECT_TRUE(server.pem_root_certs.empty());
                 }
             }
@@ -714,7 +716,7 @@ TEST(resource_bridge_configuration_test, tls_defaults_cover_each_server) {
     }
 }
 
-TEST_F(resource_bridge_test, resolves_relative_certificate_and_rejects_missing_or_non_pem_file) {
+TEST_F(resource_bridge_test, resolves_relative_certificate_and_defers_certificate_validation_to_grpc) {
     test::temporary_folder directory{};
     directory.prepare();
     auto cleanup = utils::finally([&] { directory.clean(); });
@@ -728,14 +730,17 @@ TEST_F(resource_bridge_test, resolves_relative_certificate_and_rejects_missing_o
     };
     EXPECT_FALSE(parse());
     { std::ofstream out{certificate}; out << "not a PEM certificate"; }
-    EXPECT_FALSE(parse());
+    auto unparsed = parse();
+    ASSERT_TRUE(unparsed);
+    ASSERT_EQ(1U, unparsed->distributed_query_remote_servers().size());
+    EXPECT_EQ("not a PEM certificate", unparsed->distributed_query_remote_servers().front().pem_root_certs);
     std::string pem{::jogasaki::testing::remote_test_root_certificate};
     { std::ofstream out{certificate}; out << pem; }
     auto converted = parse();
     ASSERT_TRUE(converted);
     ASSERT_EQ(1U, converted->distributed_query_remote_servers().size());
     auto const& server = converted->distributed_query_remote_servers().front();
-    EXPECT_EQ(dist::root_certificate_source::pem, server.root_certificate);
+    EXPECT_EQ(distributed_query::root_certificate_source::pem, server.root_certificate);
     EXPECT_EQ(pem, server.pem_root_certs);
 }
 
@@ -757,5 +762,6 @@ TEST_F(remote_bridge_lifecycle_test, database_start_failure_leaves_handlers_unre
     EXPECT_TRUE(catalog_status().ok());
     EXPECT_EQ(grpc::StatusCode::INVALID_ARGUMENT, process_status().error_code());
 }
+#endif
 
 }

@@ -21,7 +21,7 @@
 #include <tateyama/api/server/request.h>
 #include <tateyama/api/server/session_info.h>
 
-#include <jogasaki/dist/remote_catalog_command.h>
+#include <jogasaki/distributed_query/remote_catalog_command.h>
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/error_code.h>
 #include <jogasaki/status.h>
@@ -56,7 +56,7 @@ static bool report_catalog_result(request_context& context, status result, std::
     return false;
 }
 
-create_foreign_catalog::create_foreign_catalog(dist::create_foreign_catalog_command command)
+create_foreign_catalog::create_foreign_catalog(distributed_query::create_foreign_catalog_command command)
     : command_(std::move(command)) {}
 
 model::statement_kind create_foreign_catalog::kind() const noexcept {
@@ -65,6 +65,7 @@ model::statement_kind create_foreign_catalog::kind() const noexcept {
 
 bool create_foreign_catalog::operator()(request_context& context) const {
     if (!validate_catalog_auth(context)) return false;
+#ifdef JOGASAKI_ENABLE_GRPC
     auto const& catalogs = context.remote_catalogs_manager();
     auto const* channels = context.remote_server_channels();
     if (!catalogs || !channels) {
@@ -73,15 +74,19 @@ bool create_foreign_catalog::operator()(request_context& context) const {
     }
     std::string diagnostic{};
     std::shared_ptr<error::error_info> failure{};
-    auto result = dist::execute_create_foreign_catalog(command_, *catalogs, *channels, diagnostic, &failure);
+    auto result = distributed_query::execute_create_foreign_catalog(command_, *catalogs, *channels, diagnostic, &failure);
     if (failure && result != status::ok) {
         error::set_error_info(context, failure);
         return false;
     }
     return report_catalog_result(context, result, diagnostic);
+#else
+    return report_catalog_result(context, status::err_unsupported,
+        "foreign catalog operations require ENABLE_GRPC=ON");
+#endif
 }
 
-drop_foreign_catalog::drop_foreign_catalog(dist::drop_foreign_catalog_command command)
+drop_foreign_catalog::drop_foreign_catalog(distributed_query::drop_foreign_catalog_command command)
     : command_(std::move(command)) {}
 
 model::statement_kind drop_foreign_catalog::kind() const noexcept {
@@ -90,14 +95,19 @@ model::statement_kind drop_foreign_catalog::kind() const noexcept {
 
 bool drop_foreign_catalog::operator()(request_context& context) const {
     if (!validate_catalog_auth(context)) return false;
+#ifdef JOGASAKI_ENABLE_GRPC
     auto const& catalogs = context.remote_catalogs_manager();
     if (!catalogs) {
         return report_catalog_result(context, status::err_invalid_state,
             "remote catalog manager is not available");
     }
     std::string diagnostic{};
-    auto result = dist::execute_drop_foreign_catalog(command_, *catalogs, diagnostic);
+    auto result = distributed_query::execute_drop_foreign_catalog(command_, *catalogs, diagnostic);
     return report_catalog_result(context, result, diagnostic);
+#else
+    return report_catalog_result(context, status::err_unsupported,
+        "foreign catalog operations require ENABLE_GRPC=ON");
+#endif
 }
 
 } // namespace jogasaki::executor::common

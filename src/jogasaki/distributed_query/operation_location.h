@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 #pragma once
-
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -22,88 +21,74 @@
 #include <string>
 #include <unordered_map>
 
+#include <jogasaki/status.h>
 #include <takatori/plan/graph.h>
 #include <takatori/plan/process.h>
 #include <takatori/plan/step.h>
 
-#include <jogasaki/status.h>
-
 namespace jogasaki::distributed_query {
-
+class remote_catalog_snapshot;
 /**
- * @brief engine-side view of the operation locations calculated by the compiler
- * @details The result is defined only for steps of the graph it was computed for.
+ * @brief Engine-side boundary for the compiler's operation location result (L3-03 [4], [5]).
+ * @details This interface adapts the formal compiler operation-location query.
+ * The formal adapter wraps compiler_result::operation_location_query() together with
+ * the engine's location_info registry. The result is defined only for steps of the graph it was
+ * computed for; steps added after compilation must never be passed.
  */
 class operation_locations {
 public:
     using location_id_type = std::uint64_t;
     using location_id_set_type = std::set<location_id_type>;
     static constexpr location_id_type local_location_id = 0;
-
     operation_locations() = default;
     operation_locations(operation_locations const&) = default;
     operation_locations& operator=(operation_locations const&) = default;
     operation_locations(operation_locations&&) = default;
     operation_locations& operator=(operation_locations&&) = default;
     virtual ~operation_locations() = default;
-
     [[nodiscard]] virtual location_id_set_type find(takatori::plan::step const& step) const = 0;
+    // Throws std::out_of_range for an unregistered ID, as symbol_location_query::of() does.
     [[nodiscard]] virtual std::string location_name(location_id_type id) const = 0;
 };
 
-/** @brief placement of one compiled process; an empty server denotes the coordinator */
+/** @brief Placement of one compiled process. An empty server means the coordinator. */
 struct process_location {
     std::string server{};
     operation_locations::location_id_type id{operation_locations::local_location_id};
 };
 
 /**
- * @brief process placements copied from an operation location result
- * @details The entries are keyed by compiled process identity and do not retain the source query.
+ * @brief Process placement copied out of an operation location result.
+ * @details Keyed by the identity of the compiled process steps. No reference to the query is kept,
+ * so the placement stays usable after the compiler result is released.
  */
 class process_locations {
 public:
     using entity_type = std::unordered_map<takatori::plan::process const*, process_location>;
-
     process_locations() = default;
-
-    /**
-     * @brief constructs a captured process placement set
-     * @param entity process placements keyed by compiled process identity
-     */
     explicit process_locations(entity_type entity) noexcept;
-
-    /**
-     * @brief returns the captured placement of a process
-     * @param process the compiled process to inspect
-     * @return the captured placement, or nullptr if the process was not captured
-     */
+    // nullptr if the process was not queried, i.e. it is foreign or was added after compilation.
     [[nodiscard]] process_location const* find(takatori::plan::process const& process) const noexcept;
-
-    /** @return the number of captured process placements */
     [[nodiscard]] std::size_t size() const noexcept;
-
 private:
     entity_type entity_{};
 };
 
 struct process_locations_result {
     std::shared_ptr<process_locations const> locations{};
-    /// @brief diagnostic for an invalid compiler result
+    // Non-empty means remote plan preparation failed; code preserves its classification.
     std::string error{};
     status code{status::err_unsupported};
 };
 
 /**
- * @brief captures the compiler-provided placement of each process without changing the graph
- * @details Local placement takes precedence when the compiler reports both local and remote locations.
- * A process with no executable location, multiple remote-only locations, or an unknown location is rejected.
- * @param graph the compiled plan graph
- * @param query the operation location result obtained from the compiler
- * @return the captured process placements, or a compiler error for an invalid result
+ * @brief Captures the formal placement of each compiled process without changing the graph.
+ * @details Each existing process is queried once. A remote process must already be separated by
+ * the compiler (fence converted to forward) and offer only into its single downstream forward; a
+ * remote process with inline emit is rejected instead of being rewritten, because new steps have no
+ * operation location.
  */
 [[nodiscard]] process_locations_result capture_process_locations(
-    takatori::plan::graph_type const& graph,
-    operation_locations const& query);
-
-}  // namespace jogasaki::distributed_query
+    takatori::plan::graph_type const& graph, operation_locations const& query,
+    remote_catalog_snapshot const* catalogs = nullptr);
+} // namespace jogasaki::distributed_query

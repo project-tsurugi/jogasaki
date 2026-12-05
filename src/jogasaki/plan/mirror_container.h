@@ -23,8 +23,8 @@
 
 #include <takatori/plan/process.h>
 
-#include <jogasaki/dist/operation_location.h>
-#include <jogasaki/dist/remote_catalog_provider.h>
+#include <jogasaki/distributed_query/operation_location.h>
+#include <jogasaki/distributed_query/remote_catalog_provider.h>
 #include <jogasaki/executor/process/impl/variable_table_info.h>
 #include <jogasaki/meta/external_record_meta.h>
 #include <jogasaki/plan/statement_work_level.h>
@@ -149,19 +149,19 @@ public:
      * @brief set the process placement captured from the compiler's operation location result
      * @param locations the captured placement, or nullptr if the compiler provided no such result
      */
-    void process_locations(std::shared_ptr<dist::process_locations const> locations) noexcept;
+    void process_locations(std::shared_ptr<distributed_query::process_locations const> locations) noexcept;
 
     /**
      * @brief accessor to the captured process placement
      * @returns the placement, or nullptr if not captured
      */
-    [[nodiscard]] std::shared_ptr<dist::process_locations const> const& process_locations() const noexcept;
+    [[nodiscard]] std::shared_ptr<distributed_query::process_locations const> const& process_locations() const noexcept;
 
     // Prepared and executable statements share this snapshot after catalog DROP.
-    void remote_catalogs(std::shared_ptr<dist::remote_catalog_snapshot const> snapshot) noexcept {
+    void remote_catalogs(std::shared_ptr<distributed_query::remote_catalog_snapshot const> snapshot) noexcept {
         remote_catalogs_ = std::move(snapshot);
     }
-    [[nodiscard]] std::shared_ptr<dist::remote_catalog_snapshot const> const& remote_catalogs() const noexcept {
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_snapshot const> const& remote_catalogs() const noexcept {
         return remote_catalogs_;
     }
 
@@ -185,8 +185,8 @@ private:
     storage::storage_operation storage_operation_{};
     bool reads_written_tables_{};
     bool emits_ordered_relation_{};
-    std::shared_ptr<dist::process_locations const> process_locations_{};
-    std::shared_ptr<dist::remote_catalog_snapshot const> remote_catalogs_{};
+    std::shared_ptr<distributed_query::process_locations const> process_locations_{};
+    std::shared_ptr<distributed_query::remote_catalog_snapshot const> remote_catalogs_{};
     std::vector<std::shared_ptr<yugawara::schema::catalog const>> remote_catalog_dependencies_{};
 };
 

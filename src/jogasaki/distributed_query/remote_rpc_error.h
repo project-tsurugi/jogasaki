@@ -20,11 +20,12 @@
 #include <grpcpp/support/status.h>
 
 #include <jogasaki/error_code.h>
+#include <jogasaki/status.h>
 
 namespace jogasaki::distributed_query {
 
 struct remote_rpc_error {
-    // Public SQL error classification.
+    status result;
     error_code code;
     std::string_view reason;
 };
@@ -33,39 +34,39 @@ struct remote_rpc_error {
 [[nodiscard]] inline remote_rpc_error classify_remote_rpc_error(grpc::StatusCode code) noexcept {
     switch (code) {
         case grpc::StatusCode::OK:
-            return {error_code::none, {}};
+            return {status::ok, error_code::none, {}};
         case grpc::StatusCode::CANCELLED:
-            return {error_code::sql_execution_exception, "was cancelled"};
+            return {status::err_io_error, error_code::sql_execution_exception, "was cancelled"};
         case grpc::StatusCode::DEADLINE_EXCEEDED:
-            return {error_code::sql_request_timeout_exception, "timed out"};
+            return {status::err_time_out, error_code::sql_request_timeout_exception, "timed out"};
         case grpc::StatusCode::RESOURCE_EXHAUSTED:
-            return {error_code::sql_execution_exception, "failed: resource exhausted"};
+            return {status::err_resource_limit_reached, error_code::sql_execution_exception, "failed: resource exhausted"};
         case grpc::StatusCode::UNAVAILABLE:
-            return {error_code::sql_execution_exception, "failed: remote server unavailable"};
+            return {status::err_io_error, error_code::sql_execution_exception, "failed: remote server unavailable"};
         case grpc::StatusCode::INVALID_ARGUMENT:
-            return {error_code::sql_execution_exception, "failed: invalid RPC request"};
+            return {status::err_invalid_argument, error_code::sql_execution_exception, "failed: invalid RPC request"};
         case grpc::StatusCode::DATA_LOSS:
-            return {error_code::sql_execution_exception, "failed: RPC reported data loss"};
+            return {status::err_invalid_state, error_code::internal_exception, "failed: RPC reported data loss"};
         case grpc::StatusCode::UNIMPLEMENTED:
-            return {error_code::unsupported_runtime_feature_exception, "failed: unsupported feature"};
+            return {status::err_unsupported, error_code::unsupported_runtime_feature_exception, "failed: unsupported feature"};
         case grpc::StatusCode::NOT_FOUND:
-            return {error_code::sql_execution_exception, "failed: remote RPC target not found"};
+            return {status::err_not_found, error_code::sql_execution_exception, "failed: remote RPC target not found"};
         case grpc::StatusCode::ALREADY_EXISTS:
-            return {error_code::sql_execution_exception, "failed: remote RPC target already exists"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: remote RPC target already exists"};
         case grpc::StatusCode::PERMISSION_DENIED:
-            return {error_code::sql_execution_exception, "failed: remote RPC permission denied"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: remote RPC permission denied"};
         case grpc::StatusCode::FAILED_PRECONDITION:
-            return {error_code::sql_execution_exception, "failed: remote precondition not satisfied"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: remote precondition not satisfied"};
         case grpc::StatusCode::ABORTED:
-            return {error_code::sql_execution_exception, "was aborted"};
+            return {status::err_unknown, error_code::sql_execution_exception, "was aborted"};
         case grpc::StatusCode::OUT_OF_RANGE:
-            return {error_code::sql_execution_exception, "failed: RPC reported an out-of-range error"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: RPC reported an out-of-range error"};
         case grpc::StatusCode::INTERNAL:
-            return {error_code::sql_execution_exception, "failed: RPC internal error"};
+            return {status::err_unknown, error_code::internal_exception, "failed: RPC internal error"};
         case grpc::StatusCode::UNAUTHENTICATED:
-            return {error_code::sql_execution_exception, "failed: remote RPC authentication failed"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: remote RPC authentication failed"};
         default:
-            return {error_code::sql_execution_exception, "failed: unclassified RPC error"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: unclassified RPC error"};
     }
 }
 

@@ -526,6 +526,8 @@ std::shared_ptr<class configuration> const& database::configuration() const noex
 
 database::database() : database(std::make_shared<class configuration>()) {}
 
+database::~database() = default;
+
 bool database::init() {
     global::storage_manager()->clear(); // clean up global objects first
     global::config_pool(cfg_);

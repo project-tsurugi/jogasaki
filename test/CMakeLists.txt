@@ -79,6 +79,7 @@ file(GLOB SRCS
         "jogasaki/api/kvsservice/*.cpp"
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
+        "jogasaki/distributed_query/*.cpp"
         "jogasaki/dist/*.cpp"
         "jogasaki/error/*.cpp"
         "jogasaki/executor/*.cpp"
@@ -107,6 +108,7 @@ file(GLOB SRCS
         )
 
 if(NOT ENABLE_GRPC)
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/distributed_query/")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/udf")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/function_registry_lifecycle_test\.cpp$")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/relay/")

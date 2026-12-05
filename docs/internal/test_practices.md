@@ -4,6 +4,40 @@ jogasakiプロジェクトにおけるテストコードの推奨記法をまと
 
 ---
 
+## テスト名にはsnake_caseを使う
+
+**ポリシー:** テストfixtureのクラス名とテストケース名にはsnake_caseを使う。既存のテストコードと表記を揃え、テスト一覧から対象と条件を読み取れる名前にする。
+
+**良い例:**
+
+```cpp
+class function_repository_test : public ::testing::Test {};
+
+TEST_F(function_repository_test, rejects_duplicate_scalar_function_id) {
+    // ...
+}
+```
+
+**悪い例:**
+
+```cpp
+class FunctionRepositoryTest : public ::testing::Test {};
+
+TEST_F(FunctionRepositoryTest, RejectsDuplicateScalarFunctionId) {
+    // ...
+}
+```
+
+---
+
+## 外部ライブラリとの境界を検証する
+
+**ポリシー:** 外部ライブラリを利用するテストは、Jogasakiから観測できる入力、出力、状態、エラーを検証する。外部ライブラリの非公開な内部状態、実装上の呼び出し回数、コンテナ配置など、そのライブラリが契約として保証していない詳細には依存しない。
+
+外部ライブラリの挙動を調査するための試験コードが必要な場合は、動作確認用として扱う。継続的にmergeするテストは、外部ライブラリの公開契約またはJogasakiが提供する契約に基づいて記述する。
+
+---
+
 ## クエリ結果の確認は `basic_record` の比較で行う
 
 **ポリシー:** クエリ結果の検証は、期待値となる `basic_record` を構築して `EXPECT_EQ` で比較する。`record_ref` のアクセサを使ってフィールドを個別にチェックしない。

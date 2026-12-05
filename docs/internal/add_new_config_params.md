@@ -55,6 +55,8 @@ https://github.com/project-tsurugi/jogasaki/blob/e6de63be570fabd9a607a6f65ee7129
 configurationに追加したものについては、database開始時にデフォルト値と異なるものをサーバーログに出力しているが、こちらは開発者のデバッグ用途である。
 https://github.com/project-tsurugi/jogasaki/blob/e6de63be570fabd9a607a6f65ee7129c3d43148f/include/jogasaki/configuration.h#L453
 
+configurationにパラメータを追加する場合は、デフォルト値と異なる設定を確認できるように `operator<<` 内の `print_non_default` の一覧にも追加する。tsurugi.iniに公開するパラメータは、上記のユーザー向けログ出力もあわせて確認する。
+
 ## tsurugi.iniのデフォルト値とconfigurationのデフォルト値
 
 tsurugi.iniのデフォルト値とconfigurationのデフォルト値(configurationのデフォルトコンストラクタで詰められる値)は基本的に一致させているが、一部例外もある。

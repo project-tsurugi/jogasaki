@@ -80,6 +80,8 @@ file(GLOB SRCS
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
         "jogasaki/dist/*.cpp"
+        "jogasaki/distributed_query/remote_rpc_error_test.cpp"
+        "jogasaki/distributed_query/remote_sql_error_test.cpp"
         "jogasaki/error/*.cpp"
         "jogasaki/executor/*.cpp"
         "jogasaki/executor/batch/*.cpp"
@@ -107,6 +109,7 @@ file(GLOB SRCS
         )
 
 if(NOT ENABLE_GRPC)
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/distributed_query/remote_rpc_error_test\\.cpp$")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/udf")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/function_registry_lifecycle_test\.cpp$")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/relay/")

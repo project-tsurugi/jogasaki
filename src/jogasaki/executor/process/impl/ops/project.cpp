@@ -48,6 +48,7 @@ project::project(
     processor_info const& info,
     operator_base::block_index_type block_index,
     takatori::tree::tree_fragment_vector<takatori::relation::project::column> const& columns,
+    variable_table const* host_variables,
     std::unique_ptr<operator_base> downstream
 ) :
     record_operator(index, info, block_index),
@@ -56,7 +57,7 @@ project::project(
 {
     evaluators_.reserve(columns.size());
     for(auto&& c: columns) {
-        evaluators_.emplace_back(c.value(), info.compiled_info(), info.host_variables());
+        evaluators_.emplace_back(c.value(), info.compiled_info(), host_variables);
     }
 }
 

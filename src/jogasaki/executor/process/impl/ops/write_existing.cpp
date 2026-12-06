@@ -243,7 +243,7 @@ operation_status write_existing::do_update(write_existing_context& ctx) {
            context.extracted_key(),
            context.extracted_value(),
            ctx.variables(),
-           host_variables() ? host_variables()->store().ref() : accessor::record_ref{}
+           host_variables_ ? host_variables_->store().ref() : accessor::record_ref{}
        ); res != status::ok) {
             abort_transaction(*ctx.transaction());
             return error_abort(ctx, res);
@@ -514,7 +514,8 @@ write_existing::write_existing(
     write_kind kind,
     yugawara::storage::index const& idx,
     sequence_view<key const> keys,
-    sequence_view<column const> columns
+    sequence_view<column const> columns,
+    variable_table const* host_variables
 ) :
     record_operator(index, info, block_index),
     kind_(kind),
@@ -523,9 +524,10 @@ write_existing::write_existing(
         idx,
         keys,
         columns,
-        info.host_variables() ? std::addressof(info.host_variables()->info()) : nullptr,
+        host_variables ? std::addressof(host_variables->info()) : nullptr,
         info.vars_info_list()[block_index],
-        info.compiled_info()))
+        info.compiled_info())),
+    host_variables_(host_variables)
 {
     primary_key_updated_ = updates_key(updates_);
     auto [targets, updated] = create_secondary_targets_and_key_update_list(idx, columns);
@@ -541,7 +543,8 @@ write_existing::write_existing(
     index::primary_target primary,
     std::vector<details::update_field> updates,
     std::vector<index::secondary_target> secondaries,
-    bool_list_type secondary_key_updated
+    bool_list_type secondary_key_updated,
+    variable_table const* host_variables
 ) :
     record_operator(index, info, block_index),
     kind_(kind),
@@ -549,7 +552,8 @@ write_existing::write_existing(
     secondaries_(std::move(secondaries)),
     primary_key_updated_(updates_key(updates)),
     secondary_key_updated_(std::move(secondary_key_updated)),
-    updates_(std::move(updates))
+    updates_(std::move(updates)),
+    host_variables_(host_variables)
 {}
 
 index::primary_target const& write_existing::primary() const noexcept {

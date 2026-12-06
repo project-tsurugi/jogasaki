@@ -43,6 +43,7 @@ processor::processor(
     std::shared_ptr<ops::io_info> io_info,
     std::shared_ptr<relation_io_map> relation_io_map,
     io_exchange_map& io_exchange_map,
+    variable_table const* host_variables,
     request_context* request_context
 ) :
     info_(std::move(info)),
@@ -52,6 +53,7 @@ processor::processor(
             std::move(io_info),
             std::move(relation_io_map),
             io_exchange_map,
+            host_variables,
             request_context
         )
     ),

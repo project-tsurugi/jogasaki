@@ -149,7 +149,7 @@ public:
     ) {
         up.output() >> agg.input();
         agg.output() >> down.input();
-        create_processor_info(nullptr, true);
+        create_processor_info(true);
 
         // Collect unique argument variables (deduplicated, in first-appearance order),
         // mirroring the internal logic of aggregate_group::create_arguments().

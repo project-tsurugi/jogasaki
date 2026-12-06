@@ -85,6 +85,7 @@ public:
      * @param compiler_ctx compiler context
      * @param io_info I/O information
      * @param relation_io_map mapping from relation to I/O index
+     * @param host_variables host variables bound to this execution
      * @param request_context request_context to pass memory resource to build the structures needed by this processor
      */
     operator_builder(
@@ -92,6 +93,7 @@ public:
         std::shared_ptr<io_info> io_info,
         std::shared_ptr<relation_io_map> relation_io_map,
         io_exchange_map& io_exchange_map,
+        variable_table const* host_variables,
         request_context* request_context = nullptr
     );
 
@@ -133,6 +135,7 @@ public:
     std::shared_ptr<relation_io_map> relation_io_map_{};
     operator_base::operator_index_type index_{};
     std::vector<std::shared_ptr<impl::scan_range>> scan_ranges_{};
+    variable_table const* host_variables_{};
     request_context* request_context_{};
 
 };
@@ -142,7 +145,9 @@ public:
  * @param info the processor information
  * @param io_info I/O information
  * @param relation_io_map mapping from relation to I/O index
- * @param resource the memory resource used to building operators
+ * @param io_exchange_map map from input/output to exchange operator
+ * @param host_variables host variables bound to this execution, or nullptr if none
+ * @param request_context request context used while building operators
  * @return the container holding created operators and related information
  * @throws plan::plan_exception if the processor construction fails
  */
@@ -151,6 +156,7 @@ public:
     std::shared_ptr<io_info> io_info,
     std::shared_ptr<relation_io_map> relation_io_map,
     io_exchange_map& io_exchange_map,
+    variable_table const* host_variables,
     request_context* request_context = nullptr
 );
 

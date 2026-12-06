@@ -154,6 +154,7 @@ public:
      * @param updates the updated field definition
      * @param secondaries the secondary targets of this write operation
      * @param secondary_key_updated list of flags indicating if one of index keys of secondary targets are updated
+     * @param host_variables host variables bound to this execution, or nullptr if none
      */
     write_existing(
         operator_index_type index,
@@ -163,7 +164,8 @@ public:
         index::primary_target primary,
         std::vector<details::update_field> updates,
         std::vector<index::secondary_target> secondaries,
-        bool_list_type secondary_key_updated
+        bool_list_type secondary_key_updated,
+        variable_table const* host_variables
     );
 
     /**
@@ -175,6 +177,7 @@ public:
      * @param idx the primary index that this write operation depends (secondaries under this primary are also handled)
      * @param keys takatori write keys information in the sense of primary index
      * @param columns takatori write columns information
+     * @param host_variables host variables bound to this execution, or nullptr if none
      */
     write_existing(
         operator_index_type index,
@@ -183,7 +186,8 @@ public:
         write_kind kind,
         yugawara::storage::index const& idx,
         sequence_view<key const> keys,
-        sequence_view<column const> columns
+        sequence_view<column const> columns,
+        variable_table const* host_variables
     );
 
     /**
@@ -235,6 +239,7 @@ private:
     bool primary_key_updated_{};
     bool_list_type secondary_key_updated_{};
     std::vector<details::update_field> updates_{};
+    variable_table const* host_variables_{};
 
     operation_status do_update(write_existing_context& ctx);
     operation_status do_delete(write_existing_context& ctx);

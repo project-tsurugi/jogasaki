@@ -47,10 +47,6 @@ operator_base::operator_index_type operator_base::index() const noexcept {
     return index_;
 }
 
-variable_table const* operator_base::host_variables() const noexcept {
-    return processor_info_->host_variables();
-}
-
 void operator_base::dump(std::string_view indent) const noexcept {
     int width = 34 > indent.length() ? 34
         - static_cast<int>(indent.length()) : 0;

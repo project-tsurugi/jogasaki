@@ -26,6 +26,7 @@
 #include <jogasaki/executor/exchange/step.h>
 #include <jogasaki/model/task.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/scheduler/conditional_task.h>
 #include <jogasaki/scheduler/flat_task.h>
 #include <jogasaki/scheduler/hybrid_execution_mode.h>
 #include <jogasaki/scheduler/job_context.h>
@@ -95,6 +96,35 @@ TEST_F(serial_task_scheduler_test, multiple_tasks) {
     s.wait_for_progress(jobid);
     ASSERT_TRUE(pt0);
     ASSERT_TRUE(pt1);
+}
+
+TEST_F(serial_task_scheduler_test, stop_discards_tasks_and_conditional_tasks) {
+    serial_task_scheduler s{};
+    bool executed = false;
+    bool checked = false;
+    bool body_executed = false;
+    auto task = std::make_shared<test_task>([&]() {
+        executed = true;
+    });
+    job_context jctx{};
+    request_context rctx{};
+    rctx.job(maybe_shared_ptr{&jctx});
+    auto jobid = jctx.id();
+    s.schedule_task(flat_task{task_enum_tag<scheduler::flat_task_kind::wrapped>, &rctx, task});
+    s.schedule_conditional_task(conditional_task{&rctx, [&]() {
+        checked = true;
+        return true;
+    }, [&]() {
+        body_executed = true;
+    }});
+    s.stop();
+
+    // queues are thread local, so a later wait on this thread must not run anything discarded by stop()
+    serial_task_scheduler next{};
+    next.wait_for_progress(jobid);
+    EXPECT_FALSE(executed);
+    EXPECT_FALSE(checked);
+    EXPECT_FALSE(body_executed);
 }
 
 }

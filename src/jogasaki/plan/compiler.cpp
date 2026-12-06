@@ -948,7 +948,6 @@ static bool reads_written_tables(takatori::statement::statement const& statement
     return std::any_of(written.begin(), written.end(), [&](auto* t) { return read.count(t) != 0; });
 }
 
-
 static status prepare(
     std::string_view sql,
     compiler_context &ctx,
@@ -991,10 +990,8 @@ static status prepare(
         ctx.aggregate_provider()
     });
     yugawara::schema::catalog catalog{std::string{default_catalog_name}};
-    catalog.schema_provider(schema_provider);
+    catalog.schema_provider(std::move(schema_provider));
     yugawara::schema::search_path schema_search_path{{schema}};
-
-
     mizugaki::analyzer::sql_analyzer_options opts{
         maybe_shared_ptr{std::addressof(catalog)},
         maybe_shared_ptr{std::addressof(schema_search_path)},
@@ -1684,7 +1681,6 @@ static status create_executable_statement(compiler_context& ctx, parameter_set c
             create_mirror_for_write(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
             break;
         case statement_kind::execute:
-
             create_mirror_for_execute(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
             break;
         case statement_kind::create_table:

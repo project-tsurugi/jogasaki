@@ -202,11 +202,6 @@ set_source_files_properties(
         COMPILE_FLAGS "-Wno-unused-parameter -Wno-array-bounds"
 )
 
-if(ENABLE_GRPC AND ENABLE_DISTRIBUTED_QUERY_TEST_METADATA)
-    set_property(SOURCE jogasaki/executor/common/create_table.cpp APPEND PROPERTY
-        COMPILE_DEFINITIONS ENABLE_DISTRIBUTED_QUERY_TEST_METADATA)
-endif()
-
 add_library(${ENGINE}
         ${SOURCES}
         ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}

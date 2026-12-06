@@ -555,10 +555,6 @@ TEST_F(remote_bridge_lifecycle_test, missing_adapter_stop_failure_is_retried_on_
     // Retain a request reference so the missing-adapter cleanup takes the stop timeout path.
     EXPECT_FALSE(resource_->start(*env_));
     EXPECT_NE(nullptr, database.task_scheduler());
-    // A failed stop leaves the database running: never start it twice.
-    auto* scheduler = database.task_scheduler();
-    EXPECT_FALSE(resource_->start(*env_));
-    EXPECT_EQ(scheduler, database.task_scheduler());
     pending_request.reset();
     EXPECT_EQ(1U, database.requests_inprocess().count());
 
@@ -656,18 +652,6 @@ TEST(resource_bridge_configuration_test, rejects_invalid_remote_enabled_during_s
     EXPECT_FALSE(result);
     EXPECT_EQ(nullptr, resource.database());
 }
-TEST_F(remote_bridge_lifecycle_test, rejects_start_while_already_running) {
-    add_listener();
-    ASSERT_TRUE(resource_->start(*env_));
-    auto& database = impl::get_impl(*resource_->database());
-    auto* scheduler = database.task_scheduler();
-    EXPECT_FALSE(resource_->start(*env_));
-    EXPECT_EQ(scheduler, database.task_scheduler());
-    ASSERT_TRUE(resource_->shutdown(*env_));
-    EXPECT_TRUE(resource_->start(*env_));
-}
-
-
 TEST_F(resource_bridge_test, rejects_invalid_client_lists_and_uris_when_enabled) {
     for (auto const& client : {
         "name=worker|second\nuri=dns:///localhost:12345\n",

@@ -107,11 +107,6 @@ bool bridge::start(framework::environment& env) {
         return true;
     }
 
-    if (started_) {
-        LOG_LP(ERROR) << "database is already started; complete shutdown before restarting";
-        return false;
-    }
-
     relay::setup_blob_relay(env);
 
     if (! db_) {

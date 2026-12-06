@@ -141,8 +141,8 @@ public:
         ASSERT_TRUE(server_a_); ASSERT_TRUE(server_b_); a_.value = 101; b_.value = 202;
         auto cfg = std::make_shared<configuration>(); cfg->thread_pool_size(4); cfg->distributed_query_coordinator_enabled(true);
         cfg->distributed_query_remote_servers({
-            {"worker_a", "127.0.0.1:" + std::to_string(first), false, distributed_query::root_certificate_source::none, {}},
-            {"worker_b", "127.0.0.1:" + std::to_string(second), false, distributed_query::root_certificate_source::none, {}}});
+            {"worker_a", "dns:///127.0.0.1:" + std::to_string(first), false, distributed_query::root_certificate_source::none, {}},
+            {"worker_b", "dns:///127.0.0.1:" + std::to_string(second), false, distributed_query::root_certificate_source::none, {}}});
         db_setup(cfg);
         execute_statement("CREATE FOREIGN CATALOG worker_a SERVER worker_a");
         execute_statement("CREATE FOREIGN CATALOG worker_b SERVER worker_b");

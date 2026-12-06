@@ -49,6 +49,7 @@ public:
      * @param io_info input/output information
      * @param relation_io_map mapping from relation to input/output indices
      * @param io_exchange_map map from input/output to exchange operator
+     * @param host_variables host variables bound to this execution
      * @param request_context request_context to pass memory resource to build the structures needed by this processor
      * @throws plan::plan_exception if the processor construction fails
      */
@@ -57,6 +58,7 @@ public:
         std::shared_ptr<ops::io_info> io_info,
         std::shared_ptr<relation_io_map> relation_io_map,
         io_exchange_map& io_exchange_map,
+        variable_table const* host_variables,
         request_context* request_context
     );
 

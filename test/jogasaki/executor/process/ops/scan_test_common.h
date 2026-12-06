@@ -253,12 +253,12 @@ public:
         variable_table* host_vars = nullptr
     ) {
         target.output() >> down.input();
-        create_processor_info(host_vars);
+        create_processor_info();
         auto dummy_tx = std::make_shared<transaction_context>();
         dummy_tx->error_info(create_error_info(error_code::none, "", status::err_unknown));
         request_context_.transaction(dummy_tx);
         io_exchange_map exchange_map{};
-        operator_builder builder{processor_info_, {}, {}, exchange_map, &request_context_};
+        operator_builder builder{processor_info_, {}, {}, exchange_map, host_vars, &request_context_};
         auto range = (builder.create_scan_ranges(target))[0];
         return scan_executor{
             range,

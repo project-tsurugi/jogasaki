@@ -41,10 +41,11 @@ filter::filter(
     const processor_info& info,
     operator_base::block_index_type block_index,
     const takatori::scalar::expression& expression,
+    variable_table const* host_variables,
     std::unique_ptr<operator_base> downstream
 ) :
     record_operator(index, info, block_index),
-    evaluator_(expression, info.compiled_info(), info.host_variables()),
+    evaluator_(expression, info.compiled_info(), host_variables),
     downstream_(std::move(downstream))
 {}
 

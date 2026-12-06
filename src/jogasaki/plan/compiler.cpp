@@ -988,14 +988,13 @@ executor::process::step create(
     takatori::plan::process const& process,
     compiled_info const& info,
     std::shared_ptr<mirror_container> const& mirrors,
-    variable_table const* host_variables
+    std::shared_ptr<variable_table const> host_variables
 ) {
     auto& mirror = mirrors->at(std::addressof(process));
     auto pinfo = executor::process::prepare_processor(
         process.operators(),
         info,
-        mirror,
-        host_variables);
+        mirror);
     pinfo->statement_reads_written_tables(mirrors->reads_written_tables());
 
     yugawara::binding::factory bindings{};
@@ -1009,8 +1008,10 @@ executor::process::step create(
     for(std::size_t i=0, n=offers.size(); i < n; ++i) {
         outputs[offers[i]] = i;
     }
-    return executor::process::prepare_process(std::move(pinfo),
-        std::make_shared<executor::process::relation_io_map>(std::move(inputs), std::move(outputs)));
+    return executor::process::prepare_process(
+        std::move(pinfo),
+        std::make_shared<executor::process::relation_io_map>(std::move(inputs), std::move(outputs)),
+        std::move(host_variables));
 }
 
 executor::exchange::forward::step create(
@@ -1442,7 +1443,7 @@ static void create_mirror_for_execute(
                     break;
                 case takatori::plan::step_kind::process: {
                     auto& process = unsafe_downcast<takatori::plan::process const>(s);  //NOLINT
-                    steps[&process] = &mirror->emplace<executor::process::step>(create(process, info, mirrors, vars.get()));
+                    steps[&process] = &mirror->emplace<executor::process::step>(create(process, info, mirrors, vars));
                     break;
                 }
                 default:

@@ -107,12 +107,18 @@ std::shared_ptr<io_info> step::create_io_info() {
 step::step(
     std::shared_ptr<processor_info> info,
     std::shared_ptr<class relation_io_map> relation_io_map,
-    std::shared_ptr<class io_info> io_info
+    std::shared_ptr<class io_info> io_info,
+    std::shared_ptr<variable_table const> host_variables
 ) :
     info_(std::move(info)),
     io_info_(std::move(io_info)),
-    relation_io_map_(std::move(relation_io_map))
+    relation_io_map_(std::move(relation_io_map)),
+    host_variables_(std::move(host_variables))
 {}
+
+std::shared_ptr<variable_table const> const& step::host_variables() const noexcept {
+    return host_variables_;
+}
 
 model::step_kind step::kind() const noexcept {
     return model::step_kind::process;

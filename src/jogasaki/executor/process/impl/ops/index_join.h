@@ -124,6 +124,7 @@ public:
         std::vector<details::search_key_field_info> search_key_fields,
         takatori::util::optional_ptr<takatori::scalar::expression const> condition,
         std::vector<details::secondary_index_field_info> secondary_key_fields,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream
     ) noexcept:
         record_operator(index, info, block_index),
@@ -141,7 +142,7 @@ public:
         condition_(std::move(condition)),
         downstream_(std::move(downstream)),
         evaluator_(condition_ ?
-            expr::evaluator{*condition_, info.compiled_info(), info.host_variables()} :
+            expr::evaluator{*condition_, info.compiled_info(), host_variables} :
             expr::evaluator{}
         )
     {}
@@ -162,6 +163,7 @@ public:
         kvs::end_point_kind end_endpoint,
         takatori::util::optional_ptr<takatori::scalar::expression const> condition,
         std::vector<details::secondary_index_field_info> secondary_key_fields,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream
     ) noexcept:
         record_operator(index, info, block_index),
@@ -182,7 +184,7 @@ public:
         condition_(std::move(condition)),
         downstream_(std::move(downstream)),
         evaluator_(condition_ ?
-            expr::evaluator{*condition_, info.compiled_info(), info.host_variables()} :
+            expr::evaluator{*condition_, info.compiled_info(), host_variables} :
             expr::evaluator{}
         )
     {}
@@ -198,6 +200,7 @@ public:
         takatori::tree::tree_fragment_vector<takatori::relation::join_find::key> const& keys,
         takatori::util::optional_ptr<takatori::scalar::expression const> condition,
         yugawara::storage::index const* secondary_idx,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream
     ) :
         index_join(
@@ -224,10 +227,12 @@ public:
             details::create_search_key_fields(
                 secondary_idx != nullptr ? *secondary_idx : primary_idx,
                 keys,
-                info
+                info,
+                host_variables
             ),
             condition,
             details::create_secondary_key_fields(secondary_idx),
+            host_variables,
             std::move(downstream)
         )
     {}
@@ -246,6 +251,7 @@ public:
         kvs::end_point_kind end_endpoint,
         takatori::util::optional_ptr<takatori::scalar::expression const> condition,
         yugawara::storage::index const* secondary_idx,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream
     ) :
         index_join(
@@ -272,17 +278,20 @@ public:
             details::create_search_key_fields(
                 secondary_idx != nullptr ? *secondary_idx : primary_idx,
                 begin_for_scan,
-                info
+                info,
+                host_variables
             ),
             begin_endpoint,
             details::create_search_key_fields(
                 secondary_idx != nullptr ? *secondary_idx : primary_idx,
                 end_for_scan,
-                info
+                info,
+                host_variables
             ),
             end_endpoint,
             condition,
             details::create_secondary_key_fields(secondary_idx),
+            host_variables,
             std::move(downstream)
         )
     {}

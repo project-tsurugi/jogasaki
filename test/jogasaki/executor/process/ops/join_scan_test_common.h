@@ -104,6 +104,7 @@ struct join_scan_executor {
         kvs::end_point_kind end_endpoint,
         optional_ptr<scalar::expression const> condition,
         yugawara::storage::index const* secondary_idx,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream,
         std::unique_ptr<sos::adapter::storage> primary_stg,
         std::unique_ptr<sos::adapter::storage> secondary_stg,
@@ -115,7 +116,7 @@ struct join_scan_executor {
     ) :
         op_{kind, 0, pinfo, 0, primary_idx, columns,
             begin_keys, begin_endpoint, end_keys, end_endpoint,
-            condition, secondary_idx, std::move(downstream)},
+            condition, secondary_idx, host_variables, std::move(downstream)},
         match_info_{op_.match_info().begin_fields_,
             op_.match_info().begin_endpoint_,
             op_.match_info().end_fields_,
@@ -322,7 +323,7 @@ public:
     ) {
         up.output() >> target.left();
         target.output() >> down.input();
-        create_processor_info(host_vars);
+        create_processor_info();
         request_context_.transaction(tx);
         return join_scan_executor{
             *processor_info_,
@@ -335,6 +336,7 @@ public:
             utils::from(target.upper().kind()),
             target.condition(),
             secondary_idx,
+            host_vars,
             down.take(),
             std::move(primary_stg),
             std::move(secondary_stg),

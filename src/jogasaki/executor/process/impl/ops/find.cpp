@@ -95,6 +95,7 @@ find::find(
     yugawara::storage::index const& primary_idx,
     sequence_view<column const> columns,
     yugawara::storage::index const* secondary_idx,
+    variable_table const* host_variables,
     std::unique_ptr<operator_base> downstream
 ) :
     find(
@@ -103,7 +104,8 @@ find::find(
         block_index,
         primary_idx.simple_name(),
         secondary_idx != nullptr ? secondary_idx->simple_name() : "",
-        details::create_search_key_fields((secondary_idx != nullptr ? *secondary_idx : primary_idx), keys, info),
+        details::create_search_key_fields(
+            (secondary_idx != nullptr ? *secondary_idx : primary_idx), keys, info, host_variables),
         index::create_fields<column>(primary_idx, columns, info.vars_info_list()[block_index], true, true),
         index::create_fields<column>(primary_idx, columns, info.vars_info_list()[block_index], false, true),
         create_secondary_key_fields(secondary_idx),

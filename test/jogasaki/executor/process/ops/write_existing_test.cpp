@@ -277,7 +277,7 @@ TEST_F(write_existing_test, prepares_secondaries_once_without_primary_lookup) {
     provider->primary_lookups = 0;
     provider->observe = true;
     write_existing wrt{0, *processor_info_, 0, write_kind::update, *primary,
-        target.keys(), target.columns()};
+        target.keys(), target.columns(), nullptr};
     EXPECT_EQ(1, provider->enumerations);
     EXPECT_EQ(0, provider->primary_lookups);
 }
@@ -300,7 +300,8 @@ TEST_F(write_existing_test , simple_update) {
         write_kind::update,
         *i1_,
         target.keys(),
-        target.columns()
+        target.columns(),
+        nullptr
     };
 
     mock::task_context task_ctx{};
@@ -354,7 +355,8 @@ TEST_F(write_existing_test , nullable_columns) {
         write_kind::update,
         *i1nullable_,
         target.keys(),
-        target.columns()
+        target.columns(),
+        nullptr
     };
 
     mock::task_context task_ctx{};
@@ -409,7 +411,8 @@ TEST_F(write_existing_test , update_multi_columns) {
         write_kind::update,
         *i1_,
         target.keys(),
-        target.columns()
+        target.columns(),
+        nullptr
     };
 
     mock::task_context task_ctx{};
@@ -464,7 +467,8 @@ TEST_F(write_existing_test , update_secondary) {
         write_kind::update,
         *i100_,
         target.keys(),
-        target.columns()
+        target.columns(),
+        nullptr
     };
 
     mock::task_context task_ctx{};

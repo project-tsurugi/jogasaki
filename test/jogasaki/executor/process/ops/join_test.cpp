@@ -138,9 +138,9 @@ public:
     ) {
         tc.output() >> join_rel_op.input();
         join_rel_op.output() >> down.input();
-        create_processor_info(nullptr, true);
+        create_processor_info(true);
         join<iterator> op{0, *processor_info_, 0,
-            join_rel_op.operator_kind(), join_rel_op.condition(), down.take()};
+            join_rel_op.operator_kind(), join_rel_op.condition(), nullptr, down.take()};
         auto const idx = op.block_index();
         return join_executor{std::move(op), processor_info_->vars_info_list()[idx],
             &resource_, &varlen_resource_, &request_context_};

@@ -80,14 +80,12 @@ bool processor_details::has_values_operator() const noexcept {
 processor_info::processor_info(
     relation::graph_type const& relations,
     yugawara::compiled_info info,
-    std::shared_ptr<impl::block_variables_definition const> definition,
-    variable_table const* host_variables
+    std::shared_ptr<impl::block_variables_definition const> definition
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
     block_variables_definition_(std::move(definition)),
-    details_(create_details()),
-    host_variables_(host_variables)
+    details_(create_details())
 {
     if (!block_variables_definition_) {
         fail_with_exception_msg("missing block variable definition");
@@ -96,15 +94,13 @@ processor_info::processor_info(
 
 processor_info::processor_info(
     relation::graph_type const& relations,
-    yugawara::compiled_info info,
-    variable_table const* host_variables
+    yugawara::compiled_info info
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
     block_variables_definition_(
         std::make_shared<impl::block_variables_definition const>(relations, info_)),
-    details_(create_details()),
-    host_variables_(host_variables)
+    details_(create_details())
 {}
 
 relation::graph_type const& processor_info::relations() const noexcept {

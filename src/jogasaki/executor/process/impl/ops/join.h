@@ -89,10 +89,11 @@ public:
         operator_base::block_index_type block_index,
         join_kind kind,
         takatori::util::optional_ptr<takatori::scalar::expression const> expression,  //NOLINT
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream = nullptr
     ) : cogroup_operator<Iterator>(index, info, block_index),
         kind_(kind),
-        evaluator_(create_evaluator(expression, info.compiled_info(), info.host_variables())),
+        evaluator_(create_evaluator(expression, info.compiled_info(), host_variables)),
         has_condition_(expression.has_value()),
         downstream_(std::move(downstream))
     {}

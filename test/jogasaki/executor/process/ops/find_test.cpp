@@ -100,6 +100,7 @@ struct find_executor {
         yugawara::storage::index const& primary_idx,
         sequence_view<find::column const> columns,
         yugawara::storage::index const* secondary_idx,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream,
         std::unique_ptr<sos::adapter::storage> primary_stg,
         std::unique_ptr<sos::adapter::storage> secondary_stg,
@@ -108,7 +109,7 @@ struct find_executor {
         memory::lifo_paged_memory_resource* varlen_res,
         request_context* req_ctx
     ) :
-        op_{0, info, 0, keys, primary_idx, columns, secondary_idx, std::move(downstream)},
+        op_{0, info, 0, keys, primary_idx, columns, secondary_idx, host_variables, std::move(downstream)},
         variables_list_{},
         task_ctx_{{}, {}, {}, {}},
         ctx_{&task_ctx_, variables_view{variables_list_, 0},
@@ -233,13 +234,14 @@ public:
         variable_table* host_vars = nullptr
     ) {
         target.output() >> down.input();
-        create_processor_info(host_vars);
+        create_processor_info();
         return find_executor{
             *processor_info_,
             target.keys(),
             primary_idx,
             target.columns(),
             secondary_idx,
+            host_vars,
             down.take(),
             std::move(primary_stg),
             std::move(secondary_stg),

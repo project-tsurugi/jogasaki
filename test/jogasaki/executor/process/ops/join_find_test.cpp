@@ -111,6 +111,7 @@ struct join_find_executor {
         takatori::tree::tree_fragment_vector<relation::join_find::key> const& keys,
         takatori::util::optional_ptr<scalar::expression const> condition,
         yugawara::storage::index const* secondary_idx,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream,
         std::unique_ptr<sos::adapter::storage> primary_stg,
         std::unique_ptr<sos::adapter::storage> secondary_stg,
@@ -121,7 +122,7 @@ struct join_find_executor {
         request_context* req_ctx
     ) :
         op_{kind, 0, pinfo, 0, primary_idx, columns, keys,
-            condition, secondary_idx, std::move(downstream)},
+            condition, secondary_idx, host_variables, std::move(downstream)},
         match_info_{op_.match_info().key_fields_,
             details::create_secondary_key_fields(secondary_idx)},
         variables_list_{},
@@ -289,7 +290,7 @@ public:
     ) {
         up.output() >> target.left();
         target.output() >> down.input();
-        create_processor_info(host_vars);
+        create_processor_info();
         request_context_.transaction(tx);
         return join_find_executor{
             *processor_info_,
@@ -299,6 +300,7 @@ public:
             target.keys(),
             target.condition(),
             secondary_idx,
+            host_vars,
             down.take(),
             std::move(primary_stg),
             std::move(secondary_stg),

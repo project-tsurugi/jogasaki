@@ -87,7 +87,7 @@ void preprocess(
     takatori::plan::process const& process,
     compiled_info const& info,
     std::shared_ptr<mirror_container> const& mirrors,
-    variable_table const* host_variables
+    std::shared_ptr<variable_table const> host_variables
 );
 
 [[nodiscard]] executor::exchange::forward::step create(takatori::plan::forward const& forward, compiled_info const& info);

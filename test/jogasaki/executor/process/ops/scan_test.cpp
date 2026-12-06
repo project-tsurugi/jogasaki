@@ -116,7 +116,7 @@ public:
         request_context_.transaction(transaction_ctx);
 
         io_exchange_map exchange_map{};
-        operator_builder builder{processor_info_, {}, {}, exchange_map, &request_context_};
+        operator_builder builder{processor_info_, {}, {}, exchange_map, nullptr, &request_context_};
         check(builder.create_scan_ranges(target));
     }
 

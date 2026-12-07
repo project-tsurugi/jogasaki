@@ -992,7 +992,7 @@ executor::process::step create(
 ) {
     auto& mirror = mirrors->at(std::addressof(process));
     auto pinfo = executor::process::prepare_processor(
-        const_cast<relation::graph_type&>(process.operators()),
+        process.operators(),
         info,
         mirror.first,
         mirror.second,

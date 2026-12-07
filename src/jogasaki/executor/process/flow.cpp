@@ -25,12 +25,6 @@
 
 #include <takatori/util/string_builder.h>
 
-#ifdef JOGASAKI_ENABLE_GRPC
-#include <jogasaki/distributed_query/remote_catalog_provider.h>
-#include <jogasaki/distributed_query/remote_process_execution_block_shape.h>
-#include <jogasaki/distributed_query/remote_process_task.h>
-#include <jogasaki/distributed_query/remote_routing.h>
-#endif
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/executor/exchange/flow.h>
 #include <jogasaki/executor/exchange/shuffle/flow.h>
@@ -38,6 +32,7 @@
 #include <jogasaki/executor/global.h>
 #include <jogasaki/executor/io/writer_pool.h>
 #include <jogasaki/executor/process/abstract/task_context.h>
+#include <jogasaki/executor/process/distributed_query_flow_support.h>
 #include <jogasaki/executor/process/abstract/work_context.h>
 #include <jogasaki/executor/process/impl/ops/emit.h>
 #include <jogasaki/executor/process/impl/process_executor.h>
@@ -107,37 +102,13 @@ std::size_t flow::check_empty_input_and_calculate_partitions() {
     return empty_input_from_shuffle_ ? 1 : step_->partitions();
 }
 
-#ifdef JOGASAKI_ENABLE_GRPC
-// Sets the error information and returns an empty sequence if the remote process task cannot be created.
-static sequence_view<std::shared_ptr<model::task>> create_remote_process_tasks(
-    request_context& context,
-    process::step& target,
-    processor_info const& info,
-    std::string const& server,
-    std::vector<std::shared_ptr<model::task>>& tasks
-) {
-    try {
-        tasks.emplace_back(distributed_query::make_remote_process_task(context, target, info, server));
-        return tasks;
-    } catch (std::exception const& e) {
-        error::set_error_info(context, create_error_info(error_code::sql_execution_exception, e.what(), status::err_unsupported));
-        return {};
-    }
-}
-#endif
-
 sequence_view<std::shared_ptr<model::task>> flow::create_tasks() {
-#ifdef JOGASAKI_ENABLE_GRPC
-    auto selected = distributed_query::select_remote_execution_server(*context_, *info_);
-    if (!selected.error.empty()) {
-        error::set_error_info(*context_, create_error_info(error_code::restricted_operation_exception,
-            selected.error, status::err_illegal_operation));
-        return {};
+    bool distributed_query_handled{};
+    auto distributed_query_tasks = create_distributed_query_tasks(
+        *context_, *step_, *info_, tasks_, distributed_query_handled);
+    if (distributed_query_handled) {
+        return distributed_query_tasks;
     }
-    if (selected.server) {
-        return create_remote_process_tasks(*context_, *step_, *info_, *selected.server, tasks_);
-    }
-#endif
     std::shared_ptr<impl::processor> proc{};
     try {
         proc = std::make_shared<impl::processor>(

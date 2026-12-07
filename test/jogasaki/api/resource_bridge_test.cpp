@@ -25,6 +25,8 @@
 #include <unistd.h>
 #include <gtest/gtest.h>
 #ifdef JOGASAKI_ENABLE_GRPC
+#include <jogasaki/distributed_query/remote_catalog_manager.h>
+#include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/test_root_certificate.h>
 #include <grpcpp/grpcpp.h>
 #include <tateyama/grpc/server_resource.h>
@@ -367,6 +369,28 @@ TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg_out_of_range) {
     }
 }
 
+TEST_F(resource_bridge_test, request_factory_uses_same_scheduler_for_request_statement_and_job) {  // NOLINT(google-readability-avoid-underscore-in-googletest-name)
+    scheduler::serial_task_scheduler override{};
+    for (auto* selected : {static_cast<scheduler::task_scheduler*>(nullptr),
+                          static_cast<scheduler::task_scheduler*>(&override)}) {
+        auto* expected = selected ? selected : db_impl()->task_scheduler();
+        auto request = api::impl::create_request_context(*db_impl(), {}, {}, {}, {}, false, {}, selected);
+        EXPECT_EQ(expected, request->scheduler().get());
+        EXPECT_EQ(expected, std::addressof(request->stmt_scheduler()->get_task_scheduler()));
+        EXPECT_NO_THROW(expected->unregister_job(request->job()->id()));
+    }
+}
+TEST_F(resource_bridge_test, maintenance_and_quiescent_bridge_do_not_create_database) {  // NOLINT(google-readability-avoid-underscore-in-googletest-name)
+    for (auto mode : {framework::boot_mode::maintenance_standalone, framework::boot_mode::maintenance_server,
+                      framework::boot_mode::quiescent_server}) {
+        framework::environment env{mode, {}};
+        bridge resource{};
+        EXPECT_TRUE(resource.setup(env)); EXPECT_TRUE(resource.start(env));
+        EXPECT_EQ(nullptr, resource.database());
+        EXPECT_TRUE(resource.shutdown(env));
+    }
+}
+
 #ifdef JOGASAKI_ENABLE_GRPC
 TEST_F(resource_bridge_test, remote_catalog_failure_allows_database_start_retry) {
     ASSERT_EQ(status::ok, db_impl()->stop());
@@ -439,28 +463,6 @@ TEST_F(resource_bridge_test, disabled_coordinator_does_not_initialize_channels_o
     EXPECT_FALSE(db_impl()->remote_catalogs());
 }
 
-
-TEST_F(resource_bridge_test, request_factory_uses_same_scheduler_for_request_statement_and_job) {
-    scheduler::serial_task_scheduler override{};
-    for (auto* selected : {static_cast<scheduler::task_scheduler*>(nullptr),
-                          static_cast<scheduler::task_scheduler*>(&override)}) {
-        auto* expected = selected ? selected : db_impl()->task_scheduler();
-        auto request = api::impl::create_request_context(*db_impl(), {}, {}, {}, {}, false, {}, selected);
-        EXPECT_EQ(expected, request->scheduler().get());
-        EXPECT_EQ(expected, std::addressof(request->stmt_scheduler()->get_task_scheduler()));
-        EXPECT_NO_THROW(expected->unregister_job(request->job()->id()));
-    }
-}
-TEST_F(resource_bridge_test, maintenance_and_quiescent_bridge_do_not_create_database) {
-    for (auto mode : {framework::boot_mode::maintenance_standalone, framework::boot_mode::maintenance_server,
-                      framework::boot_mode::quiescent_server}) {
-        framework::environment env{mode, {}};
-        bridge resource{};
-        EXPECT_TRUE(resource.setup(env)); EXPECT_TRUE(resource.start(env));
-        EXPECT_EQ(nullptr, resource.database());
-        EXPECT_TRUE(resource.shutdown(env));
-    }
-}
 
 class remote_bridge_lifecycle_test : public ::testing::Test {
 public:

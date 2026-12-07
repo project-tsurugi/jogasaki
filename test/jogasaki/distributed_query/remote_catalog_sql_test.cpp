@@ -42,6 +42,8 @@
 #include <yugawara/schema/configurable_provider.h>
 #include <yugawara/storage/configurable_provider.h>
 #include <jogasaki/distributed_query/remote_catalog_encoder.h>
+#include <jogasaki/distributed_query/remote_catalog_manager.h>
+#include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/remote_write_target.h>
 #include <jogasaki/plan/compiler.h>
 #include <jogasaki/api/api_test_base.h>

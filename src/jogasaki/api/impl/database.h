@@ -55,12 +55,6 @@
 #include <jogasaki/api/transaction_option.h>
 #include <jogasaki/auth/authorized_users_action_set.h>
 #include <jogasaki/configuration.h>
-#ifdef JOGASAKI_ENABLE_GRPC
-#include <jogasaki/distributed_query/remote_catalog_manager.h>
-#include <jogasaki/distributed_query/remote_function_id_registry.h>
-#include <jogasaki/distributed_query/remote_server_channel_manager.h>
-#include <jogasaki/distributed_query/symbol_locations.h>
-#endif
 #include <jogasaki/durability_callback.h>
 #include <jogasaki/durability_manager.h>
 #include <jogasaki/error/error_info.h>
@@ -82,7 +76,20 @@ namespace jogasaki::scheduler {
 class task_scheduler;
 }
 
+namespace jogasaki {
+class request_context;
+}
+
+namespace jogasaki::distributed_query {
+class remote_catalog_manager;
+class remote_catalog_snapshot;
+class remote_function_id_registry;
+class remote_server_channel_manager;
+}
+
 namespace jogasaki::api::impl {
+
+class database_distributed_query_support;
 
 using takatori::util::unsafe_downcast;
 using takatori::util::maybe_shared_ptr;
@@ -226,7 +233,6 @@ public:
 
     [[nodiscard]] std::shared_ptr<yugawara::storage::configurable_provider> const& tables() const noexcept;
 
-#ifdef JOGASAKI_ENABLE_GRPC
     [[nodiscard]] distributed_query::remote_server_channel_manager& remote_server_channels() noexcept;
     [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_snapshot const> remote_catalogs() const noexcept;
 
@@ -236,7 +242,12 @@ public:
      * @brief coordinator-side definition IDs of remote function declarations, owned here rather than by the manager.
      */
     [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_registry> const& remote_function_ids() const noexcept;
-#endif
+
+    /**
+     * @brief supplies distributed query resources to a request context
+     * @param context the request context to configure
+     */
+    void configure_distributed_query(request_context& context);
 
     void reset_tables();
 
@@ -361,10 +372,6 @@ protected:
     ) override;
 
 private:
-#ifdef JOGASAKI_ENABLE_GRPC
-    status start_distributed_query();
-    status initialize_remote_catalogs();
-#endif
     void cleanup_failed_start() noexcept;
 
     std::shared_ptr<class configuration> cfg_{};
@@ -373,13 +380,7 @@ private:
     };
     std::shared_ptr<kvs::database> kvs_db_{};
     std::shared_ptr<scheduler::task_scheduler> task_scheduler_;
-#ifdef JOGASAKI_ENABLE_GRPC
-    std::unique_ptr<distributed_query::remote_server_channel_manager> remote_server_channels_{
-        std::make_unique<distributed_query::remote_server_channel_manager>()};
-    std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager_{};
-    std::shared_ptr<distributed_query::remote_function_id_registry> remote_function_ids_{};
-    std::shared_ptr<distributed_query::location_registry> remote_location_registry_{};
-#endif
+    std::unique_ptr<database_distributed_query_support> distributed_query_support_{};
     std::unique_ptr<executor::sequence::manager> sequence_manager_{};
     tbb::concurrent_hash_map<api::statement_handle, std::shared_ptr<impl::prepared_statement>> prepared_statements_{};
     tbb::concurrent_hash_map<api::transaction_handle, std::shared_ptr<transaction_context>> transactions_{};

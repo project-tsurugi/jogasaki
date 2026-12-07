@@ -173,9 +173,9 @@ TEST(remote_execution_block_test, common_preparation_requires_variables_and_bloc
     yugawara::compiled_info info{};
     auto variables = std::make_shared<impl::variables_info_list>();
     auto blocks = std::make_shared<impl::block_indices>();
-    EXPECT_THROW((void)prepare_processor(graph, info, nullptr, variables, {}), std::logic_error);
-    EXPECT_THROW((void)prepare_processor(graph, info, nullptr, {}, blocks), std::logic_error);
-    auto processor = prepare_processor(graph, info, nullptr, variables, blocks);
+    EXPECT_THROW((void)prepare_processor(graph, info, variables, {}, nullptr), std::logic_error);
+    EXPECT_THROW((void)prepare_processor(graph, info, {}, blocks, nullptr), std::logic_error);
+    auto processor = prepare_processor(graph, info, variables, blocks, nullptr);
     ASSERT_TRUE(processor);
     EXPECT_EQ(variables.get(), std::addressof(processor->vars_info_list()));
     EXPECT_EQ(blocks.get(), std::addressof(processor->block_indices()));

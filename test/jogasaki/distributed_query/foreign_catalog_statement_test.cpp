@@ -214,10 +214,10 @@ TEST_F(foreign_catalog_statement_test, unavailable_runtime_is_reported_in_contex
 }
 
 TEST_F(foreign_catalog_statement_test, statement_owns_command_after_caller_changes_it) {
-    distributed_query::create_foreign_catalog_command command{{"remote", "worker"}, false, false};
-    executor::common::create_foreign_catalog create{command};
-    command.reference.catalog_name = "changed";
-    command.reference.remote_server_name = "missing";
+    executor::common::create_foreign_catalog_parameters parameters{{"remote", "worker"}, false, false};
+    executor::common::create_foreign_catalog create{parameters};
+    parameters.reference.catalog_name = "changed";
+    parameters.reference.remote_server_name = "missing";
     auto request = context();
     scheduler_.schedule(create, *request);
     EXPECT_EQ(status::ok, request->status_code());

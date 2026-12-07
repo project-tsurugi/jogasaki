@@ -119,7 +119,7 @@ remote_execution_graph_compile_result compile_remote_execution_graph(takatori::r
             return {{}, {}, "type or operation is outside remote execution SQL support", true};
         }
         auto info = std::make_shared<yugawara::compiled_info>(expressions, variables);
-        auto processor = executor::process::prepare_processor(graph, *info);
+        auto processor = executor::process::prepare_processor(graph, *info, {}, {}, nullptr);
         return {std::move(info), std::move(processor), {}};
     } catch (std::exception const& e) {
         return {{}, {}, std::string{"failed to compile remote graph: "} + e.what()};

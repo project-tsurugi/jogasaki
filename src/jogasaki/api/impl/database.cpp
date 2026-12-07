@@ -35,10 +35,6 @@
 #include <boost/exception/exception.hpp>
 #include <glog/logging.h>
 
-#include <takatori/plan/process.h>
-#include <takatori/serializer/json_printer.h>
-#include <takatori/serializer/object_acceptor.h>
-#include <takatori/serializer/object_scanner.h>
 #include <takatori/type/blob.h>
 #include <takatori/type/character.h>
 #include <takatori/type/clob.h>
@@ -56,8 +52,6 @@
 #include <takatori/util/reference_iterator.h>
 #include <takatori/util/reference_list_view.h>
 #include <takatori/util/string_builder.h>
-#include <yugawara/compiled_info.h>
-#include <yugawara/serializer/object_scanner.h>
 #include <yugawara/storage/basic_configurable_provider.h>
 #include <yugawara/storage/column.h>
 #include <yugawara/storage/relation.h>
@@ -80,9 +74,6 @@
 #include <jogasaki/commit_response.h>
 #include <jogasaki/configuration.h>
 #include <jogasaki/constants.h>
-#ifdef JOGASAKI_ENABLE_GRPC
-#include <jogasaki/distributed_query/rpc_remote_catalog_fetcher.h>
-#endif
 #include <jogasaki/durability_callback.h>
 #include <jogasaki/durability_manager.h>
 #include <jogasaki/error/error_info_factory.h>
@@ -148,6 +139,7 @@
 #include <jogasaki/utils/validate_table_definition.h>
 
 #include "request_context_factory.h"
+#include "database_distributed_query_support.h"
 
 namespace jogasaki::api::impl {
 
@@ -167,23 +159,25 @@ static std::shared_ptr<yugawara::storage::configurable_provider> create_tables(c
     return std::make_shared<yugawara::storage::configurable_provider>();
 }
 
-#ifdef JOGASAKI_ENABLE_GRPC
 distributed_query::remote_server_channel_manager& database::remote_server_channels() noexcept {
-    return *remote_server_channels_;
+    return distributed_query_support_->remote_server_channels();
 }
 
 std::shared_ptr<distributed_query::remote_catalog_snapshot const> database::remote_catalogs() const noexcept {
-    return remote_catalogs_manager_ ? remote_catalogs_manager_->snapshot() : nullptr;
+    return distributed_query_support_->remote_catalogs();
 }
 
 std::shared_ptr<distributed_query::remote_catalog_manager> database::remote_catalogs_manager() const noexcept {
-    return remote_catalogs_manager_;
+    return distributed_query_support_->remote_catalogs_manager();
 }
 
 std::shared_ptr<distributed_query::remote_function_id_registry> const& database::remote_function_ids() const noexcept {
-    return remote_function_ids_;
+    return distributed_query_support_->remote_function_ids();
 }
-#endif
+
+void database::configure_distributed_query(request_context& context) {
+    distributed_query_support_->configure_request_context(context);
+}
 
 void database::reset_tables() {
     tables_ = create_tables(*cfg_);
@@ -312,40 +306,6 @@ status database::init_kvs_db() noexcept {
     }
     return status::ok;
 }
-#ifdef JOGASAKI_ENABLE_GRPC
-status database::initialize_remote_catalogs() {
-    auto fetcher = std::make_shared<distributed_query::rpc_remote_catalog_fetcher>();
-    remote_function_ids_ = std::make_shared<distributed_query::remote_function_id_registry>();
-    global::function_registry().regular_provider()->each([&](std::shared_ptr<yugawara::function::declaration const> const& function) {
-        if (function) remote_function_ids_->exclude_function(function->definition_id());
-    });
-    global::function_registry().aggregate_provider()->each([&](std::shared_ptr<yugawara::aggregate::declaration const> const& function) {
-        if (function) remote_function_ids_->exclude_aggregate_function(function->definition_id());
-    });
-    remote_catalogs_manager_ = std::make_shared<distributed_query::remote_catalog_manager>(std::move(fetcher),
-        distributed_query::remote_catalog_manager::default_fetch_timeout, remote_function_ids_);
-    if (auto st = remote_catalogs_manager_->start(); st != status::ok) return st;
-    return status::ok;
-}
-
-status database::start_distributed_query() {
-    remote_server_channels_ = std::make_unique<distributed_query::remote_server_channel_manager>();
-    remote_location_registry_ = std::make_shared<distributed_query::location_registry>();
-    if (cfg_->distributed_query_coordinator_enabled()) {
-        if (cfg_->distributed_query_remote_servers().empty()) {
-            LOG_LP(ERROR) << "distributed query coordinator requires at least one remote server";
-            return status::err_invalid_argument;
-        }
-
-        if (auto st = remote_server_channels_->start(cfg_->distributed_query_remote_servers()); st != status::ok) {
-            return st;
-        }
-        return initialize_remote_catalogs();
-    }
-    return status::ok;
-}
-#endif
-
 void database::cleanup_failed_start() noexcept {
     try {
         (void) shutdown();
@@ -373,16 +333,9 @@ status database::start() {
             cleanup_failed_start();
         }
     }};
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (auto st = start_distributed_query(); st != status::ok) {
+    if (auto st = distributed_query_support_->start(*this); st != status::ok) {
         return st;
     }
-#else
-    if (cfg_->distributed_query_coordinator_enabled()) {
-        LOG_LP(ERROR) << "distributed query requires ENABLE_GRPC=ON";
-        return status::err_unsupported;
-    }
-#endif
     if(auto st = init_kvs_db(); st != status::ok) {
         return st;
     }
@@ -472,14 +425,7 @@ status database::stop() {
 }
 
 status database::shutdown() {
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (remote_catalogs_manager_) (void) remote_catalogs_manager_->stop();
-    remote_catalogs_manager_.reset();
-    // snapshots still borrowed elsewhere keep their declarations; their leases no longer have IDs to release
-    remote_function_ids_.reset();
-    remote_server_channels_->stop();
-    remote_location_registry_.reset();
-#endif
+    distributed_query_support_->shutdown();
     stop_requested_ = true;
     if (maintenance_thread_.joinable()) {
         maintenance_stop_requested_ = true;
@@ -522,14 +468,16 @@ static void custom_external_log_cfg(std::shared_ptr<class configuration> const& 
 database::database(
     std::shared_ptr<class configuration> cfg
 ) :
-    cfg_(std::move(cfg))
+    cfg_(std::move(cfg)),
+    distributed_query_support_(create_database_distributed_query_support())
 {
     custom_external_log_cfg(cfg_);
 }
 
 database::database(std::shared_ptr<class configuration> cfg, sharksfin::DatabaseHandle db) :
     cfg_(std::move(cfg)),
-    kvs_db_(std::make_shared<kvs::database>(db))
+    kvs_db_(std::make_shared<kvs::database>(db)),
+    distributed_query_support_(create_database_distributed_query_support())
 {
     custom_external_log_cfg(cfg_);
     global::db(kvs_db_);
@@ -608,27 +556,14 @@ status database::prepare_common(
     auto ctx = std::make_shared<plan::compiler_context>();
     ctx->resource(resource);
     ctx->storage_provider(tables_);
-#ifdef JOGASAKI_ENABLE_GRPC
-    ctx->remote_catalogs(remote_catalogs());
-#endif
     ctx->aggregate_provider(global::function_registry().aggregate_provider());
     ctx->function_provider(global::function_registry().regular_provider());
     ctx->variable_provider(std::move(provider));
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (cfg_->distributed_query_coordinator_enabled() && ctx->remote_catalogs()) {
-        // Name resolution and symbol locations retain the same catalog/declaration identities.
-        try {
-            ctx->symbol_locations(std::make_shared<distributed_query::symbol_locations>(
-                ctx->remote_catalogs(), remote_location_registry_, tables_, global::function_registry().regular_provider(), global::function_registry().aggregate_provider(),
-                ctx->variable_provider()));
-        } catch (std::exception const& e) {
-            out = create_error_info(error_code::unsupported_compiler_feature_exception, e.what(), status::err_unsupported);
-            req->status(scheduler::request_detail_status::finishing);
-            log_request(*req, false);
-            return status::err_unsupported;
-        }
+    if (auto st = distributed_query_support_->configure_prepare(*this, *ctx, out); st != status::ok) {
+        req->status(scheduler::request_detail_status::finishing);
+        log_request(*req, false);
+        return st;
     }
-#endif
     ctx->option(option);
     if(auto rc = plan::prepare(sql, *ctx); rc != status::ok) {
         req->status(scheduler::request_detail_status::finishing);
@@ -948,23 +883,10 @@ status database::resolve_common(
     ctx->aggregate_provider(global::function_registry().aggregate_provider());
     ctx->function_provider(global::function_registry().regular_provider());
     auto& ps = stmt.body();
-#ifdef JOGASAKI_ENABLE_GRPC
-    ctx->remote_catalogs(ps->mirrors()->remote_catalogs());
-#endif
     ctx->variable_provider(ps->host_variables());
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (cfg_->distributed_query_coordinator_enabled() && ctx->remote_catalogs()) {
-        // Name resolution and symbol locations retain the same catalog/declaration identities.
-        try {
-            ctx->symbol_locations(std::make_shared<distributed_query::symbol_locations>(
-                ctx->remote_catalogs(), remote_location_registry_, tables_, global::function_registry().regular_provider(), global::function_registry().aggregate_provider(),
-                ctx->variable_provider()));
-        } catch (std::exception const& e) {
-            out = create_error_info(error_code::unsupported_compiler_feature_exception, e.what(), status::err_unsupported);
-            return status::err_unsupported;
-        }
+    if (auto st = distributed_query_support_->configure_resolve(*this, *ctx, stmt, out); st != status::ok) {
+        return st;
     }
-#endif
     ctx->prepared_statement(ps);
     auto params = unsafe_downcast<impl::parameter_set>(*parameters).body();
     if(auto rc = plan::compile(*ctx, params.get()); rc != status::ok) {
@@ -1087,40 +1009,6 @@ static bool validate_explain_auth(
     return true;
 }
 
-namespace {
-
-#ifdef JOGASAKI_ENABLE_GRPC
-class explain_location_scanner final : public yugawara::serializer::object_scanner {
-public:
-    explain_location_scanner(yugawara::serializer::object_scanner scanner, distributed_query::process_locations const* locations)
-        : yugawara::serializer::object_scanner(std::move(scanner)), locations_(locations) {}
-
-protected:
-    using yugawara::serializer::object_scanner::properties;
-
-    void properties(takatori::plan::step const& step, takatori::serializer::object_acceptor& out) const override {
-        yugawara::serializer::object_scanner::properties(step, out);
-        if (locations_ == nullptr || step.kind() != takatori::plan::step_kind::process) {
-            return;
-        }
-        auto const& process = unsafe_downcast<takatori::plan::process>(step);
-        if (auto const* location = locations_->find(process)) {
-            out.property_begin("location_id");
-            out.unsigned_integer(location->id);
-            out.property_end();
-            out.property_begin("location_name");
-            out.string(location->server.empty() ? "local" : location->server);
-            out.property_end();
-        }
-    }
-
-private:
-    distributed_query::process_locations const* locations_;
-};
-#endif
-
-} // namespace
-
 status database::explain(
     api::executable_statement const& executable,
     std::ostream& out,
@@ -1136,15 +1024,7 @@ status database::explain(
         );
         return status::err_illegal_operation;
     }
-    auto r = unsafe_downcast<impl::executable_statement>(executable).body();
-#ifdef JOGASAKI_ENABLE_GRPC
-    auto const* locations = r->mirrors() ? r->mirrors()->process_locations().get() : nullptr;
-    explain_location_scanner scanner{r->compiled_info().object_scanner(), locations};
-#else
-    auto scanner = r->compiled_info().object_scanner();
-#endif
-    takatori::serializer::json_printer printer{out};
-    scanner(*r->statement(), printer);
+    distributed_query_support_->explain(executable, out);
     return status::ok;
 }
 

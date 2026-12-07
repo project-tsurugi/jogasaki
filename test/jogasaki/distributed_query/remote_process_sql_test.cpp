@@ -47,6 +47,8 @@
 #include <jogasaki/api/parameter_set.h>
 #include <jogasaki/api/impl/database.h>
 #include <jogasaki/distributed_query/local_catalog_handler.h>
+#include <jogasaki/distributed_query/remote_catalog_manager.h>
+#include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/api/impl/executable_statement.h>
 #include <jogasaki/api/impl/request_context_factory.h>

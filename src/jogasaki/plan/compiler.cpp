@@ -107,19 +107,10 @@
 #include <jogasaki/constants.h>
 #include <jogasaki/data/small_record_store.h>
 #include <jogasaki/datastore/register_lob.h>
-#ifdef JOGASAKI_ENABLE_GRPC
-#include <jogasaki/distributed_query/operation_location.h>
-#include <jogasaki/distributed_query/compiler_locations.h>
-#include <jogasaki/distributed_query/remote_catalog_provider.h>
-#include <jogasaki/distributed_query/remote_write_target.h>
-#endif
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/error_code.h>
 #include <jogasaki/executor/common/create_index.h>
 #include <jogasaki/executor/common/create_table.h>
-#ifdef JOGASAKI_ENABLE_GRPC
-#include <jogasaki/executor/common/foreign_catalog_statement.h>
-#endif
 #include <jogasaki/executor/common/drop_index.h>
 #include <jogasaki/executor/common/drop_table.h>
 #include <jogasaki/executor/common/empty.h>
@@ -156,6 +147,7 @@
 #include <jogasaki/model/step_kind.h>
 #include <jogasaki/plan/check_blob_relay_availability.h>
 #include <jogasaki/plan/compiler_context.h>
+#include <jogasaki/plan/distributed_query_compiler_support.h>
 #include <jogasaki/plan/parameter_set.h>
 #include <jogasaki/plan/plan_exception.h>
 #include <jogasaki/plan/prepared_statement.h>
@@ -208,24 +200,9 @@ static void add_table_to_storage_list(
 ) {
     auto& secondary_or_primary_index = yugawara::binding::extract<yugawara::storage::index>(relation);
     auto& table = secondary_or_primary_index.table();
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (auto const& catalogs = container->remote_catalogs(); catalogs && catalogs->remote_server(table)) {
-        if (actions != auth::action_set{auth::action_kind::select}) {
-            throw_exception(plan_exception(create_error_info(
-                error_code::unsupported_compiler_feature_exception,
-                "Writing remote tables is not supported.", status::err_unsupported)));
-        }
-        auto catalog = catalogs->catalog_for(table);
-        if (!catalog) {
-            throw_exception(plan_exception(create_error_info(
-                error_code::internal_exception,
-                "Remote table has no owning catalog.", status::err_invalid_state)));
-        }
-        container->add_remote_catalog_dependency(catalog);
-        // Remote declarations have no physical storage entry on the coordinator.
+    if (process_remote_table(relation, container, actions)) {
         return;
     }
-#endif
     if(auto v = global::storage_manager()->find_by_name(table.simple_name()); v.has_value()) {
         // ideally preserve() should be called for the storages/actions list, but currently this function is called from
         // many places and storage count is not calculated
@@ -410,17 +387,11 @@ std::pair<status, std::shared_ptr<mirror_container>> preprocess_mirror(
     compiled_info info, compiler_context &ctx
 ) {
     auto container = std::make_shared<mirror_container>();
-#ifdef JOGASAKI_ENABLE_GRPC
     // Compiler diagnostics have already been handled. Reject resolved remote update targets
     // before collecting local storage operations or creating executable runtime metadata.
-    if (auto error = distributed_query::validate_remote_write_target(*statement, ctx.remote_catalogs().get())) {
-        ctx.error_info(error);
-        return {error->status(), {}};
+    if (auto st = initialize_remote_mirror(*statement, ctx, *container); st != status::ok) {
+        return {st, {}};
     }
-    container->remote_catalogs(ctx.remote_catalogs());
-#else
-    (void)ctx;
-#endif
     switch(statement->kind()) {
         case statement::statement_kind::execute:
             container->work_level().set_minimum(statement_work_level_kind::key_operation);
@@ -652,39 +623,6 @@ static void handle_compile_errors(
     set_compile_error(ctx, code, msg, res);
 }
 
-#ifdef JOGASAKI_ENABLE_GRPC
-// Preserve the L3-04 generation status at each prepare/resolve entry.
-static status set_remote_generation_error(compiler_context& ctx, std::string const& message, status code) {
-    ctx.error_info(create_error_info(code == status::err_unsupported
-        ? error_code::unsupported_compiler_feature_exception : error_code::compile_exception, message, code));
-    return code;
-}
-
-// Failures of the operation location interface are reported as compile errors with their cause.
-static status set_operation_location_error(compiler_context& ctx, std::string_view prefix, std::exception const& e) {
-    auto message = string_builder{} << prefix << e.what() << string_builder::to_string;
-    VLOG_LP(log_error) << message;
-    set_compile_error(ctx, error_code::compile_exception, message, status::err_compiler_error);
-    return status::err_compiler_error;
-}
-
-static status capture_operation_locations(takatori::plan::graph_type const& graph,
-    distributed_query::operation_locations const& query, compiler_context& ctx,
-    std::shared_ptr<distributed_query::process_locations const>& locations) {
-    distributed_query::process_locations_result captured{};
-    try {
-        captured = distributed_query::capture_process_locations(graph, query, ctx.remote_catalogs().get());
-    } catch (std::exception const& e) {
-        return set_operation_location_error(ctx, "operation location lookup failed: ", e);
-    }
-    if (!captured.error.empty()) {
-        return set_remote_generation_error(ctx, captured.error, captured.code);
-    }
-    locations = std::move(captured.locations);
-    return status::ok;
-}
-#endif
-
 static status create_prepared_statement(
     yugawara::compiler_result result,
     std::shared_ptr<::yugawara::variable::configurable_provider> const& provider,
@@ -697,23 +635,10 @@ static status create_prepared_statement(
         handle_compile_errors(result.diagnostics(), res, ctx);
         return res;
     }
-#ifdef JOGASAKI_ENABLE_GRPC
-    std::shared_ptr<distributed_query::process_locations const> locations{};
-    bool coordinated = result.statement().kind() == takatori::statement::statement_kind::execute
-        && global::config_pool()->distributed_query_coordinator_enabled();
-    if (coordinated && ctx.symbol_locations() && result.operation_location_query()) {
-        auto const& graph = unsafe_downcast<takatori::statement::execute>(result.statement()).execution_plan();
-        distributed_query::compiler_operation_locations query{*result.operation_location_query(), *ctx.symbol_locations()};
-        if (auto st = capture_operation_locations(graph, query, ctx, locations); st != status::ok) {
-            return st;
-        }
+    std::unique_ptr<remote_compilation_state> remote_state{};
+    if (auto st = capture_remote_compilation_state(result, ctx, remote_state); st != status::ok) {
+        return st;
     }
-    if (coordinated && ctx.symbol_locations() && !locations) {
-        set_compile_error(ctx, error_code::compile_exception,
-            "Compiler did not provide execution locations.", status::err_compiler_error);
-        return status::err_compiler_error;
-    }
-#endif
     auto stmt = result.release_statement();
     stmt->runtime_hint() = sp->result();
     auto s = std::shared_ptr<::takatori::statement::statement>(std::move(stmt));
@@ -722,9 +647,7 @@ static status create_prepared_statement(
     auto [mirror_status, mirror] = preprocess_mirror(s, provider, info, ctx);
     if (mirror_status != status::ok) { return mirror_status; }
     mirror->reads_written_tables(ctx.statement_reads_written_tables());
-#ifdef JOGASAKI_ENABLE_GRPC
-    mirror->process_locations(std::move(locations));
-#endif
+    apply_remote_compilation_state(std::move(remote_state), *mirror);
     check_blob_relay_availability(*s, info);
     out = std::make_shared<plan::prepared_statement>(
         s,
@@ -841,17 +764,8 @@ static status compile_analysis(
         selection.max_early_stop_limit_count() = cfg->index_max_early_stop_limit_count();
     }
 
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (cfg && cfg->distributed_query_coordinator_enabled() && ctx.symbol_locations()) {
-        distributed_query::configure_remote_compilation(c_options, ctx.symbol_locations());
-    }
-#endif
-
     // Foreign catalog DDL requires coordinator catalog management, including text-only EXPLAIN.
-    bool foreign_catalog_supported = false;
-#ifdef JOGASAKI_ENABLE_GRPC
-    foreign_catalog_supported = cfg && cfg->distributed_query_coordinator_enabled();
-#endif
+    bool foreign_catalog_supported = configure_distributed_query_compilation(c_options, ctx);
     if (!foreign_catalog_supported) {
         c_options.restricted_features() += {
             yugawara::restricted_feature::statement_create_foreign_catalog,
@@ -998,13 +912,7 @@ static status prepare(
         schema
     };
 
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (ctx.symbol_locations()) {
-        for (auto const& external : ctx.symbol_locations()->external_catalogs()) {
-            opts.external_catalogs().emplace_back(external);
-        }
-    }
-#endif
+    add_remote_external_catalogs(opts, ctx);
 
     // allow null literals
     opts.allow_context_independent_null() = true;
@@ -1109,20 +1017,6 @@ executor::process::step create(
     std::shared_ptr<mirror_container> const& mirrors,
     variable_table const* host_variables
 ) {
-#ifdef JOGASAKI_ENABLE_GRPC
-    distributed_query::process_location const* location{};
-    if (auto const& locations = mirrors->process_locations()) {
-        // Only processes queried at prepare time have a location; never guess one for other steps.
-        location = locations->find(process);
-        if (! location) {
-            throw_exception(plan_exception(create_error_info(
-                error_code::internal_exception,
-                "process has no captured operation location",
-                status::err_invalid_state
-            )));
-        }
-    }
-#endif
     auto& mirror = mirrors->at(std::addressof(process));
     auto pinfo = executor::process::prepare_processor(
         process.operators(),
@@ -1130,11 +1024,7 @@ executor::process::step create(
         mirror,
         host_variables);
     pinfo->statement_reads_written_tables(mirrors->reads_written_tables());
-#ifdef JOGASAKI_ENABLE_GRPC
-    if (location) {
-        pinfo->captured_location(location->server);
-    }
-#endif
+    apply_remote_process_location(process, *mirrors, *pinfo);
 
     yugawara::binding::factory bindings{};
     std::unordered_map<takatori::descriptor::relation, std::size_t> inputs{};
@@ -1518,27 +1408,14 @@ static void create_mirror_for_ddl(
             ops = std::make_shared<executor::common::truncate_table>(node);
             break;
         }
-#ifdef JOGASAKI_ENABLE_GRPC
         case statement::statement_kind::create_foreign_catalog: {
-            auto const& node = unsafe_downcast<statement::create_foreign_catalog>(*statement);
-            distributed_query::create_foreign_catalog_command command{
-                {node.catalog_name(), node.server_name()},
-                node.options().contains(statement::create_foreign_catalog_option_kind::if_catalog_not_exists),
-                node.options().contains(statement::create_foreign_catalog_option_kind::if_server_exists),
-            };
-            ops = std::make_shared<executor::common::create_foreign_catalog>(std::move(command));
+            ops = create_foreign_catalog_runtime_statement(*statement);
             break;
         }
         case statement::statement_kind::drop_foreign_catalog: {
-            auto const& node = unsafe_downcast<statement::drop_foreign_catalog>(*statement);
-            distributed_query::drop_foreign_catalog_command command{
-                node.catalog_name(),
-                node.options().contains(statement::drop_foreign_catalog_option_kind::if_catalog_exists),
-            };
-            ops = std::make_shared<executor::common::drop_foreign_catalog>(std::move(command));
+            ops = create_foreign_catalog_runtime_statement(*statement);
             break;
         }
-#endif
         default:
             throw_exception(std::logic_error{""});
     }

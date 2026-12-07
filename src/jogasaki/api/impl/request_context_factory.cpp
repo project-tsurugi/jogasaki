@@ -64,11 +64,7 @@ std::shared_ptr<request_context> create_request_context(
         )
     );
     rctx->storage_provider(db.tables());
-#ifdef JOGASAKI_ENABLE_GRPC
-    rctx->remote_catalogs(db.remote_catalogs());
-    rctx->remote_catalogs_manager(db.remote_catalogs_manager());
-    rctx->remote_server_channels(std::addressof(db.remote_server_channels()));
-#endif
+    db.configure_distributed_query(*rctx);
 
     // Initialize writer_pool if record_channel is provided for query
     if(channel && has_result_records) {

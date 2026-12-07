@@ -59,6 +59,7 @@
 #include <jogasaki/executor/process/impl/variable_table_info.h>
 #include <jogasaki/executor/process/processor_info.h>
 #include <jogasaki/plan/compiler.h>
+#include <jogasaki/plan/distributed_query_compiler_support.h>
 #include <jogasaki/plan/mirror_container.h>
 #include <jogasaki/plan/plan_exception.h>
 
@@ -367,8 +368,9 @@ TEST_F(operation_location_test, captured_locations_reject_foreign_and_added_step
     EXPECT_EQ(nullptr, captured.locations->find(foreign));
     auto mirrors = std::make_shared<jogasaki::plan::mirror_container>();
     mirrors->process_locations(captured.locations);
-    EXPECT_THROW((void) jogasaki::plan::impl::create(added, info(), mirrors, nullptr), jogasaki::plan::plan_exception);
-    EXPECT_THROW((void) jogasaki::plan::impl::create(foreign, info(), mirrors, nullptr), jogasaki::plan::plan_exception);
+    executor::process::processor_info processor{source->operators(), info()};
+    EXPECT_THROW(jogasaki::plan::apply_remote_process_location(added, *mirrors, processor), jogasaki::plan::plan_exception);
+    EXPECT_THROW(jogasaki::plan::apply_remote_process_location(foreign, *mirrors, processor), jogasaki::plan::plan_exception);
     // Rejection uses the captured identity; the query is not consulted again.
     EXPECT_EQ(2, query.queried().size());
 }

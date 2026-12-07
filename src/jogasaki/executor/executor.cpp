@@ -56,6 +56,7 @@
 #include <jogasaki/executor/common/execute.h>
 #include <jogasaki/executor/common/graph.h>
 #include <jogasaki/executor/common/write_statement.h>
+#include <jogasaki/executor/distributed_query_execution_support.h>
 #include <jogasaki/executor/file/loader.h>
 #include <jogasaki/executor/global.h>
 #include <jogasaki/executor/io/dump_channel.h>
@@ -789,10 +790,8 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
     }
     rctx->enable_stats();
     auto& e = s.body();
-#ifdef JOGASAKI_ENABLE_GRPC
     // Retain compilation metadata; admission below checks only registrations used by this plan.
-    rctx->remote_catalogs(e->mirrors()->remote_catalogs());
-#endif
+    retain_remote_catalog_metadata(*rctx, *e);
     auto job = rctx->job();
     auto& ts = *rctx->scheduler();
 
@@ -810,36 +809,19 @@ bool execute_async_on_context(  //NOLINT(readability-function-cognitive-complexi
         return true; // inactive tx error - this is normal error so return true
     }
 
-#ifdef JOGASAKI_ENABLE_GRPC
-    auto const& dependencies = e->mirrors()->remote_catalog_dependencies();
-    if (!dependencies.empty()) {
-        // This single snapshot read orders execution admission against DROP under the manager's existing mutex.
-        auto current = database.remote_catalogs();
-        for (auto const& catalog : dependencies) {
-            if (current && std::find(current->catalogs().begin(), current->catalogs().end(), catalog)
-                != current->catalogs().end()) {
-                continue;
-            }
-            LOG_LP(INFO) << "distributed query internal_code:FOREIGN_CATALOG_DROPPED"
-                         << " job_id:" << rctx->job()->id() << " catalog:" << catalog->name();
-            set_error_context(*rctx, error_code::target_not_found_exception,
-                string_builder{} << "Foreign catalog \"" << catalog->name()
-                                 << "\" has been dropped." << string_builder::to_string,
-                status::err_not_found);
-            if (rctx->transaction()) {
-                abort_transaction(rctx->transaction(), req_info);
-            }
-            external_log_stmt_end(*rctx, req_info, statement);
-            on_completion(rctx->status_code(), rctx->error_info(), rctx->stats());
-            if (auto req = job->request()) {
-                req->status(scheduler::request_detail_status::finishing);
-                log_request(*req, false);
-            }
-            ts.unregister_job(job->id());
-            return true;
+    if (!validate_remote_catalog_dependencies(database, *rctx, *e)) {
+        if (rctx->transaction()) {
+            abort_transaction(rctx->transaction(), req_info);
         }
+        external_log_stmt_end(*rctx, req_info, statement);
+        on_completion(rctx->status_code(), rctx->error_info(), rctx->stats());
+        if (auto req = job->request()) {
+            req->status(scheduler::request_detail_status::finishing);
+            log_request(*req, false);
+        }
+        ts.unregister_job(job->id());
+        return true;
     }
-#endif
     // acquire shared lock for DML operations
     if (e->is_execute() || (!e->is_ddl() && !e->is_empty())) {
         if (! acquire_shared_lock(*rctx, *e)) {

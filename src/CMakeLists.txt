@@ -148,15 +148,27 @@ file(GLOB GRPC_ENABLED_SOURCES
         "jogasaki/udf/log/*.cpp"
 )
 list(APPEND GRPC_ENABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/impl/database_distributed_query_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/resource/bridge_distributed_query_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/common/foreign_catalog_statement.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/distributed_query_execution_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_functions.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/process/distributed_query_flow_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/plan/distributed_query_compiler_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
 )
 set(GRPC_DISABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/impl/database_distributed_query_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/resource/bridge_distributed_query_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/common/foreign_catalog_statement_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/distributed_query_execution_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/process/distributed_query_flow_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/plan/distributed_query_compiler_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"
 )
 list(REMOVE_ITEM SOURCES ${GRPC_ENABLED_SOURCES} ${GRPC_DISABLED_SOURCES})

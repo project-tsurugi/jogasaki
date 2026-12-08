@@ -190,6 +190,9 @@ endforeach()
 
 target_compile_definitions(resource_bridge_test PRIVATE
     JOGASAKI_DEFAULT_CONFIGURATION_FILE="${PROJECT_SOURCE_DIR}/src/defaults/sql.ini")
+if(TARGET dds_jogasaki_runtime_test)
+    target_link_libraries(dds_jogasaki_runtime_test PRIVATE Arrow::arrow_shared arrow_cxx_std)
+endif()
 
 if(ENABLE_GRPC)
 # A real shared library exercises dlopen/dlclose ownership without an RPC server.

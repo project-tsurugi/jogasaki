@@ -75,6 +75,7 @@ static_assert(!std::is_copy_constructible_v<block_variables_definition>);
 static_assert(!std::is_copy_assignable_v<block_variables_definition>);
 static_assert(!std::is_move_constructible_v<block_variables_definition>);
 static_assert(!std::is_move_assignable_v<block_variables_definition>);
+static_assert(!std::is_default_constructible_v<block_variables_definition>);
 
 class variable_table_info_test : public test_root {
 

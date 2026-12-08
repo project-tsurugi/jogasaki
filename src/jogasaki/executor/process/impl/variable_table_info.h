@@ -34,6 +34,11 @@
 #include <jogasaki/executor/process/impl/region_id.h>
 #include <jogasaki/meta/record_meta.h>
 
+namespace yugawara::analyzer {
+class block;
+class variable_liveness_analyzer;
+}
+
 namespace jogasaki::executor::process::impl {
 
 using takatori::util::maybe_shared_ptr;
@@ -278,7 +283,16 @@ using block_indices = std::unordered_map<relation::expression const*, std::size_
  */
 class block_variables_definition {
 public:
-    block_variables_definition() = default;
+    /**
+     * @brief creates block variable information for a process
+     * @param relations relational operator graph in the process
+     * @param info compiled information for the process
+     */
+    block_variables_definition(
+        relation::graph_type const& relations,
+        yugawara::compiled_info const& info
+    );
+
     block_variables_definition(block_variables_definition const&) = delete;
     block_variables_definition& operator=(block_variables_definition const&) = delete;
     block_variables_definition(block_variables_definition&&) = delete;
@@ -288,17 +302,7 @@ public:
     /**
      * @return variable information ordered by block index
      */
-    [[nodiscard]] variables_info_list& variables() noexcept;
-
-    /**
-     * @return variable information ordered by block index
-     */
     [[nodiscard]] variables_info_list const& variables() const noexcept;
-
-    /**
-     * @return mapping from relational operators to block indices
-     */
-    [[nodiscard]] block_indices& indices() noexcept;
 
     /**
      * @return mapping from relational operators to block indices
@@ -308,6 +312,13 @@ public:
 private:
     variables_info_list variables_{};
     block_indices indices_{};
+
+    void build_block(
+        yugawara::analyzer::block const& block,
+        yugawara::analyzer::variable_liveness_analyzer& analyzer,
+        yugawara::compiled_info const& info,
+        variable_table_info const* parent
+    );
 };
 
 /**

@@ -147,16 +147,13 @@ static std::size_t count_blocks(yugawara::analyzer::block const& blk) {
     return n;
 }
 
-static void build_block(
+void block_variables_definition::build_block(
     yugawara::analyzer::block const& blk,
     yugawara::analyzer::variable_liveness_analyzer& analyzer,
     yugawara::compiled_info const& info,
-    variable_table_info const* parent_ptr,
-    block_variables_definition& definition
+    variable_table_info const* parent_ptr
 ) {
-    auto& entity = definition.variables();
-    auto& indices = definition.indices();
-    std::size_t current_idx = entity.size();
+    std::size_t current_idx = variables_.size();
 
     auto&& liveness = analyzer.inspect(blk);
     auto& killed = liveness.kill();
@@ -179,35 +176,27 @@ static void build_block(
         var_indices[variables[i]] = i;
     }
 
-    entity.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent_ptr);
+    variables_.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent_ptr);
 
     for (auto& e : blk) {
-        indices[&e] = current_idx;
+        indices_[&e] = current_idx;
     }
 
-    // parent_ptr is stable because entity was pre-reserved before build_block is first called
+    // parent_ptr is stable because variables_ was pre-reserved before build_block is first called
     for (auto& ds : blk.downstreams()) {
-        build_block(ds, analyzer, info, &entity[current_idx], definition);
+        build_block(ds, analyzer, info, &variables_[current_idx]);
     }
-}
-
-variables_info_list& block_variables_definition::variables() noexcept {
-    return variables_;
 }
 
 variables_info_list const& block_variables_definition::variables() const noexcept {
     return variables_;
 }
 
-block_indices& block_variables_definition::indices() noexcept {
-    return indices_;
-}
-
 block_indices const& block_variables_definition::indices() const noexcept {
     return indices_;
 }
 
-std::shared_ptr<block_variables_definition const> create_block_variables_definition(
+block_variables_definition::block_variables_definition(
     relation::graph_type const& relations,
     yugawara::compiled_info const& info
 ) {
@@ -219,12 +208,16 @@ std::shared_ptr<block_variables_definition const> create_block_variables_definit
         fail_with_exception();
     }
 
-    auto definition = std::make_shared<block_variables_definition>();
-    definition->variables().reserve(count_blocks(*head));
+    variables_.reserve(count_blocks(*head));
 
-    build_block(*head, analyzer, info, nullptr, *definition);
+    build_block(*head, analyzer, info, nullptr);
+}
 
-    return definition;
+std::shared_ptr<block_variables_definition const> create_block_variables_definition(
+    relation::graph_type const& relations,
+    yugawara::compiled_info const& info
+) {
+    return std::make_shared<block_variables_definition>(relations, info);
 }
 
 }

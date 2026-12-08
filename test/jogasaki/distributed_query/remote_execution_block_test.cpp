@@ -75,7 +75,11 @@ namespace type = takatori::type;
 namespace value = takatori::value;
 
 std::shared_ptr<executor::process::processor_info> create_empty_processor_info() {
-    static relation::graph_type graph{};
+    static relation::graph_type graph = [] {
+        relation::graph_type result{};
+        result.insert(relation::values{{}, {}});
+        return result;
+    }();
     return std::make_shared<executor::process::processor_info>(graph, yugawara::compiled_info{});
 }
 
@@ -175,6 +179,7 @@ TEST(remote_execution_block_test, common_preparation_requires_processor_and_rela
 TEST(remote_execution_block_test, common_preparation_accepts_atomic_block_variable_definition) {
     using namespace executor::process;
     relation::graph_type graph{};
+    graph.insert(relation::values{{}, {}});
     yugawara::compiled_info info{};
     auto definition = std::make_shared<impl::block_variables_definition const>(graph, info);
     auto processor = prepare_processor(graph, info, definition, nullptr);

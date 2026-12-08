@@ -24,6 +24,7 @@
 
 #include <jogasaki/executor/process/impl/variable_table.h>
 #include <jogasaki/executor/process/impl/variable_table_info.h>
+#include <jogasaki/utils/fail.h>
 
 namespace jogasaki::executor::process {
 
@@ -87,7 +88,11 @@ processor_info::processor_info(
     block_variables_definition_(std::move(definition)),
     details_(create_details()),
     host_variables_(host_variables)
-{}
+{
+    if (!block_variables_definition_) {
+        fail_with_exception_msg("missing block variable definition");
+    }
+}
 
 processor_info::processor_info(
     relation::graph_type const& relations,
@@ -96,11 +101,11 @@ processor_info::processor_info(
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
+    block_variables_definition_(
+        std::make_shared<impl::block_variables_definition const>(relations, info_)),
     details_(create_details()),
     host_variables_(host_variables)
-{
-    block_variables_definition_ = impl::create_block_variables_definition(*relations_, info_);
-}
+{}
 
 relation::graph_type const& processor_info::relations() const noexcept {
     return *relations_;

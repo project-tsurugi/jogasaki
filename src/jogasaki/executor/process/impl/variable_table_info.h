@@ -279,7 +279,9 @@ using block_indices = std::unordered_map<relation::expression const*, std::size_
 /**
  * @brief block variable information produced by a single process analysis
  * @details indices maps operators in the analyzed graph to entries in variables. The two members
- * must therefore be created from the same graph and compiled information.
+ * must therefore be created from the same graph and compiled information. Instances retain a
+ * stable identity because variable entries contain parent pointers to other entries in the same
+ * instance.
  */
 class block_variables_definition {
 public:
@@ -320,18 +322,6 @@ private:
         variable_table_info const* parent
     );
 };
-
-/**
- * @brief create block related information about the operators in a process
- * @param relations relational operator graph in one process
- * @param info compiled info for the process
- * @return the list of variable table information ordered by block index and the corresponding
- * operator-to-block mapping
- */
-[[nodiscard]] std::shared_ptr<block_variables_definition const> create_block_variables_definition(
-    relation::graph_type const& relations,
-    yugawara::compiled_info const& info
-);
 
 }
 

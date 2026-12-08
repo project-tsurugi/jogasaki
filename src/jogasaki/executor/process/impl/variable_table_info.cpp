@@ -209,15 +209,9 @@ block_variables_definition::block_variables_definition(
     }
 
     variables_.reserve(count_blocks(*head));
+    indices_.reserve(relations.size());
 
     build_block(*head, analyzer, info, nullptr);
-}
-
-std::shared_ptr<block_variables_definition const> create_block_variables_definition(
-    relation::graph_type const& relations,
-    yugawara::compiled_info const& info
-) {
-    return std::make_shared<block_variables_definition>(relations, info);
 }
 
 }

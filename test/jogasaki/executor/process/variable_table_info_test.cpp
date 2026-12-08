@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include <type_traits>
 #include <boost/move/utility_core.hpp>
 #include <gtest/gtest.h>
 
@@ -41,7 +40,6 @@
 #include <yugawara/storage/table.h>
 
 #include <jogasaki/executor/process/impl/variable_table_info.h>
-#include <jogasaki/executor/process/processor_info.h>
 #include <jogasaki/meta/field_type_kind.h>
 #include <jogasaki/mock/basic_record.h>
 #include <jogasaki/test_root.h>
@@ -70,6 +68,7 @@ using filter = relation::filter;
 
 using rgraph = ::takatori::relation::graph_type;
 using kind = meta::field_type_kind;
+
 class variable_table_info_test : public test_root {
 
 };
@@ -115,7 +114,7 @@ TEST_F(variable_table_info_test, table_column) {
     ASSERT_EQ(2, i2.value_offset());
 }
 
-TEST_F(variable_table_info_test, create_block_variables_definition1) {
+TEST_F(variable_table_info_test, block_variables_definition_single_block) {
     factory f;
     ::takatori::plan::forward f1 {
         f.exchange_column(),
@@ -163,10 +162,9 @@ TEST_F(variable_table_info_test, create_block_variables_definition1) {
 
     yugawara::compiled_info info{expression_mapping, variable_mapping};
 
-    auto pinfo = std::make_shared<processor_info>(rg, info);
-    auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.first;
-    auto& inds = *p.second;
+    block_variables_definition definition{rg, info};
+    auto const& infos = definition.variables();
+    auto const& inds = definition.indices();
 
     ASSERT_EQ(1, infos.size());
     auto meta = infos[0].meta();
@@ -234,7 +232,7 @@ TEST_F(variable_table_info_test, variable_table_info_parent_delegation) {
     EXPECT_EQ(1u, info1.at(d0).region().index());
 }
 
-TEST_F(variable_table_info_test, create_block_variables_definition_with_buffer) {
+TEST_F(variable_table_info_test, block_variables_definition_with_buffer) {
     // Graph: take_flat(c0, c1) -> buffer(2) -> [offer0(c0, c1), offer1(c0, c1)]
     factory f;
     ::takatori::plan::forward f1 {
@@ -288,10 +286,9 @@ TEST_F(variable_table_info_test, create_block_variables_definition_with_buffer) 
 
     yugawara::compiled_info info{expression_mapping, variable_mapping};
 
-    auto pinfo = std::make_shared<processor_info>(rg, info);
-    auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.first;
-    auto& inds = *p.second;
+    block_variables_definition definition{rg, info};
+    auto const& infos = definition.variables();
+    auto const& inds = definition.indices();
 
     // 3 blocks: block0 (take+buffer), block1 (offer0), block2 (offer1)
     ASSERT_EQ(3, infos.size());
@@ -329,7 +326,7 @@ TEST_F(variable_table_info_test, create_block_variables_definition_with_buffer) 
 //   -> (downstream 0) project(defines d0) -> offer0
 //   -> (downstream 1) offer1
 // Verifies that d0 is visible in downstream 0's block but not in downstream 1's block.
-TEST_F(variable_table_info_test, create_block_variables_definition_downstream_local_var) {
+TEST_F(variable_table_info_test, block_variables_definition_downstream_local_variable) {
     factory f;
     ::takatori::plan::forward f1 { f.exchange_column(), f.exchange_column() };
     ::takatori::plan::forward f2 { f.exchange_column(), f.exchange_column(), f.exchange_column() };
@@ -374,10 +371,9 @@ TEST_F(variable_table_info_test, create_block_variables_definition_downstream_lo
     variable_mapping->bind(d0, type::int8{});
 
     yugawara::compiled_info info{expression_mapping, variable_mapping};
-    auto pinfo = std::make_shared<processor_info>(rg, info);
-    auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.first;
-    auto& inds = *p.second;
+    block_variables_definition definition{rg, info};
+    auto const& infos = definition.variables();
+    auto const& inds = definition.indices();
 
     ASSERT_EQ(3, infos.size());
 

@@ -22,14 +22,12 @@ namespace jogasaki::executor::process {
 std::shared_ptr<processor_info> prepare_processor(
     takatori::relation::graph_type const& graph,
     yugawara::compiled_info const& info,
-    takatori::util::maybe_shared_ptr<impl::variables_info_list const> variables,
-    takatori::util::maybe_shared_ptr<impl::block_indices const> blocks,
+    std::shared_ptr<impl::block_variables_definition const> definition,
     variable_table const* host_variables) {
     return std::make_shared<processor_info>(
         graph,
         info,
-        std::move(variables),
-        std::move(blocks),
+        std::move(definition),
         host_variables);
 }
 

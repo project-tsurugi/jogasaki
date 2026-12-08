@@ -272,7 +272,7 @@ void preprocess(
 ) {
     container->set(
         std::addressof(process),
-        executor::process::impl::create_block_variables_definition(process.operators(), info)
+        std::make_shared<executor::process::impl::block_variables_definition const>(process.operators(), info)
     );
     takatori::relation::sort_from_upstream(process.operators(), [&container, &info](takatori::relation::expression const& op){
         switch(op.kind()) {
@@ -994,8 +994,7 @@ executor::process::step create(
     auto pinfo = executor::process::prepare_processor(
         process.operators(),
         info,
-        mirror.first,
-        mirror.second,
+        mirror,
         host_variables);
     pinfo->statement_reads_written_tables(mirrors->reads_written_tables());
 

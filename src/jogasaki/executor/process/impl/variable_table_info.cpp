@@ -148,16 +148,16 @@ static std::size_t count_blocks(yugawara::analyzer::block const& blk) {
 }
 
 static void build_block(
-    yugawara::analyzer::block const& blk,
+    variables_info_list& variables_info,
+    block_indices& indices,
+    yugawara::analyzer::block const& block,
     yugawara::analyzer::variable_liveness_analyzer& analyzer,
     yugawara::compiled_info const& info,
-    variable_table_info const* parent_ptr,
-    variables_info_list& entity,
-    block_indices& indices
+    variable_table_info const* parent
 ) {
-    std::size_t current_idx = entity.size();
+    std::size_t current_idx = variables_info.size();
 
-    auto&& liveness = analyzer.inspect(blk);
+    auto&& liveness = analyzer.inspect(block);
     auto& killed = liveness.kill();
     std::unordered_map<takatori::descriptor::variable, std::size_t> var_indices{};
     std::vector<meta::field_type> fields{};
@@ -178,19 +178,27 @@ static void build_block(
         var_indices[variables[i]] = i;
     }
 
-    entity.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent_ptr);
+    variables_info.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent);
 
-    for (auto& e : blk) {
+    for (auto& e : block) {
         indices[&e] = current_idx;
     }
 
-    // parent_ptr is stable because entity was pre-reserved before build_block is first called
-    for (auto& ds : blk.downstreams()) {
-        build_block(ds, analyzer, info, &entity[current_idx], entity, indices);
+    // parent is stable because variables_info was pre-reserved before build_block is first called
+    for (auto& ds : block.downstreams()) {
+        build_block(variables_info, indices, ds, analyzer, info, &variables_info[current_idx]);
     }
 }
 
-std::pair<std::shared_ptr<variables_info_list>, std::shared_ptr<block_indices>> create_block_variables_definition(
+variables_info_list const& block_variables_definition::variables() const noexcept {
+    return variables_;
+}
+
+block_indices const& block_variables_definition::indices() const noexcept {
+    return indices_;
+}
+
+block_variables_definition::block_variables_definition(
     relation::graph_type const& relations,
     yugawara::compiled_info const& info
 ) {
@@ -202,13 +210,10 @@ std::pair<std::shared_ptr<variables_info_list>, std::shared_ptr<block_indices>> 
         fail_with_exception();
     }
 
-    auto entity = std::make_shared<variables_info_list>();
-    auto indices = std::make_shared<block_indices>();
-    entity->reserve(count_blocks(*head));
+    variables_.reserve(count_blocks(*head));
+    indices_.reserve(relations.size());
 
-    build_block(*head, analyzer, info, nullptr, *entity, *indices);
-
-    return {std::move(entity), std::move(indices)};
+    build_block(variables_, indices_, *head, analyzer, info, nullptr);
 }
 
 }

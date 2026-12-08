@@ -272,17 +272,44 @@ using variables_info_list = std::vector<variable_table_info>;
 using block_indices = std::unordered_map<relation::expression const*, std::size_t>;
 
 /**
- * @brief create block related information about the operators in a process
- * @param relations relational operator graph in one process
- * @param info compiled info for the process
- * @return pair of info objects. First object is the list of variable table info object ordered
- * by block index, and second is the mapping from relational operator to the block index.
+ * @brief block variable information produced by a single process analysis
+ * @details indices maps operators in the analyzed graph to entries in variables. The two members
+ * must therefore be created from the same graph and compiled information. Instances retain a
+ * stable identity because variable entries contain parent pointers to other entries in the same
+ * instance.
  */
-[[nodiscard]] std::pair<std::shared_ptr<variables_info_list>, std::shared_ptr<block_indices>>
-create_block_variables_definition(
-    relation::graph_type const& relations,
-    yugawara::compiled_info const& info
-);
+class block_variables_definition {
+public:
+    /**
+     * @brief creates block variable information for a process
+     * @param relations relational operator graph in the process
+     * @param info compiled information for the process
+     */
+    block_variables_definition(
+        relation::graph_type const& relations,
+        yugawara::compiled_info const& info
+    );
+
+    block_variables_definition(block_variables_definition const&) = delete;
+    block_variables_definition& operator=(block_variables_definition const&) = delete;
+    block_variables_definition(block_variables_definition&&) = delete;
+    block_variables_definition& operator=(block_variables_definition&&) = delete;
+    ~block_variables_definition() = default;
+
+    /**
+     * @return variable information ordered by block index
+     */
+    [[nodiscard]] variables_info_list const& variables() const noexcept;
+
+    /**
+     * @return mapping from relational operators to block indices
+     */
+    [[nodiscard]] block_indices const& indices() const noexcept;
+
+private:
+    variables_info_list variables_{};
+    block_indices indices_{};
+};
 
 }
 

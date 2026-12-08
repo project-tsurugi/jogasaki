@@ -93,8 +93,7 @@ public:
     processor_info(
         relation::graph_type const& relations,
         yugawara::compiled_info info,
-        maybe_shared_ptr<impl::variables_info_list const> vars_info_list,
-        maybe_shared_ptr<impl::block_indices const> block_inds,
+        std::shared_ptr<impl::block_variables_definition const> definition,
         variable_table const* host_variables = nullptr
     );
 
@@ -136,8 +135,7 @@ public:
 private:
     relation::graph_type const* relations_{};
     yugawara::compiled_info info_{};
-    maybe_shared_ptr<impl::variables_info_list const> vars_info_list_{};
-    maybe_shared_ptr<impl::block_indices const> block_indices_{};
+    std::shared_ptr<impl::block_variables_definition const> block_variables_definition_{};
     processor_details details_{};
     variable_table const* host_variables_{};
     bool statement_reads_written_tables_{};

@@ -24,6 +24,7 @@
 
 #include <jogasaki/executor/process/impl/variable_table.h>
 #include <jogasaki/executor/process/impl/variable_table_info.h>
+#include <jogasaki/utils/fail.h>
 
 namespace jogasaki::executor::process {
 
@@ -79,17 +80,19 @@ bool processor_details::has_values_operator() const noexcept {
 processor_info::processor_info(
     relation::graph_type const& relations,
     yugawara::compiled_info info,
-    maybe_shared_ptr<impl::variables_info_list const> vars_info_list,
-    maybe_shared_ptr<impl::block_indices const> block_inds,
+    std::shared_ptr<impl::block_variables_definition const> definition,
     variable_table const* host_variables
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
-    vars_info_list_(std::move(vars_info_list)),
-    block_indices_(std::move(block_inds)),
+    block_variables_definition_(std::move(definition)),
     details_(create_details()),
     host_variables_(host_variables)
-{}
+{
+    if (!block_variables_definition_) {
+        fail_with_exception_msg("missing block variable definition");
+    }
+}
 
 processor_info::processor_info(
     relation::graph_type const& relations,
@@ -98,13 +101,11 @@ processor_info::processor_info(
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
+    block_variables_definition_(
+        std::make_shared<impl::block_variables_definition const>(relations, info_)),
     details_(create_details()),
     host_variables_(host_variables)
-{
-    auto&& p = impl::create_block_variables_definition(*relations_, info_);
-    vars_info_list_ = std::move(p.first);
-    block_indices_ = std::move(p.second);
-}
+{}
 
 relation::graph_type const& processor_info::relations() const noexcept {
     return *relations_;
@@ -115,11 +116,11 @@ yugawara::compiled_info const& processor_info::compiled_info() const noexcept {
 }
 
 impl::variables_info_list const& processor_info::vars_info_list() const noexcept {
-    return *vars_info_list_;
+    return block_variables_definition_->variables();
 }
 
 impl::block_indices const& processor_info::block_indices() const noexcept {
-    return *block_indices_;
+    return block_variables_definition_->indices();
 }
 
 processor_details const& processor_info::details() const noexcept {

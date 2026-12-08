@@ -208,6 +208,28 @@ bool execute_async(
 );
 
 /**
+ * @brief asynchronously executes a resolved statement and writes result records to an internal record channel
+ * @param database the database to request execution
+ * @param tx the transaction used to execute the request
+ * @param statement the resolved statement to execute
+ * @param channel the internal record channel that receives result records
+ * @param on_completion callback invoked when execution completes
+ * @param req_info original request information
+ * @param sync whether to wait for completion; for testing only
+ * @return true if execution was accepted
+ * @return false otherwise
+ */
+bool execute_async_on_channel(
+    api::impl::database& database,
+    std::shared_ptr<transaction_context> tx,
+    maybe_shared_ptr<api::executable_statement> const& statement,
+    maybe_shared_ptr<executor::io::record_channel> const& channel,
+    error_info_stats_callback on_completion,
+    request_info const& req_info = {},
+    bool sync = false
+);
+
+/**
  * @brief execute statement (or query) asynchronously
  * @param database the database to request execution
  * @param tx the transaction used to execute the request

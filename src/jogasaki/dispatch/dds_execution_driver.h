@@ -43,7 +43,7 @@ struct dds_sort_key {
 
 /**
  * @brief protocol-independent metadata produced by DDS analysis
- * @details serialized_schema is an opaque placeholder until the common Arrow schema contract is fixed.
+ * @details serialized_schema contains an Arrow IPC serialized schema.
  */
 struct dds_distribution_metadata {
     std::string destination{};
@@ -70,6 +70,37 @@ enum class dds_execution_result {
 };
 
 /**
+ * @brief receives asynchronous completion events from a DDS runtime
+ */
+class dds_execution_event_listener {
+public:
+    dds_execution_event_listener() = default;
+    virtual ~dds_execution_event_listener() = default;
+    dds_execution_event_listener(dds_execution_event_listener const&) = delete;
+    dds_execution_event_listener& operator=(dds_execution_event_listener const&) = delete;
+    dds_execution_event_listener(dds_execution_event_listener&&) = delete;
+    dds_execution_event_listener& operator=(dds_execution_event_listener&&) = delete;
+
+    /**
+     * @brief supplies successful analysis metadata
+     * @param metadata the analyzed output and distribution metadata
+     */
+    virtual void analysis_succeeded(dds_distribution_metadata metadata) noexcept = 0;
+
+    /**
+     * @brief supplies a successful execution phase event
+     * @param event the completed execution phase
+     */
+    virtual void notify(dds_execution_event event) noexcept = 0;
+
+    /**
+     * @brief supplies an operation failure
+     * @param diagnostic the failure diagnostic
+     */
+    virtual void fail(std::string diagnostic) noexcept = 0;
+};
+
+/**
  * @brief boundary between DDS orchestration and concrete compiler, SQL, transaction, and transfer implementations
  * @details The concrete implementation owns the compiled statement and operation handles. It reports asynchronous
  * completion through dds_execution_driver. start_execution() must route emitted rows to the transfer prepared by
@@ -83,6 +114,14 @@ public:
     dds_execution_runtime& operator=(dds_execution_runtime const&) = delete;
     dds_execution_runtime(dds_execution_runtime&&) = delete;
     dds_execution_runtime& operator=(dds_execution_runtime&&) = delete;
+
+    /**
+     * @brief sets the listener for asynchronous runtime events
+     * @param listener the listener, or nullptr to detach it
+     */
+    virtual void event_listener(dds_execution_event_listener* listener) noexcept {
+        listener_ = listener;
+    }
 
     /**
      * @brief starts analysis and compilation
@@ -147,6 +186,14 @@ public:
      * @param diagnostic the first failure diagnostic, or an empty string
      */
     virtual void report(dds_execution_result result, std::string_view diagnostic) noexcept = 0;
+
+protected:
+    [[nodiscard]] dds_execution_event_listener* event_listener() const noexcept {
+        return listener_;
+    }
+
+private:
+    dds_execution_event_listener* listener_{};
 };
 
 /**
@@ -155,7 +202,7 @@ public:
  * cancellation determine the terminal result immediately; cleanup calls are best effort and are not a completion
  * barrier.
  */
-class dds_execution_driver {
+class dds_execution_driver : public dds_execution_event_listener {
 public:
     /**
      * @brief creates a driver
@@ -163,7 +210,7 @@ public:
      */
     explicit dds_execution_driver(dds_execution_runtime& runtime) noexcept;
 
-    ~dds_execution_driver() = default;
+    ~dds_execution_driver() override;
     dds_execution_driver(dds_execution_driver const&) = delete;
     dds_execution_driver& operator=(dds_execution_driver const&) = delete;
     dds_execution_driver(dds_execution_driver&&) = delete;
@@ -180,7 +227,7 @@ public:
      * @brief supplies successful analysis metadata
      * @param metadata the analyzed output and distribution metadata
      */
-    void analysis_succeeded(dds_distribution_metadata metadata) noexcept;
+    void analysis_succeeded(dds_distribution_metadata metadata) noexcept override;
 
     /**
      * @brief starts execution after the scheduler has prepared the scratchpad
@@ -194,13 +241,13 @@ public:
      * @param event one of transaction_started, transfer_prepared, execution_succeeded,
      * final_response_succeeded, or commit_succeeded
      */
-    void notify(dds_execution_event event) noexcept;
+    void notify(dds_execution_event event) noexcept override;
 
     /**
      * @brief reports the first operation failure
      * @param diagnostic diagnostic text to return with the failed result
      */
-    void fail(std::string diagnostic) noexcept;
+    void fail(std::string diagnostic) noexcept override;
 
     /**
      * @brief requests cancellation

@@ -162,6 +162,7 @@ list(APPEND SOURCES
 
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/dds_arrow_channel.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_reader.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_writer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/parquet_reader.cpp"

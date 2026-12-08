@@ -165,8 +165,8 @@ TEST_F(variable_table_info_test, create_block_variables_definition1) {
 
     auto pinfo = std::make_shared<processor_info>(rg, info);
     auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.first;
-    auto& inds = *p.second;
+    auto& infos = *p.variables;
+    auto& inds = *p.indices;
 
     ASSERT_EQ(1, infos.size());
     auto meta = infos[0].meta();
@@ -290,8 +290,8 @@ TEST_F(variable_table_info_test, create_block_variables_definition_with_buffer) 
 
     auto pinfo = std::make_shared<processor_info>(rg, info);
     auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.first;
-    auto& inds = *p.second;
+    auto& infos = *p.variables;
+    auto& inds = *p.indices;
 
     // 3 blocks: block0 (take+buffer), block1 (offer0), block2 (offer1)
     ASSERT_EQ(3, infos.size());
@@ -376,8 +376,8 @@ TEST_F(variable_table_info_test, create_block_variables_definition_downstream_lo
     yugawara::compiled_info info{expression_mapping, variable_mapping};
     auto pinfo = std::make_shared<processor_info>(rg, info);
     auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.first;
-    auto& inds = *p.second;
+    auto& infos = *p.variables;
+    auto& inds = *p.indices;
 
     ASSERT_EQ(3, infos.size());
 

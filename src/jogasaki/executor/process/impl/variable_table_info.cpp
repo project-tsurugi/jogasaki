@@ -190,7 +190,7 @@ static void build_block(
     }
 }
 
-std::pair<std::shared_ptr<variables_info_list>, std::shared_ptr<block_indices>> create_block_variables_definition(
+block_variables_definition create_block_variables_definition(
     relation::graph_type const& relations,
     yugawara::compiled_info const& info
 ) {

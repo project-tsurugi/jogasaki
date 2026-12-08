@@ -79,14 +79,13 @@ bool processor_details::has_values_operator() const noexcept {
 processor_info::processor_info(
     relation::graph_type const& relations,
     yugawara::compiled_info info,
-    maybe_shared_ptr<impl::variables_info_list const> vars_info_list,
-    maybe_shared_ptr<impl::block_indices const> block_inds,
+    impl::block_variables_definition definition,
     variable_table const* host_variables
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
-    vars_info_list_(std::move(vars_info_list)),
-    block_indices_(std::move(block_inds)),
+    vars_info_list_(std::move(definition.variables)),
+    block_indices_(std::move(definition.indices)),
     details_(create_details()),
     host_variables_(host_variables)
 {}
@@ -102,8 +101,8 @@ processor_info::processor_info(
     host_variables_(host_variables)
 {
     auto&& p = impl::create_block_variables_definition(*relations_, info_);
-    vars_info_list_ = std::move(p.first);
-    block_indices_ = std::move(p.second);
+    vars_info_list_ = std::move(p.variables);
+    block_indices_ = std::move(p.indices);
 }
 
 relation::graph_type const& processor_info::relations() const noexcept {

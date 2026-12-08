@@ -994,8 +994,7 @@ executor::process::step create(
     auto pinfo = executor::process::prepare_processor(
         process.operators(),
         info,
-        mirror.first,
-        mirror.second,
+        mirror,
         host_variables);
     pinfo->statement_reads_written_tables(mirrors->reads_written_tables());
 

@@ -23,6 +23,7 @@
 
 #include <takatori/plan/forward.h>
 #include <takatori/plan/process.h>
+#include <takatori/relation/emit.h>
 #include <takatori/relation/filter.h>
 #include <takatori/relation/find.h>
 #include <takatori/relation/graph.h>
@@ -74,10 +75,16 @@ namespace scalar = takatori::scalar;
 namespace type = takatori::type;
 namespace value = takatori::value;
 
+void add_empty_values_pipeline(relation::graph_type& graph) {
+    auto& values = graph.insert(relation::values{{}, {}});
+    auto& emit = graph.insert(relation::emit{});
+    values.output() >> emit.input();
+}
+
 std::shared_ptr<executor::process::processor_info> create_empty_processor_info() {
     static relation::graph_type graph = [] {
         relation::graph_type result{};
-        result.insert(relation::values{{}, {}});
+        add_empty_values_pipeline(result);
         return result;
     }();
     return std::make_shared<executor::process::processor_info>(graph, yugawara::compiled_info{});
@@ -179,7 +186,7 @@ TEST(remote_execution_block_test, common_preparation_requires_processor_and_rela
 TEST(remote_execution_block_test, common_preparation_accepts_atomic_block_variable_definition) {
     using namespace executor::process;
     relation::graph_type graph{};
-    graph.insert(relation::values{{}, {}});
+    add_empty_values_pipeline(graph);
     yugawara::compiled_info info{};
     auto definition = std::make_shared<impl::block_variables_definition const>(graph, info);
     auto processor = prepare_processor(graph, info, definition, nullptr);

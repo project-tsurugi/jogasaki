@@ -388,8 +388,14 @@ TEST_F(operation_location_test, captured_location_outlives_query_owner_and_reach
 
     auto compiled = info();
     auto mirrors = std::make_shared<jogasaki::plan::mirror_container>();
-    mirrors->set(source, executor::process::impl::create_block_variables_definition(source->operators(), compiled));
-    mirrors->set(consumer, executor::process::impl::create_block_variables_definition(consumer->operators(), compiled));
+    mirrors->set(
+        source,
+        std::make_shared<executor::process::impl::block_variables_definition const>(source->operators(), compiled)
+    );
+    mirrors->set(
+        consumer,
+        std::make_shared<executor::process::impl::block_variables_definition const>(consumer->operators(), compiled)
+    );
     mirrors->process_locations(captured.locations);
     auto remote = jogasaki::plan::impl::create(*source, compiled, mirrors, nullptr);
     auto local = jogasaki::plan::impl::create(*consumer, compiled, mirrors, nullptr);

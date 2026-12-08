@@ -147,13 +147,15 @@ static std::size_t count_blocks(yugawara::analyzer::block const& blk) {
     return n;
 }
 
-void block_variables_definition::build_block(
+static void build_block(
+    variables_info_list& variables_info,
+    block_indices& indices,
     yugawara::analyzer::block const& block,
     yugawara::analyzer::variable_liveness_analyzer& analyzer,
     yugawara::compiled_info const& info,
     variable_table_info const* parent
 ) {
-    std::size_t current_idx = variables_.size();
+    std::size_t current_idx = variables_info.size();
 
     auto&& liveness = analyzer.inspect(block);
     auto& killed = liveness.kill();
@@ -176,15 +178,15 @@ void block_variables_definition::build_block(
         var_indices[variables[i]] = i;
     }
 
-    variables_.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent);
+    variables_info.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent);
 
     for (auto& e : block) {
-        indices_[&e] = current_idx;
+        indices[&e] = current_idx;
     }
 
-    // parent is stable because variables_ was pre-reserved before build_block is first called
+    // parent is stable because variables_info was pre-reserved before build_block is first called
     for (auto& ds : block.downstreams()) {
-        build_block(ds, analyzer, info, &variables_[current_idx]);
+        build_block(variables_info, indices, ds, analyzer, info, &variables_info[current_idx]);
     }
 }
 
@@ -211,7 +213,7 @@ block_variables_definition::block_variables_definition(
     variables_.reserve(count_blocks(*head));
     indices_.reserve(relations.size());
 
-    build_block(*head, analyzer, info, nullptr);
+    build_block(variables_, indices_, *head, analyzer, info, nullptr);
 }
 
 }

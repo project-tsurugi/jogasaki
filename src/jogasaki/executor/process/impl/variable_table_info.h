@@ -34,11 +34,6 @@
 #include <jogasaki/executor/process/impl/region_id.h>
 #include <jogasaki/meta/record_meta.h>
 
-namespace yugawara::analyzer {
-class block;
-class variable_liveness_analyzer;
-}
-
 namespace jogasaki::executor::process::impl {
 
 using takatori::util::maybe_shared_ptr;
@@ -314,13 +309,6 @@ public:
 private:
     variables_info_list variables_{};
     block_indices indices_{};
-
-    void build_block(
-        yugawara::analyzer::block const& block,
-        yugawara::analyzer::variable_liveness_analyzer& analyzer,
-        yugawara::compiled_info const& info,
-        variable_table_info const* parent
-    );
 };
 
 }

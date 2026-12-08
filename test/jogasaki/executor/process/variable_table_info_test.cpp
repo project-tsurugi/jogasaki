@@ -70,6 +70,12 @@ using filter = relation::filter;
 
 using rgraph = ::takatori::relation::graph_type;
 using kind = meta::field_type_kind;
+
+static_assert(!std::is_copy_constructible_v<block_variables_definition>);
+static_assert(!std::is_copy_assignable_v<block_variables_definition>);
+static_assert(!std::is_move_constructible_v<block_variables_definition>);
+static_assert(!std::is_move_assignable_v<block_variables_definition>);
+
 class variable_table_info_test : public test_root {
 
 };
@@ -165,8 +171,8 @@ TEST_F(variable_table_info_test, create_block_variables_definition1) {
 
     auto pinfo = std::make_shared<processor_info>(rg, info);
     auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.variables;
-    auto& inds = *p.indices;
+    auto& infos = p->variables;
+    auto& inds = p->indices;
 
     ASSERT_EQ(1, infos.size());
     auto meta = infos[0].meta();
@@ -290,8 +296,8 @@ TEST_F(variable_table_info_test, create_block_variables_definition_with_buffer) 
 
     auto pinfo = std::make_shared<processor_info>(rg, info);
     auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.variables;
-    auto& inds = *p.indices;
+    auto& infos = p->variables;
+    auto& inds = p->indices;
 
     // 3 blocks: block0 (take+buffer), block1 (offer0), block2 (offer1)
     ASSERT_EQ(3, infos.size());
@@ -376,8 +382,8 @@ TEST_F(variable_table_info_test, create_block_variables_definition_downstream_lo
     yugawara::compiled_info info{expression_mapping, variable_mapping};
     auto pinfo = std::make_shared<processor_info>(rg, info);
     auto p = create_block_variables_definition(pinfo->relations(), pinfo->compiled_info());
-    auto& infos = *p.variables;
-    auto& inds = *p.indices;
+    auto& infos = p->variables;
+    auto& inds = p->indices;
 
     ASSERT_EQ(3, infos.size());
 

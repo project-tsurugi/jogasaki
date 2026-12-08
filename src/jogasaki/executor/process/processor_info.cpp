@@ -79,13 +79,12 @@ bool processor_details::has_values_operator() const noexcept {
 processor_info::processor_info(
     relation::graph_type const& relations,
     yugawara::compiled_info info,
-    impl::block_variables_definition definition,
+    std::shared_ptr<impl::block_variables_definition const> definition,
     variable_table const* host_variables
 ) :
     relations_(std::addressof(relations)),
     info_(std::move(info)),
-    vars_info_list_(std::move(definition.variables)),
-    block_indices_(std::move(definition.indices)),
+    block_variables_definition_(std::move(definition)),
     details_(create_details()),
     host_variables_(host_variables)
 {}
@@ -100,9 +99,7 @@ processor_info::processor_info(
     details_(create_details()),
     host_variables_(host_variables)
 {
-    auto&& p = impl::create_block_variables_definition(*relations_, info_);
-    vars_info_list_ = std::move(p.variables);
-    block_indices_ = std::move(p.indices);
+    block_variables_definition_ = impl::create_block_variables_definition(*relations_, info_);
 }
 
 relation::graph_type const& processor_info::relations() const noexcept {
@@ -114,11 +111,11 @@ yugawara::compiled_info const& processor_info::compiled_info() const noexcept {
 }
 
 impl::variables_info_list const& processor_info::vars_info_list() const noexcept {
-    return *vars_info_list_;
+    return block_variables_definition_->variables;
 }
 
 impl::block_indices const& processor_info::block_indices() const noexcept {
-    return *block_indices_;
+    return block_variables_definition_->indices;
 }
 
 processor_details const& processor_info::details() const noexcept {

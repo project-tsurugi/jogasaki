@@ -277,8 +277,15 @@ using block_indices = std::unordered_map<relation::expression const*, std::size_
  * must therefore be created from the same graph and compiled information.
  */
 struct block_variables_definition {
-    maybe_shared_ptr<variables_info_list const> variables{};
-    maybe_shared_ptr<block_indices const> indices{};
+    block_variables_definition() = default;
+    block_variables_definition(block_variables_definition const&) = delete;
+    block_variables_definition& operator=(block_variables_definition const&) = delete;
+    block_variables_definition(block_variables_definition&&) = delete;
+    block_variables_definition& operator=(block_variables_definition&&) = delete;
+    ~block_variables_definition() = default;
+
+    variables_info_list variables{}; // NOLINT(misc-non-private-member-variables-in-classes)
+    block_indices indices{}; // NOLINT(misc-non-private-member-variables-in-classes)
 };
 
 /**
@@ -288,7 +295,7 @@ struct block_variables_definition {
  * @return the list of variable table information ordered by block index and the corresponding
  * operator-to-block mapping
  */
-[[nodiscard]] block_variables_definition create_block_variables_definition(
+[[nodiscard]] std::shared_ptr<block_variables_definition const> create_block_variables_definition(
     relation::graph_type const& relations,
     yugawara::compiled_info const& info
 );

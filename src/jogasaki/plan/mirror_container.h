@@ -36,7 +36,7 @@ class mirror_container {
 public:
     using step_index = takatori::plan::process const*;
 
-    using variable_definition = executor::process::impl::block_variables_definition;
+    using variable_definition = std::shared_ptr<executor::process::impl::block_variables_definition const>;
 
     /**
      * @brief create new object

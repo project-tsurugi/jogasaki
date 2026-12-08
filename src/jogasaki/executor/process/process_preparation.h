@@ -28,7 +28,7 @@ namespace jogasaki::executor::process {
 [[nodiscard]] std::shared_ptr<processor_info> prepare_processor(
     takatori::relation::graph_type const& graph,
     yugawara::compiled_info const& info,
-    impl::block_variables_definition definition,
+    std::shared_ptr<impl::block_variables_definition const> definition,
     variable_table const* host_variables);
 
 [[nodiscard]] step prepare_process(

@@ -152,9 +152,10 @@ static void build_block(
     yugawara::analyzer::variable_liveness_analyzer& analyzer,
     yugawara::compiled_info const& info,
     variable_table_info const* parent_ptr,
-    variables_info_list& entity,
-    block_indices& indices
+    block_variables_definition& definition
 ) {
+    auto& entity = definition.variables;
+    auto& indices = definition.indices;
     std::size_t current_idx = entity.size();
 
     auto&& liveness = analyzer.inspect(blk);
@@ -186,11 +187,11 @@ static void build_block(
 
     // parent_ptr is stable because entity was pre-reserved before build_block is first called
     for (auto& ds : blk.downstreams()) {
-        build_block(ds, analyzer, info, &entity[current_idx], entity, indices);
+        build_block(ds, analyzer, info, &entity[current_idx], definition);
     }
 }
 
-block_variables_definition create_block_variables_definition(
+std::shared_ptr<block_variables_definition const> create_block_variables_definition(
     relation::graph_type const& relations,
     yugawara::compiled_info const& info
 ) {
@@ -202,13 +203,12 @@ block_variables_definition create_block_variables_definition(
         fail_with_exception();
     }
 
-    auto entity = std::make_shared<variables_info_list>();
-    auto indices = std::make_shared<block_indices>();
-    entity->reserve(count_blocks(*head));
+    auto definition = std::make_shared<block_variables_definition>();
+    definition->variables.reserve(count_blocks(*head));
 
-    build_block(*head, analyzer, info, nullptr, *entity, *indices);
+    build_block(*head, analyzer, info, nullptr, *definition);
 
-    return {std::move(entity), std::move(indices)};
+    return definition;
 }
 
 }

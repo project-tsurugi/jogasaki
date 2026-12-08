@@ -74,6 +74,11 @@ namespace scalar = takatori::scalar;
 namespace type = takatori::type;
 namespace value = takatori::value;
 
+std::shared_ptr<executor::process::processor_info> create_empty_processor_info() {
+    static relation::graph_type graph{};
+    return std::make_shared<executor::process::processor_info>(graph, yugawara::compiled_info{});
+}
+
 TEST(remote_execution_result_test, round_trips_multiple_rows_columns_and_null) {
     test_utils::int8_remote_result source{
         {{0, "int8()", false, distributed_query::encode_remote_type(type::int8{})},
@@ -161,29 +166,26 @@ private:
 
 TEST(remote_execution_block_test, common_preparation_requires_processor_and_relation_map) {
     using namespace executor::process;
-    auto processor = std::make_shared<processor_info>();
+    auto processor = create_empty_processor_info();
     auto relations = std::make_shared<relation_io_map>();
     EXPECT_THROW((void)prepare_process({}, relations), std::logic_error);
     EXPECT_THROW((void)prepare_process(processor, {}), std::logic_error);
     EXPECT_THROW((void)prepare_process({}, {}), std::logic_error);
 }
-TEST(remote_execution_block_test, common_preparation_requires_variables_and_blocks_together) {
+TEST(remote_execution_block_test, common_preparation_accepts_atomic_block_variable_definition) {
     using namespace executor::process;
     relation::graph_type graph{};
     yugawara::compiled_info info{};
-    auto variables = std::make_shared<impl::variables_info_list>();
-    auto blocks = std::make_shared<impl::block_indices>();
-    EXPECT_THROW((void)prepare_processor(graph, info, variables, {}, nullptr), std::logic_error);
-    EXPECT_THROW((void)prepare_processor(graph, info, {}, blocks, nullptr), std::logic_error);
-    auto processor = prepare_processor(graph, info, variables, blocks, nullptr);
+    auto definition = std::make_shared<impl::block_variables_definition const>(graph, info);
+    auto processor = prepare_processor(graph, info, definition, nullptr);
     ASSERT_TRUE(processor);
-    EXPECT_EQ(variables.get(), std::addressof(processor->vars_info_list()));
-    EXPECT_EQ(blocks.get(), std::addressof(processor->block_indices()));
+    EXPECT_EQ(std::addressof(definition->variables()), std::addressof(processor->vars_info_list()));
+    EXPECT_EQ(std::addressof(definition->indices()), std::addressof(processor->block_indices()));
     EXPECT_EQ(std::addressof(graph), std::addressof(processor->relations()));
 }
 TEST(remote_execution_block_test, common_preparation_initializes_once_before_activation) {
     using namespace executor::process;
-    auto process = prepare_process(std::make_shared<processor_info>(), std::make_shared<relation_io_map>());
+    auto process = prepare_process(create_empty_processor_info(), std::make_shared<relation_io_map>());
     auto exchanges = std::make_shared<io_exchange_map>();
     ASSERT_FALSE(process.io_info());
     bind_process_io(process, exchanges);
@@ -193,7 +195,7 @@ TEST(remote_execution_block_test, common_preparation_initializes_once_before_act
 }
 TEST(remote_execution_block_test, common_preparation_rejects_inconsistent_runtime_binding) {
     using namespace executor::process;
-    auto processor = std::make_shared<processor_info>();
+    auto processor = create_empty_processor_info();
     auto relations = std::make_shared<relation_io_map>();
     auto process = prepare_process(processor, relations);
     auto exchanges = std::make_shared<io_exchange_map>();
@@ -206,7 +208,7 @@ TEST(remote_execution_block_test, common_preparation_rejects_unbound_slot_before
     yugawara::binding::factory bindings{};
     takatori::relation::step::offer offer{bindings.exchange(output), std::vector<takatori::relation::step::offer::column>{}};
     auto relations = std::make_shared<relation_io_map>(relation_io_map::input_entity_type{}, relation_io_map::output_entity_type{{&offer, 0}});
-    auto process = prepare_process(std::make_shared<processor_info>(), relations);
+    auto process = prepare_process(create_empty_processor_info(), relations);
     auto exchanges = std::make_shared<io_exchange_map>();
     exchanges->add_output(0, nullptr);
     EXPECT_THROW(bind_process_io(process, exchanges), std::logic_error);

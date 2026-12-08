@@ -25,6 +25,9 @@ std::shared_ptr<processor_info> prepare_processor(
     yugawara::compiled_info const& info,
     std::shared_ptr<impl::block_variables_definition const> definition,
     variable_table const* host_variables) {
+    if (!definition) {
+        return std::make_shared<processor_info>(graph, info, host_variables);
+    }
     return std::make_shared<processor_info>(
         graph,
         info,

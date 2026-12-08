@@ -21,7 +21,13 @@ namespace jogasaki::dispatch {
 
 dds_execution_driver::dds_execution_driver(dds_execution_runtime& runtime) noexcept :
     runtime_(runtime)
-{}
+{
+    runtime_.event_listener(this);
+}
+
+dds_execution_driver::~dds_execution_driver() {
+    runtime_.event_listener(nullptr);
+}
 
 bool dds_execution_driver::analyze(dds_analysis_request request) noexcept {
     if (state_.status() != dds_execution_status::created) {

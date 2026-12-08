@@ -188,6 +188,10 @@ foreach(file ${SRCS})
     endif()
 endforeach()
 
+if(TARGET dds_jogasaki_runtime_test)
+    target_link_libraries(dds_jogasaki_runtime_test PRIVATE Arrow::arrow_shared arrow_cxx_std)
+endif()
+
 if(ENABLE_GRPC)
 # A real shared library exercises dlopen/dlclose ownership without an RPC server.
 add_library(udf_lifecycle_plugin SHARED fixtures/udf_lifecycle_plugin.cpp)

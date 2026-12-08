@@ -74,10 +74,21 @@ private:
  *
  * This object contains only compile time information and derived objects such as jogasaki operators
  * are not part of this info.
+ * @note Instances must be fully initialized at construction because there is no valid empty state.
+ * @note Copy and move operations are disabled because generated runtime operators retain pointers
+ * to this instance as their compile-time context. Its identity and address must remain stable
+ * throughout the operator lifetime.
  */
 class processor_info {
 public:
-    processor_info() = default;
+    processor_info() = delete;
+
+    processor_info(processor_info const&) = delete;
+    processor_info& operator=(processor_info const&) = delete;
+    processor_info(processor_info&&) = delete;
+    processor_info& operator=(processor_info&&) = delete;
+
+    ~processor_info() = default;
 
     processor_info(
         relation::graph_type const& relations,

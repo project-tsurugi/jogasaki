@@ -15,6 +15,7 @@
  */
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 #include <boost/container/container_fwd.hpp>
 #include <boost/move/utility_core.hpp>
@@ -28,6 +29,7 @@
 #include <jogasaki/executor/process/abstract/processor.h>
 #include <jogasaki/executor/process/abstract/range.h>
 #include <jogasaki/executor/process/impl/processor.h>
+#include <jogasaki/executor/process/processor_info.h>
 #include <jogasaki/executor/process/mock/record_reader.h>
 #include <jogasaki/executor/process/mock/record_writer.h>
 #include <jogasaki/executor/process/mock/task_context.h>
@@ -48,6 +50,12 @@ using namespace jogasaki::memory;
 using namespace boost::container::pmr;
 
 class processor_test : public test_root {};
+
+static_assert(!std::is_default_constructible_v<processor_info>);
+static_assert(!std::is_copy_constructible_v<processor_info>);
+static_assert(!std::is_copy_assignable_v<processor_info>);
+static_assert(!std::is_move_constructible_v<processor_info>);
+static_assert(!std::is_move_assignable_v<processor_info>);
 
 TEST_F(processor_test, basic) {
     using kind = meta::field_type_kind;

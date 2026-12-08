@@ -79,6 +79,7 @@ file(GLOB SRCS
         "jogasaki/api/kvsservice/*.cpp"
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
+        "jogasaki/dispatch/*.cpp"
         "jogasaki/distributed_query/*.cpp"
         "jogasaki/dist/*.cpp"
         "jogasaki/distributed_query/remote_process_execution_block_shape_test.cpp"

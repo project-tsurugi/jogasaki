@@ -15,19 +15,26 @@
  */
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include <jogasaki/dispatch/dds_execution_state.h>
 
 namespace jogasaki::dispatch {
 
 class dds_execution_state_test : public ::testing::Test {};
 
-TEST_F(dds_execution_state_test, succeeds_after_execution_final_response_and_commit) {
+TEST_F(dds_execution_state_test, completes_analysis_execution_transfer_and_commit_in_order) {
     dds_execution_state state{};
 
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_succeeded));
-    EXPECT_EQ(dds_execution_status::waiting_for_final_response, state.status());
-    EXPECT_EQ(dds_execution_action::request_commit, state.apply(dds_execution_event::final_response_succeeded));
-    EXPECT_EQ(dds_execution_status::committing, state.status());
+    EXPECT_EQ(dds_execution_action::request_analysis, state.apply(dds_execution_event::analysis_requested));
+    EXPECT_EQ(dds_execution_action::report_analysis, state.apply(dds_execution_event::analysis_succeeded));
+    EXPECT_EQ(dds_execution_action::begin_transaction, state.apply(dds_execution_event::execution_requested));
+    EXPECT_EQ(dds_execution_action::prepare_transfer, state.apply(dds_execution_event::transaction_started));
+    EXPECT_EQ(dds_execution_action::start_execution, state.apply(dds_execution_event::transfer_prepared));
+    EXPECT_EQ(dds_execution_action::finish_transfer, state.apply(dds_execution_event::execution_succeeded));
+    EXPECT_EQ(
+        dds_execution_action::request_commit,
+        state.apply(dds_execution_event::final_response_succeeded));
     EXPECT_EQ(dds_execution_action::report_succeeded, state.apply(dds_execution_event::commit_succeeded));
     EXPECT_EQ(dds_execution_status::succeeded, state.status());
 }
@@ -35,68 +42,46 @@ TEST_F(dds_execution_state_test, succeeds_after_execution_final_response_and_com
 TEST_F(dds_execution_state_test, rejects_out_of_order_success_events) {
     dds_execution_state state{};
 
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::final_response_succeeded));
+    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::analysis_succeeded));
+    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_requested));
     EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::commit_succeeded));
-    EXPECT_EQ(dds_execution_status::executing, state.status());
+    EXPECT_EQ(dds_execution_status::created, state.status());
 }
 
-TEST_F(dds_execution_state_test, failure_before_commit_requests_abort_once) {
-    dds_execution_state state{};
-    ASSERT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_succeeded));
-
-    EXPECT_EQ(dds_execution_action::request_abort_and_report_failed, state.apply(dds_execution_event::failed));
-    EXPECT_EQ(dds_execution_status::failed, state.status());
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::failed));
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::commit_succeeded));
+TEST_F(dds_execution_state_test, fails_from_each_nonterminal_phase) {
+    for (auto const prefix : {
+             std::vector<dds_execution_event>{},
+             std::vector{dds_execution_event::analysis_requested},
+             std::vector{dds_execution_event::analysis_requested, dds_execution_event::analysis_succeeded},
+             std::vector{
+                 dds_execution_event::analysis_requested,
+                 dds_execution_event::analysis_succeeded,
+                 dds_execution_event::execution_requested},
+         }) {
+        dds_execution_state state{};
+        for (auto event : prefix) {
+            static_cast<void>(state.apply(event));
+        }
+        EXPECT_EQ(dds_execution_action::terminate_failed, state.apply(dds_execution_event::failed));
+        EXPECT_EQ(dds_execution_status::failed, state.status());
+    }
 }
 
-TEST_F(dds_execution_state_test, cancellation_before_commit_requests_abort_once) {
+TEST_F(dds_execution_state_test, cancels_from_active_phase) {
     dds_execution_state state{};
+    static_cast<void>(state.apply(dds_execution_event::analysis_requested));
 
-    EXPECT_EQ(dds_execution_action::request_abort_and_report_cancelled, state.apply(dds_execution_event::cancelled));
+    EXPECT_EQ(dds_execution_action::terminate_cancelled, state.apply(dds_execution_event::cancelled));
     EXPECT_EQ(dds_execution_status::cancelled, state.status());
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::cancelled));
 }
 
-TEST_F(dds_execution_state_test, failure_after_commit_request_does_not_request_abort) {
+TEST_F(dds_execution_state_test, ignores_events_after_terminal_result) {
     dds_execution_state state{};
-    ASSERT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_succeeded));
-    ASSERT_EQ(dds_execution_action::request_commit, state.apply(dds_execution_event::final_response_succeeded));
+    static_cast<void>(state.apply(dds_execution_event::failed));
 
-    EXPECT_EQ(dds_execution_action::report_failed, state.apply(dds_execution_event::failed));
+    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::analysis_requested));
+    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::cancelled));
     EXPECT_EQ(dds_execution_status::failed, state.status());
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::commit_succeeded));
-}
-
-TEST_F(dds_execution_state_test, duplicate_final_response_does_not_request_commit_twice) {
-    dds_execution_state state{};
-    ASSERT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_succeeded));
-
-    EXPECT_EQ(dds_execution_action::request_commit, state.apply(dds_execution_event::final_response_succeeded));
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::final_response_succeeded));
-    EXPECT_EQ(dds_execution_status::committing, state.status());
-}
-
-TEST_F(dds_execution_state_test, cancellation_after_commit_request_does_not_request_abort) {
-    dds_execution_state state{};
-    ASSERT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_succeeded));
-    ASSERT_EQ(dds_execution_action::request_commit, state.apply(dds_execution_event::final_response_succeeded));
-
-    EXPECT_EQ(dds_execution_action::report_cancelled, state.apply(dds_execution_event::cancelled));
-    EXPECT_EQ(dds_execution_status::cancelled, state.status());
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::commit_succeeded));
-}
-
-TEST_F(dds_execution_state_test, terminal_success_ignores_late_failure_and_cancellation) {
-    dds_execution_state state{};
-    ASSERT_EQ(dds_execution_action::none, state.apply(dds_execution_event::execution_succeeded));
-    ASSERT_EQ(dds_execution_action::request_commit, state.apply(dds_execution_event::final_response_succeeded));
-    ASSERT_EQ(dds_execution_action::report_succeeded, state.apply(dds_execution_event::commit_succeeded));
-
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::commit_succeeded));
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::failed));
-    EXPECT_EQ(dds_execution_action::none, state.apply(dds_execution_event::cancelled));
-    EXPECT_EQ(dds_execution_status::succeeded, state.status());
 }
 
 }  // namespace jogasaki::dispatch

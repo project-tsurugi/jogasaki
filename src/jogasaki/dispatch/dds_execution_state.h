@@ -18,9 +18,14 @@
 namespace jogasaki::dispatch {
 
 /**
- * @brief event received while executing a data dispatch request
+ * @brief event received while processing a data dispatch request
  */
 enum class dds_execution_event {
+    analysis_requested,
+    analysis_succeeded,
+    execution_requested,
+    transaction_started,
+    transfer_prepared,
     execution_succeeded,
     final_response_succeeded,
     commit_succeeded,
@@ -32,6 +37,11 @@ enum class dds_execution_event {
  * @brief current state of a data dispatch request
  */
 enum class dds_execution_status {
+    created,
+    analyzing,
+    ready,
+    starting_transaction,
+    preparing_transfer,
     executing,
     waiting_for_final_response,
     committing,
@@ -45,19 +55,23 @@ enum class dds_execution_status {
  */
 enum class dds_execution_action {
     none,
+    request_analysis,
+    report_analysis,
+    begin_transaction,
+    prepare_transfer,
+    start_execution,
+    finish_transfer,
     request_commit,
-    request_abort_and_report_failed,
-    request_abort_and_report_cancelled,
+    terminate_failed,
+    terminate_cancelled,
     report_succeeded,
-    report_failed,
-    report_cancelled,
 };
 
 /**
- * @brief reduces data dispatch completion events into actions and a terminal result
- * @details The caller must serialize calls to this object and execute each returned action at most once.
- * Remote cleanup acknowledgements do not contribute to this state. In particular, successful dispatch requires
- * SQL execution and data transfer, the scratchpad final response, and transaction commit, in this order.
+ * @brief reduces data dispatch events into ordered DDS actions
+ * @details The caller must serialize calls and execute each returned action at most once. The reducer deliberately
+ * does not own communication, transactions, timers, or locks. Cleanup acknowledgements do not contribute to the
+ * terminal result.
  */
 class dds_execution_state {
 public:
@@ -70,9 +84,7 @@ public:
     /**
      * @brief applies an execution event
      * @param event the event to apply
-     * @return the action to execute, or `none` for an out-of-order or late event
-     * @details Failure or cancellation requests abort only before commit has been requested. Once the result is
-     * terminal, later events are ignored.
+     * @return the next action, or `none` for an out-of-order or late event
      */
     dds_execution_action apply(dds_execution_event event) noexcept;
 
@@ -81,7 +93,7 @@ private:
     dds_execution_action fail() noexcept;
     dds_execution_action cancel() noexcept;
 
-    dds_execution_status status_{dds_execution_status::executing};
+    dds_execution_status status_{dds_execution_status::created};
 };
 
 }  // namespace jogasaki::dispatch

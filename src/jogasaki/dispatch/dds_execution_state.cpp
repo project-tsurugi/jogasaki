@@ -26,9 +26,40 @@ dds_execution_action dds_execution_state::apply(dds_execution_event event) noexc
         return dds_execution_action::none;
     }
     switch (event) {
+        case dds_execution_event::analysis_requested:
+            if (status_ == dds_execution_status::created) {
+                status_ = dds_execution_status::analyzing;
+                return dds_execution_action::request_analysis;
+            }
+            return dds_execution_action::none;
+        case dds_execution_event::analysis_succeeded:
+            if (status_ == dds_execution_status::analyzing) {
+                status_ = dds_execution_status::ready;
+                return dds_execution_action::report_analysis;
+            }
+            return dds_execution_action::none;
+        case dds_execution_event::execution_requested:
+            if (status_ == dds_execution_status::ready) {
+                status_ = dds_execution_status::starting_transaction;
+                return dds_execution_action::begin_transaction;
+            }
+            return dds_execution_action::none;
+        case dds_execution_event::transaction_started:
+            if (status_ == dds_execution_status::starting_transaction) {
+                status_ = dds_execution_status::preparing_transfer;
+                return dds_execution_action::prepare_transfer;
+            }
+            return dds_execution_action::none;
+        case dds_execution_event::transfer_prepared:
+            if (status_ == dds_execution_status::preparing_transfer) {
+                status_ = dds_execution_status::executing;
+                return dds_execution_action::start_execution;
+            }
+            return dds_execution_action::none;
         case dds_execution_event::execution_succeeded:
             if (status_ == dds_execution_status::executing) {
                 status_ = dds_execution_status::waiting_for_final_response;
+                return dds_execution_action::finish_transfer;
             }
             return dds_execution_action::none;
         case dds_execution_event::final_response_succeeded:
@@ -58,19 +89,13 @@ bool dds_execution_state::terminal() const noexcept {
 }
 
 dds_execution_action dds_execution_state::fail() noexcept {
-    auto const abort_required = status_ != dds_execution_status::committing;
     status_ = dds_execution_status::failed;
-    return abort_required
-        ? dds_execution_action::request_abort_and_report_failed
-        : dds_execution_action::report_failed;
+    return dds_execution_action::terminate_failed;
 }
 
 dds_execution_action dds_execution_state::cancel() noexcept {
-    auto const abort_required = status_ != dds_execution_status::committing;
     status_ = dds_execution_status::cancelled;
-    return abort_required
-        ? dds_execution_action::request_abort_and_report_cancelled
-        : dds_execution_action::report_cancelled;
+    return dds_execution_action::terminate_cancelled;
 }
 
 }  // namespace jogasaki::dispatch

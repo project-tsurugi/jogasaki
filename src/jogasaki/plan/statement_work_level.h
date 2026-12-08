@@ -15,11 +15,11 @@
  */
 #pragma once
 
-namespace jogasaki::plan {
-
 #include <string_view>
 #include <ostream>
 #include <type_traits>
+
+namespace jogasaki::plan {
 
 enum class statement_work_level_kind : std::int32_t {
     //@brief level undefined

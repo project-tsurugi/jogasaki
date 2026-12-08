@@ -17,8 +17,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
-#include <deque>
 #include <iterator>
 #include <mutex>
 #include <optional>
@@ -36,7 +34,7 @@
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
 #include <jogasaki/distributed_query/remote_execution_result.h>
 #include <jogasaki/distributed_query/remote_record_codec.h>
-#include <jogasaki/distributed_query/remote_result_queue.h>
+#include <jogasaki/distributed_query/remote_result_slot.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/error/error_info_factory.h>
@@ -80,7 +78,7 @@ public:
 
     void cancel() {
         context.TryCancel();
-        results.cancel();
+        result_.cancel();
     }
     ~rpc_state() {
         cancel();
@@ -95,10 +93,10 @@ public:
             receive(channel, payload, job, server);
         }};
     }
-    bool ready() { return !results.empty() || done.load(std::memory_order_acquire); }
-    [[nodiscard]] std::deque<std::string> take_results() { return results.take(); }
+    bool ready() { return result_.ready() || done.load(std::memory_order_acquire); }
+    [[nodiscard]] std::optional<std::string> take_result() { return result_.take(); }
     bool completed() const noexcept { return done.load(std::memory_order_acquire); }
-    bool has_results() { return !results.empty(); }
+    bool has_result() { return result_.ready(); }
     enum class local_failure { none, request_size, response_shape, exception };
     local_failure failure() const noexcept { return failure_; }
     std::string const& diagnostic() const noexcept { return diagnostic_; }
@@ -108,7 +106,7 @@ public:
 
 private:
     grpc::ClientContext context{};
-    remote_result_queue results{};
+    remote_result_slot result_{};
     grpc::Status final_status{};
     bool has_rpc_status_{};
     local_failure failure_{};
@@ -158,7 +156,7 @@ private:
                         context.TryCancel();
                         break;
                     }
-                    if (!results.push(response.SerializeAsString())) {
+                    if (!result_.put(response.SerializeAsString())) {
                         // Never leave unread messages behind a live call before Finish().
                         context.TryCancel();
                         break;
@@ -242,14 +240,14 @@ public:
         if (client_cancelled_.load(std::memory_order_acquire)) {
             return fail(status::request_canceled, "remote process cancelled");
         }
-        for (auto const& payload : state_->take_results()) {
-            if (auto result = write_result(payload)) {
+        if (auto payload = state_->take_result()) {
+            if (auto result = write_result(*payload)) {
                 return *result;
             }
         }
         if (state_->completed()) {
             // The transport may publish one final chunk between the swap and done check.
-            if (state_->has_results()) {
+            if (state_->has_result()) {
                 return wait();
             }
             return complete_rpc();

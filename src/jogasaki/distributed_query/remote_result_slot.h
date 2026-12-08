@@ -16,50 +16,36 @@
 #pragma once
 
 #include <condition_variable>
-#include <cstddef>
-#include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
-#include <jogasaki/utils/fail.h>
-
 namespace jogasaki::distributed_query {
-/** @brief Bounded result messages between the RPC reader and scheduler worker. */
-class remote_result_queue {
+/** @brief one pending result passed from the RPC reader to a scheduler worker */
+class remote_result_slot {
 public:
-    explicit remote_result_queue(std::size_t bytes = std::size_t{64} * 1024U * 1024U, std::size_t messages = 64)
-        : byte_limit_(bytes), message_limit_(messages) {
-        if (bytes == 0 || messages == 0) {
-            fail_with_exception();
-        }
-    }
-    bool push(std::string payload) {
+    bool put(std::string payload) {
         std::unique_lock lock{mutex_};
-        if (payload.size() > byte_limit_) {
-            return false;
-        }
         space_.wait(lock, [&] {
-            return cancelled_ || (messages_.size() < message_limit_ && payload.size() <= byte_limit_ - bytes_);
+            return cancelled_ || !result_;
         });
-        if (cancelled_) {
-            return false;
+        auto const accepted = !cancelled_;
+        if (accepted) {
+            result_.emplace(std::move(payload));
         }
-        bytes_ += payload.size();
-        messages_.emplace_back(std::move(payload));
-        return true;
+        return accepted;
     }
-    std::deque<std::string> take() {
+    std::optional<std::string> take() {
         std::scoped_lock lock{mutex_};
-        std::deque<std::string> result{};
-        result.swap(messages_);
-        bytes_ = 0;
+        auto result = std::move(result_);
+        result_.reset();
         space_.notify_all();
         return result;
     }
-    bool empty() const {
+    [[nodiscard]] bool ready() const {
         std::scoped_lock lock{mutex_};
-        return messages_.empty();
+        return result_.has_value();
     }
     void cancel() {
         // Predicate changes share the wait mutex, so cancellation cannot lose its wakeup.
@@ -69,12 +55,9 @@ public:
     }
 
 private:
-    std::size_t byte_limit_{};
-    std::size_t message_limit_{};
     mutable std::mutex mutex_{};
     std::condition_variable space_{};
-    std::deque<std::string> messages_{};
-    std::size_t bytes_{};
+    std::optional<std::string> result_{};
     bool cancelled_{};
 };
 } // namespace jogasaki::distributed_query

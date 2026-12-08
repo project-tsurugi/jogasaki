@@ -148,14 +148,14 @@ static std::size_t count_blocks(yugawara::analyzer::block const& blk) {
 }
 
 void block_variables_definition::build_block(
-    yugawara::analyzer::block const& blk,
+    yugawara::analyzer::block const& block,
     yugawara::analyzer::variable_liveness_analyzer& analyzer,
     yugawara::compiled_info const& info,
-    variable_table_info const* parent_ptr
+    variable_table_info const* parent
 ) {
     std::size_t current_idx = variables_.size();
 
-    auto&& liveness = analyzer.inspect(blk);
+    auto&& liveness = analyzer.inspect(block);
     auto& killed = liveness.kill();
     std::unordered_map<takatori::descriptor::variable, std::size_t> var_indices{};
     std::vector<meta::field_type> fields{};
@@ -176,14 +176,14 @@ void block_variables_definition::build_block(
         var_indices[variables[i]] = i;
     }
 
-    variables_.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent_ptr);
+    variables_.emplace_back(from_indices(var_indices, meta, region_id{current_idx}), meta, parent);
 
-    for (auto& e : blk) {
+    for (auto& e : block) {
         indices_[&e] = current_idx;
     }
 
-    // parent_ptr is stable because variables_ was pre-reserved before build_block is first called
-    for (auto& ds : blk.downstreams()) {
+    // parent is stable because variables_ was pre-reserved before build_block is first called
+    for (auto& ds : block.downstreams()) {
         build_block(ds, analyzer, info, &variables_[current_idx]);
     }
 }

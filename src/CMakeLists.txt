@@ -84,6 +84,7 @@ file(GLOB SOURCES
         "jogasaki/auth/*.cpp"
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
+        "jogasaki/dispatch/*.cpp"
         "jogasaki/error/*.cpp"
         "jogasaki/external_log/*.cpp"
         "jogasaki/executor/*.cpp"

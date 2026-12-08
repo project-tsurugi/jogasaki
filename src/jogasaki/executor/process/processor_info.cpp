@@ -111,11 +111,11 @@ yugawara::compiled_info const& processor_info::compiled_info() const noexcept {
 }
 
 impl::variables_info_list const& processor_info::vars_info_list() const noexcept {
-    return block_variables_definition_->variables;
+    return block_variables_definition_->variables();
 }
 
 impl::block_indices const& processor_info::block_indices() const noexcept {
-    return block_variables_definition_->indices;
+    return block_variables_definition_->indices();
 }
 
 processor_details const& processor_info::details() const noexcept {

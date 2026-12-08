@@ -276,7 +276,8 @@ using block_indices = std::unordered_map<relation::expression const*, std::size_
  * @details indices maps operators in the analyzed graph to entries in variables. The two members
  * must therefore be created from the same graph and compiled information.
  */
-struct block_variables_definition {
+class block_variables_definition {
+public:
     block_variables_definition() = default;
     block_variables_definition(block_variables_definition const&) = delete;
     block_variables_definition& operator=(block_variables_definition const&) = delete;
@@ -284,8 +285,29 @@ struct block_variables_definition {
     block_variables_definition& operator=(block_variables_definition&&) = delete;
     ~block_variables_definition() = default;
 
-    variables_info_list variables{}; // NOLINT(misc-non-private-member-variables-in-classes)
-    block_indices indices{}; // NOLINT(misc-non-private-member-variables-in-classes)
+    /**
+     * @return variable information ordered by block index
+     */
+    [[nodiscard]] variables_info_list& variables() noexcept;
+
+    /**
+     * @return variable information ordered by block index
+     */
+    [[nodiscard]] variables_info_list const& variables() const noexcept;
+
+    /**
+     * @return mapping from relational operators to block indices
+     */
+    [[nodiscard]] block_indices& indices() noexcept;
+
+    /**
+     * @return mapping from relational operators to block indices
+     */
+    [[nodiscard]] block_indices const& indices() const noexcept;
+
+private:
+    variables_info_list variables_{};
+    block_indices indices_{};
 };
 
 /**

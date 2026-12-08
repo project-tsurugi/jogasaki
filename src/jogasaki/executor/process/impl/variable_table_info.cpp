@@ -154,8 +154,8 @@ static void build_block(
     variable_table_info const* parent_ptr,
     block_variables_definition& definition
 ) {
-    auto& entity = definition.variables;
-    auto& indices = definition.indices;
+    auto& entity = definition.variables();
+    auto& indices = definition.indices();
     std::size_t current_idx = entity.size();
 
     auto&& liveness = analyzer.inspect(blk);
@@ -191,6 +191,22 @@ static void build_block(
     }
 }
 
+variables_info_list& block_variables_definition::variables() noexcept {
+    return variables_;
+}
+
+variables_info_list const& block_variables_definition::variables() const noexcept {
+    return variables_;
+}
+
+block_indices& block_variables_definition::indices() noexcept {
+    return indices_;
+}
+
+block_indices const& block_variables_definition::indices() const noexcept {
+    return indices_;
+}
+
 std::shared_ptr<block_variables_definition const> create_block_variables_definition(
     relation::graph_type const& relations,
     yugawara::compiled_info const& info
@@ -204,7 +220,7 @@ std::shared_ptr<block_variables_definition const> create_block_variables_definit
     }
 
     auto definition = std::make_shared<block_variables_definition>();
-    definition->variables.reserve(count_blocks(*head));
+    definition->variables().reserve(count_blocks(*head));
 
     build_block(*head, analyzer, info, nullptr, *definition);
 

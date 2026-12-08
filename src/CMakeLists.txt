@@ -144,6 +144,7 @@ else()
 endif()
 
 list(APPEND SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/operation_location.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_process_execution_block_shape.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_server_configuration_validation.cpp"
 )

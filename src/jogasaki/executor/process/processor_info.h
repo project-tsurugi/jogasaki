@@ -77,7 +77,14 @@ private:
  */
 class processor_info {
 public:
-    processor_info() = default;
+    processor_info() = delete;
+
+    processor_info(processor_info const&) = delete;
+    processor_info& operator=(processor_info const&) = delete;
+    processor_info(processor_info&&) = delete;
+    processor_info& operator=(processor_info&&) = delete;
+
+    ~processor_info() = default;
 
     processor_info(
         relation::graph_type const& relations,

@@ -122,4 +122,44 @@ status partition_key_mapper::to_scan_range(
     return status::ok;
 }
 
+// ---------------------------------------------------------------- registry
+
+bool registry::add(std::string_view storage_key, registry_entry entry) {
+    std::lock_guard lk{mutex_};
+    return map_.emplace(std::string{storage_key}, std::move(entry)).second;
+}
+
+std::optional<registry_entry> registry::find(std::string_view storage_key) const {
+    std::lock_guard lk{mutex_};
+    if(auto it = map_.find(std::string{storage_key}); it != map_.end()) {
+        return it->second;
+    }
+    return std::nullopt;
+}
+
+void registry::remove(std::string_view storage_key) {
+    std::lock_guard lk{mutex_};
+    map_.erase(std::string{storage_key});
+}
+
+std::vector<registry_entry> registry::entries() const {
+    std::lock_guard lk{mutex_};
+    std::vector<registry_entry> ret{};
+    ret.reserve(map_.size());
+    for(auto&& [k, v] : map_) {
+        ret.emplace_back(v);
+    }
+    return ret;
+}
+
+void registry::clear() {
+    std::lock_guard lk{mutex_};
+    map_.clear();
+}
+
+registry& global_registry() {
+    static registry r{};
+    return r;
+}
+
 }  // namespace jogasaki::sos::adapter

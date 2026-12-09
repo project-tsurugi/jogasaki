@@ -111,4 +111,63 @@ private:
     partition_spec spec_{};
 };
 
+/**
+ * @brief registry entry (one partitioned table)
+ */
+struct registry_entry {
+    std::shared_ptr<driver::instance> instance_{};
+    std::shared_ptr<partition_key_mapper const> mapper_{};
+};
+
+/**
+ * @brief registry of partitioned tables, keyed by the storage key (thread-safe)
+ */
+class registry {
+public:
+    /**
+     * @brief add the entry
+     * @param storage_key the storage key of the partitioned table
+     * @param entry the entry to add
+     * @return true if successful
+     * @return false if the entry for the storage key already exists
+     */
+    bool add(std::string_view storage_key, registry_entry entry);
+
+    /**
+     * @brief find the entry
+     * @param storage_key the storage key of the partitioned table
+     * @return the entry if found
+     * @return std::nullopt if the storage key is not a partitioned table
+     */
+    [[nodiscard]] std::optional<registry_entry> find(std::string_view storage_key) const;
+
+    /**
+     * @brief remove the entry, or do nothing if not found
+     * @param storage_key the storage key of the partitioned table
+     */
+    void remove(std::string_view storage_key);
+
+    /**
+     * @brief list all entries
+     */
+    [[nodiscard]] std::vector<registry_entry> entries() const;
+
+    /**
+     * @brief remove all entries
+     */
+    void clear();
+
+private:
+    /**
+     * @brief mutex to protect map_
+     */
+    mutable std::mutex mutex_{};
+    std::unordered_map<std::string, registry_entry> map_{};
+};
+
+/**
+ * @brief accessor to the global registry of partitioned tables
+ */
+registry& global_registry();
+
 }  // namespace jogasaki::sos::adapter

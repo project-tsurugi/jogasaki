@@ -29,6 +29,80 @@
 
 namespace jogasaki::sos::driver {
 
+// ---------------------------------------------------------------- iterator
+
+iterator::iterator(
+    std::shared_ptr<instance> inst,
+    kvs::transaction& tx,
+    std::vector<block> blocks,
+    scan_range range,
+    std::size_t limit,
+    kvs::scan_options options
+) :
+    inst_(std::move(inst)),
+    tx_(std::addressof(tx)),
+    blocks_(std::move(blocks)),
+    range_(std::move(range)),
+    limit_(limit),
+    options_(options)
+{}
+
+status iterator::open_current() {
+    auto const& b = blocks_[index_];
+    if(auto res = inst_->open_child_storage(b.partition_id_, child_); res != status::ok) {
+        return res;
+    }
+    std::string_view begin{};
+    auto begin_kind = kvs::end_point_kind::unbound;
+    std::string_view end{};
+    auto end_kind = kvs::end_point_kind::unbound;
+    if(range_.begin_kind_ != kvs::end_point_kind::unbound && b.blockid_ == range_.blocks_.begin_blockid_) {
+        begin = range_.begin_subkey_;
+        begin_kind = range_.begin_kind_;
+    }
+    if(range_.end_kind_ != kvs::end_point_kind::unbound && b.blockid_ == range_.blocks_.end_blockid_) {
+        end = range_.end_subkey_;
+        end_kind = range_.end_kind_;
+    }
+    if(limit_ == 0) {
+        return child_->content_scan(*tx_, begin, begin_kind, end, end_kind, options_, it_);
+    }
+    return child_->content_scan(*tx_, begin, begin_kind, end, end_kind, it_, limit_ - count_, options_.reverse_);
+}
+
+status iterator::next() {
+    while(true) {
+        if(limit_ != 0 && count_ >= limit_) {
+            return status::not_found;
+        }
+        if(! it_) {
+            if(index_ >= blocks_.size()) {
+                return status::not_found;
+            }
+            if(auto res = open_current(); res != status::ok) {
+                if(res == status::not_found) {
+                    // empty range in this block
+                    it_.reset();
+                    ++index_;
+                    continue;
+                }
+                return res;
+            }
+        }
+        auto res = it_->next();
+        if(res == status::ok) {
+            ++count_;
+            return res;
+        }
+        if(res != status::not_found) {
+            return res;
+        }
+        it_.reset();
+        child_.reset();
+        ++index_;
+    }
+}
+
 // ---------------------------------------------------------------- request_scope
 
 request_scope::request_scope(tx_scope& parent) noexcept :

@@ -82,6 +82,61 @@ struct block_entry {
 };
 
 /**
+ * @brief iterator over the entries of multiple blocks
+ * @details the entries are ordered by blockid first, and then by subkey.
+ */
+class iterator {
+public:
+    /**
+     * @brief block to iterate
+     */
+    struct block {
+        std::string blockid_{};
+        std::uint64_t partition_id_{};
+    };
+
+    /**
+     * @brief create new object
+     * @param inst the SoS instance
+     * @param tx the transaction to scan the child storages
+     * @param blocks the blocks to iterate, in the order of iteration
+     * @param range the scan range
+     * @param limit the maximum number of entries to iterate, or 0 if unlimited
+     * @param options the scan options passed to the child storages
+     */
+    iterator(
+        std::shared_ptr<instance> inst,
+        kvs::transaction& tx,
+        std::vector<block> blocks,
+        scan_range range,
+        std::size_t limit,
+        kvs::scan_options options
+    );
+
+    /**
+     * @brief proceed the iterator to the next entry
+     * @return status::ok if successful
+     * @return status::not_found if there is no more entry
+     * @return any other error returned from the child storage
+     */
+    [[nodiscard]] status next();
+
+private:
+    std::shared_ptr<instance> inst_{};
+    kvs::transaction* tx_{};
+    std::vector<block> blocks_{};
+    scan_range range_{};
+    std::size_t limit_{};
+    kvs::scan_options options_{};
+    std::size_t index_{};
+    std::size_t count_{};
+    std::unique_ptr<kvs::storage> child_{};
+    std::unique_ptr<kvs::iterator> it_{};
+
+    status open_current();
+};
+
+/**
  * @brief request (statement) scope
  * @details the scope holds the shared locks of the blocks accessed by the statement, and releases them on destruction.
  */

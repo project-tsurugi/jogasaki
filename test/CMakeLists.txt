@@ -103,6 +103,7 @@ file(GLOB SRCS
         "jogasaki/serializer/*.cpp"
         "jogasaki/service_api/*.cpp"
         "jogasaki/sos/adapter/*.cpp"
+        "jogasaki/sos/driver/*.cpp"
         "jogasaki/storage/*.cpp"
         "jogasaki/kvs/*.cpp"
         "jogasaki/utils/*.cpp"

@@ -162,6 +162,35 @@ registry& global_registry() {
     return r;
 }
 
+// ---------------------------------------------------------------- partitioned_iterator
+
+partitioned_iterator::partitioned_iterator(std::unique_ptr<driver::iterator> it) noexcept :
+    it_(std::move(it))
+{}
+
+status partitioned_iterator::next() {
+    return it_->next();
+}
+
+status partitioned_iterator::read_key(std::string_view& key) const {
+    std::string_view b{};
+    std::string_view s{};
+    if(auto res = it_->read_blockid(b); res != status::ok) {
+        return res;
+    }
+    if(auto res = it_->read_subkey(s); res != status::ok) {
+        return res;
+    }
+    key_.assign(b);
+    key_.append(s);
+    key = key_;
+    return status::ok;
+}
+
+status partitioned_iterator::read_value(std::string_view& value) const {
+    return it_->read_value(value);
+}
+
 // ---------------------------------------------------------------- partitioned_storage
 
 namespace {

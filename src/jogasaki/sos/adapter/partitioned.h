@@ -171,6 +171,26 @@ private:
 registry& global_registry();
 
 /**
+ * @brief iterator to join (blockid, subkey) into the index key
+ */
+class partitioned_iterator : public iterator {
+public:
+    /**
+     * @brief create new object
+     * @param it the iterator of the SoS driver
+     */
+    explicit partitioned_iterator(std::unique_ptr<driver::iterator> it) noexcept;
+
+    [[nodiscard]] status next() override;
+    [[nodiscard]] status read_key(std::string_view& key) const override;
+    [[nodiscard]] status read_value(std::string_view& value) const override;
+
+private:
+    std::unique_ptr<driver::iterator> it_{};
+    mutable std::string key_{};
+};
+
+/**
  * @brief storage handle of partitioned tables
  */
 class partitioned_storage : public storage {

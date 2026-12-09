@@ -131,6 +131,8 @@ public:
         execute_statement("CREATE TABLE p (" + std::string{columns} + ") PARTITION BY RANGE (" + std::string{partition} + ")");
     }
 
+    void concurrent_creation_of_same_partition();
+
     void fill_basic() {
         create_tables("d INT, s INT, v INT, PRIMARY KEY(d, s)", "d");
         std::string values{};
@@ -364,6 +366,84 @@ TEST_F(sql_partitioned_table_test, multiple_statements_in_transaction) {
     execute_statement("INSERT INTO n VALUES (90, 1, 2)");
     execute_statement("DELETE FROM n WHERE d = 0");
     verify("SELECT * FROM {}");
+}
+
+TEST_F(sql_partitioned_table_test, concurrent_creation_of_same_partition) {
+    concurrent_creation_of_same_partition();
+}
+
+TEST_F(sql_partitioned_table_test, concurrent_creation_of_same_partition_without_conversion) {
+    // dev_point_read_concurrent_operation_as_not_found=false
+    db_teardown();
+    cfg_ = std::make_shared<configuration>();
+    cfg_->enable_partitioned_table(true);
+    cfg_->point_read_concurrent_operation_as_not_found(false);
+    db_setup(cfg_);
+    concurrent_creation_of_same_partition();
+}
+
+void sql_partitioned_table_test::concurrent_creation_of_same_partition() {
+    fill_basic();
+    std::cerr << "child storages before:" << child_storages() << std::endl;
+    for(auto name : {"n"s, "p"s}) {
+        SCOPED_TRACE(name);
+        auto tx0 = utils::create_transaction(*db_, false, false);
+        auto tx1 = utils::create_transaction(*db_, false, false);
+        execute_statement("INSERT INTO " + name + " VALUES (90, 1, 1)", *tx0);
+        // the second statement observes the uncommitted row (of the management table for p)
+        {
+            std::shared_ptr<error::error_info> err{};
+            builder().text("INSERT INTO " + name + " VALUES (90, 2, 2)").tx(*tx1).error(err).expect_error(true).run();
+            if(err) {
+                std::cerr << name << ": second insert:" << *err << std::endl;
+            } else {
+                std::cerr << name << ": second insert:ok" << std::endl;
+            }
+        }
+        auto st0 = tx0->commit();
+        auto st1 = tx1->commit();
+        std::cerr << name << ": st0:" << st0 << " st1:" << st1 << std::endl;
+        std::vector<basic_record> result{};
+        execute_query("SELECT * FROM " + name + " WHERE d = 90", result);
+        std::cerr << name << ": rows:" << result.size() << " child storages:" << child_storages() << std::endl;
+    }
+}
+
+TEST_F(sql_partitioned_table_test, read_while_other_creates_partition) {
+    fill_basic();
+    for(auto name : {"n"s, "p"s}) {
+        SCOPED_TRACE(name);
+        auto tx0 = utils::create_transaction(*db_, false, false);
+        execute_statement("INSERT INTO " + name + " VALUES (90, 1, 1)", *tx0);
+        for(auto sql : {"SELECT * FROM " + name, "SELECT * FROM " + name + " WHERE d = 90 AND s = 1",
+                        "SELECT * FROM " + name + " WHERE d = 90"}) {
+            auto tx1 = utils::create_transaction(*db_, false, false);
+            api::statement_handle stmt{};
+            ASSERT_EQ(status::ok, db_->prepare(sql, stmt));
+            std::unique_ptr<api::result_set> rs{};
+            auto st = tx1->execute(stmt, std::shared_ptr{api::create_parameter_set()}, rs);
+            std::size_t rows{};
+            if(rs) {
+                auto it = rs->iterator();
+                while(it->next()) { ++rows; }
+                rs->close();
+            }
+            std::cerr << name << ": [" << sql << "] status:" << st << " rows:" << rows << std::endl;
+            (void) tx1->abort();
+            ASSERT_EQ(status::ok, db_->destroy_statement(stmt));
+        }
+        (void) tx0->abort();
+    }
+}
+
+TEST_F(sql_partitioned_table_test, concurrent_insert_into_existing_partition) {
+    fill_basic();
+    auto tx0 = utils::create_transaction(*db_, false, false);
+    auto tx1 = utils::create_transaction(*db_, false, false);
+    execute_statement("INSERT INTO p VALUES (20, 10, 1)", *tx0);
+    execute_statement("INSERT INTO p VALUES (20, 11, 2)", *tx1);
+    EXPECT_EQ(status::ok, tx0->commit());
+    EXPECT_EQ(status::ok, tx1->commit());
 }
 
 TEST_F(sql_partitioned_table_test, ltx_and_rtx) {

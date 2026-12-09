@@ -311,14 +311,10 @@ template <class Source, class Target>
     return status::ok;
 }
 
-namespace {
-
 /**
  * @brief message encoding of a complete plan.
  * @details Elements are appended in plan order and every relation uses the transfer index fixed by the plan.
  */
-} // namespace
-
 [[nodiscard]] static status encode_message(remote_catalog_information const& plan, wire::RemoteCatalog& out,
                                            std::string& error) {
     if (auto rc = encode_schemas(plan, out, error); rc != status::ok) {

@@ -15,9 +15,6 @@
  */
 #pragma once
 
-
-
-
 #include <string>
 
 #include <tateyama/proto/distributed_query/remote_catalog.pb.h>

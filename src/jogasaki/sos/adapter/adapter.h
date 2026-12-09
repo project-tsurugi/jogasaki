@@ -55,10 +55,11 @@ std::unique_ptr<storage> create_storage(std::string_view storage_key, sharksfin:
 /**
  * @brief notify the beginning of the statement accessing the storages
  * @details this is called when the statement acquires the shared lock of the storages it accesses.
- * Currently this does nothing.
+ * If the statement accesses partitioned tables, this sets the SoS request scope to the request context.
  * @param rctx the request context of the statement
  * @param storages the storages accessed by the statement
  * @return status::ok if successful
+ * @return status::err_illegal_operation if the statement accesses partitioned tables without transaction
  * @return any other error
  */
 status begin_statement(request_context& rctx, ::jogasaki::storage::storage_list_view storages);

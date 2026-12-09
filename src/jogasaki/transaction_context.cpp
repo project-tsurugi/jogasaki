@@ -80,6 +80,7 @@ transaction_context::operator bool() const noexcept {
 
 status transaction_context::commit(bool async) {
     auto ret = transaction_->commit(async);
+    end_sos_tx_scope(ret == status::ok);
     storage_ref_scope_.reset(); // release storage refs so maintenance thread can clean up
     storage_lock_.reset();      // release exclusive lock so DML can proceed after DDL commit
     return ret;
@@ -92,6 +93,7 @@ bool transaction_context::commit(transaction_context::commit_callback_type cb) {
 
 status transaction_context::abort_transaction() {
     auto ret = transaction_->abort_transaction();
+    end_sos_tx_scope(false);
     storage_ref_scope_.reset(); // release storage refs so maintenance thread can clean up
     storage_lock_.reset(); // release storage lock as soon as possible
     state_.set(transaction_state_kind::aborted);
@@ -186,6 +188,28 @@ std::unique_ptr<storage::unique_lock> const& transaction_context::storage_lock()
 
 void transaction_context::storage_lock(std::unique_ptr<storage::unique_lock> arg) noexcept {
     storage_lock_ = std::move(arg);
+}
+
+sos::driver::tx_scope& transaction_context::sos_tx_scope() {
+    std::lock_guard lk{sos_mutex_};
+    if(! sos_tx_scope_) {
+        sos_tx_scope_ = sos::driver::create_tx_scope();
+        sos_tx_scope_created_.store(true, std::memory_order_release);
+    }
+    return *sos_tx_scope_;
+}
+
+void transaction_context::end_sos_tx_scope(bool committed) noexcept {
+    // avoid taking the mutex on commit/abort of transactions that never touched partitioned tables
+    if(! sos_tx_scope_created_.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard lk{sos_mutex_};
+    if(! sos_tx_scope_) {
+        return;
+    }
+    // keep the object since request scopes of finished statements may still refer to it
+    sos_tx_scope_->notify_end_transaction(committed);
 }
 
 void transaction_context::reset_storage_ref_scope() noexcept {

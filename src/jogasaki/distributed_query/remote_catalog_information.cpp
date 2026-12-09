@@ -143,7 +143,7 @@ private:
 };
 } // namespace
 
-status describe_remote_catalog(
+error_code describe_remote_catalog(
     yugawara::schema::catalog const& source,
     remote_catalog_information& destination,
     std::string& diagnostic
@@ -158,10 +158,11 @@ status describe_remote_catalog(
     }
     if (!description.diagnostic().empty()) {
         diagnostic = "cannot describe remote catalog: " + description.diagnostic();
-        return description.is_unsupported() ? status::err_unsupported : status::err_unknown;
+        return description.is_unsupported() ? error_code::unsupported_runtime_feature_exception
+                                            : error_code::internal_exception;
     }
     destination = description.release_result();
-    return status::ok;
+    return error_code::none;
 }
 
 } // namespace jogasaki::distributed_query

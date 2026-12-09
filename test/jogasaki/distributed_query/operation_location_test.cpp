@@ -80,7 +80,7 @@ TEST(operation_location_test, captures_compiler_result_without_changing_graph) {
 
     auto result = distributed_query::capture_process_locations(graph, query);
 
-    ASSERT_EQ(status::ok, result.code) << result.error;
+    ASSERT_EQ(error_code::none, result.code) << result.error;
     ASSERT_TRUE(result.locations);
     EXPECT_EQ(3, result.locations->size());
     ASSERT_TRUE(result.locations->find(local));
@@ -106,19 +106,19 @@ TEST(operation_location_test, rejects_invalid_compiler_result) {
     };
 
     auto empty = error_for({}, {});
-    EXPECT_EQ(status::err_compiler_error, empty.code);
+    EXPECT_EQ(error_code::compile_exception, empty.code);
     EXPECT_FALSE(empty.locations);
 
     auto multiple = error_for({7, 8}, {{7, "worker-a"}, {8, "worker-b"}});
-    EXPECT_EQ(status::err_compiler_error, multiple.code);
+    EXPECT_EQ(error_code::compile_exception, multiple.code);
     EXPECT_FALSE(multiple.locations);
 
     auto unknown = error_for({9}, {});
-    EXPECT_EQ(status::err_compiler_error, unknown.code);
+    EXPECT_EQ(error_code::compile_exception, unknown.code);
     EXPECT_FALSE(unknown.locations);
 
     auto unnamed = error_for({7}, {{7, {}}});
-    EXPECT_EQ(status::err_compiler_error, unnamed.code);
+    EXPECT_EQ(error_code::compile_exception, unnamed.code);
     EXPECT_FALSE(unnamed.locations);
 }
 

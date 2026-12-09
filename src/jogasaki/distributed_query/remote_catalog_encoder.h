@@ -20,7 +20,7 @@
 #include <yugawara/schema/catalog.h>
 #include <tateyama/proto/distributed_query/remote_catalog.pb.h>
 
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -33,18 +33,18 @@ namespace jogasaki::distributed_query {
 class remote_catalog_encoder {
 public:
     /**
-     * @return status::ok, status::err_unsupported for a declaration or data type outside remote execution
-     * (BIT, INTERVAL, array, record, row_reference, declared, extension, or an unknown feature),
-     * or status::err_unknown for any other failure; destination is unchanged on failure
+     * @return error_code::none, error_code::unsupported_runtime_feature_exception for a declaration or data type
+     * outside remote execution (BIT, INTERVAL, array, record, row_reference, declared, extension, or an unknown
+     * feature), or error_code::internal_exception for any other failure; destination is unchanged on failure
      */
-    [[nodiscard]] status encode(
+    [[nodiscard]] error_code encode(
         ::yugawara::schema::catalog const& source,
         ::tateyama::grpc::proto::RemoteCatalog& destination) const;
 
     /**
      * @brief encode() that also reports the reason of a failure.
      */
-    [[nodiscard]] status encode(
+    [[nodiscard]] error_code encode(
         ::yugawara::schema::catalog const& source,
         ::tateyama::grpc::proto::RemoteCatalog& destination,
         std::string& diagnostic) const;

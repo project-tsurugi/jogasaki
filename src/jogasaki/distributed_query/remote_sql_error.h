@@ -132,6 +132,12 @@ public:
         }
         constexpr int grpc_status_unknown = 2;
         if (*code != grpc_status_unknown) return {};
+        return decode_sql_detail(details);
+    }
+
+private:
+    static std::optional<proto::sql::response::Error> decode_sql_detail(
+        std::vector<google::protobuf::Any> const& details) {
         std::optional<proto::sql::response::Error> result{};
         for (auto const& detail : details) {
             if (detail.type_url() != "type.googleapis.com/jogasaki.proto.sql.response.Error") continue;

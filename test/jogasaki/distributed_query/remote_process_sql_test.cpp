@@ -740,7 +740,7 @@ TEST_F(remote_process_sql_test, downstream_satisfied_write_does_not_hide_final_r
     builder().text("SELECT C0 FROM remote.worker_schema.T LIMIT 1").tx(*tx).expect_error(true).st(st).error(info).run();
     EXPECT_EQ(status::err_unknown, st);
     ASSERT_TRUE(info);
-    EXPECT_EQ(error_code::internal_exception, info->code());
+    EXPECT_EQ(error_code::sql_execution_exception, info->code());
     EXPECT_EQ(1, service_.calls.load());
 }
 

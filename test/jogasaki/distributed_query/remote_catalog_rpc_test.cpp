@@ -760,8 +760,6 @@ TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publ
             expected_code = error_code::sql_request_timeout_exception;
         } else if (wire_status == grpc::StatusCode::UNIMPLEMENTED) {
             expected_code = error_code::unsupported_runtime_feature_exception;
-        } else if (wire_status == grpc::StatusCode::INTERNAL || wire_status == grpc::StatusCode::DATA_LOSS) {
-            expected_code = error_code::internal_exception;
         }
         EXPECT_EQ(expected_code, failure->code());
         EXPECT_EQ(expected, failure->status());

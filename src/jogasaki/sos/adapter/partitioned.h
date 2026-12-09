@@ -170,4 +170,40 @@ private:
  */
 registry& global_registry();
 
+/**
+ * @brief storage handle of partitioned tables
+ */
+class partitioned_storage : public storage {
+public:
+    /**
+     * @brief create new object
+     * @param storage_key the storage key of the partitioned table
+     * @param entry the registry entry of the table
+     */
+    partitioned_storage(std::string storage_key, registry_entry entry) noexcept;
+
+    [[nodiscard]] status content_get(
+        request_context& rctx,
+        kvs::transaction& tx,
+        std::string_view key,
+        std::string_view& value
+    ) override;
+
+    [[nodiscard]] status content_delete(
+        request_context& rctx,
+        kvs::transaction& tx,
+        std::string_view key
+    ) override;
+
+    [[nodiscard]] status set_options(sharksfin::StorageOptions const& options) override;
+
+    [[nodiscard]] status get_options(sharksfin::StorageOptions& options) override;
+
+    [[nodiscard]] status delete_storage() override;
+
+private:
+    std::string storage_key_{};
+    registry_entry entry_{};
+};
+
 }  // namespace jogasaki::sos::adapter

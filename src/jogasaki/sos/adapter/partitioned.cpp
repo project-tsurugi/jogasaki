@@ -162,4 +162,85 @@ registry& global_registry() {
     return r;
 }
 
+// ---------------------------------------------------------------- partitioned_storage
+
+namespace {
+
+driver::request_scope* scope_of(request_context& rctx) {
+    auto* ret = rctx.sos_request_scope();
+    if(ret == nullptr) {
+        // begin_statement was not called on this path - should not happen
+        LOG_LP(ERROR) << "request scope is not available for the partitioned table";
+    }
+    return ret;
+}
+
+// the driver converts status::concurrent_operation on its internal reads into err_serialization_failure (aborting
+// the transaction) unless it is treated as not_found. Set the error info here as the primary index read does, otherwise
+// the caller reports it as an unexpected error.
+status report_cc_error(request_context& rctx, status res) {
+    if(res == status::err_serialization_failure) {
+        handle_kvs_errors(rctx, res);
+    }
+    return res;
+}
+
+}  // namespace
+
+partitioned_storage::partitioned_storage(std::string storage_key, registry_entry entry) noexcept :
+    storage_key_(std::move(storage_key)),
+    entry_(std::move(entry))
+{}
+
+status partitioned_storage::content_get(
+    request_context& rctx,
+    kvs::transaction& tx,
+    std::string_view key,
+    std::string_view& value
+) {
+    auto* scope = scope_of(rctx);
+    if(scope == nullptr) {
+        return status::err_illegal_operation;
+    }
+    std::string_view b{};
+    std::string_view s{};
+    if(! entry_.mapper_->split(key, b, s)) {
+        return status::err_invalid_key_length;
+    }
+    return report_cc_error(rctx, entry_.instance_->content_get(*scope, tx, b, s, value));
+}
+
+status partitioned_storage::content_delete(
+    request_context& rctx,
+    kvs::transaction& tx,
+    std::string_view key
+) {
+    auto* scope = scope_of(rctx);
+    if(scope == nullptr) {
+        return status::err_illegal_operation;
+    }
+    std::string_view b{};
+    std::string_view s{};
+    if(! entry_.mapper_->split(key, b, s)) {
+        return status::err_invalid_key_length;
+    }
+    return report_cc_error(rctx, entry_.instance_->content_delete(*scope, tx, b, s));
+}
+
+status partitioned_storage::set_options(sharksfin::StorageOptions const& options) {
+    return entry_.instance_->set_options(options);
+}
+
+status partitioned_storage::get_options(sharksfin::StorageOptions& options) {
+    return entry_.instance_->get_options(options);
+}
+
+status partitioned_storage::delete_storage() {
+    if(auto res = driver::delete_instance(*entry_.instance_); res != status::ok) {
+        return res;
+    }
+    global_registry().remove(storage_key_);
+    return status::ok;
+}
+
 }  // namespace jogasaki::sos::adapter

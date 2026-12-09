@@ -47,6 +47,29 @@ class tx_scope;
 class request_scope;
 
 /**
+ * @brief range of blockids
+ */
+struct block_range {
+    std::string begin_blockid_{};
+    kvs::end_point_kind begin_kind_{kvs::end_point_kind::unbound};
+    std::string end_blockid_{};
+    kvs::end_point_kind end_kind_{kvs::end_point_kind::unbound};
+};
+
+/**
+ * @brief scan range
+ * @details the subkey lower bound applies only to the block whose blockid is equal to blocks_.begin_blockid_,
+ * and the upper bound only to the block whose blockid is equal to blocks_.end_blockid_.
+ */
+struct scan_range {
+    block_range blocks_{};
+    std::string begin_subkey_{};
+    kvs::end_point_kind begin_kind_{kvs::end_point_kind::unbound};
+    std::string end_subkey_{};
+    kvs::end_point_kind end_kind_{kvs::end_point_kind::unbound};
+};
+
+/**
  * @brief in-memory state of a block (partition)
  * @details lock_ holds the number of the statements sharing the block, with the exclusive bit and the tombstone bit.
  * refs_ holds the number of the transactions referring to the block.

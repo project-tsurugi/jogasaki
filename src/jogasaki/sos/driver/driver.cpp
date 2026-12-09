@@ -264,6 +264,49 @@ status instance::content_get(
     return child->content_get(tx, subkey, value);
 }
 
+status instance::content_put(
+    request_scope& scope,
+    kvs::transaction& tx,
+    std::string_view blockid,
+    std::string_view subkey,
+    std::string_view value,
+    kvs::put_option option,
+    std::vector<lob::lob_id_type> const& lobs
+) {
+    std::uint64_t pid{};
+    bool created = false;
+    std::unique_ptr<kvs::storage> created_child{};
+    auto res = find_block(tx, blockid, pid);
+    if(res == status::not_found) {
+        if(option == kvs::put_option::update) {
+            return status::not_found;
+        }
+        pid = next_partition_id_++;
+        // the child storage is created in the transaction so that it is discarded on abort (TS7)
+        if(auto r = global::db()->create_storage(tx, child_storage_key(pid), {}, created_child); r != status::ok) {
+            // already_exists should not happen since the partition id is not reused
+            return r == status::already_exists ? status::err_unknown : r;
+        }
+        if(auto r = management_->content_put(tx, blockid, utils::to_big_endian(pid), kvs::put_option::create);
+           r != status::ok) {
+            return r;
+        }
+        created = true;
+    } else if(res != status::ok) {
+        return res;
+    }
+    if(auto r = scope.lock_shared(shared_from_this(), pid, created); r != status::ok) {
+        return r;
+    }
+    auto child = std::move(created_child);
+    if(! created) {
+        if(auto r = open_child_storage(pid, child); r != status::ok) {
+            return r;
+        }
+    }
+    return child->content_put(tx, subkey, value, option, lobs);
+}
+
 status instance::content_delete(
     request_scope& scope,
     kvs::transaction& tx,

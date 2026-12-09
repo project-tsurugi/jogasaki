@@ -251,6 +251,32 @@ public:
     );
 
     /**
+     * @brief put the entry
+     * @details if the block does not exist, the block and its partition are created in the transaction.
+     * @param scope the request scope of the statement
+     * @param tx the transaction
+     * @param blockid the blockid of the entry
+     * @param subkey the subkey of the entry
+     * @param value the value of the entry
+     * @param option the put option
+     * @param lobs the lob ids referenced by the value
+     * @return status::ok if successful
+     * @return status::not_found if the entry is not found and the option is kvs::put_option::update
+     * @return status::already_exists if the entry exists and the option is kvs::put_option::create
+     * @return status::err_data_corruption if the management table has an invalid value
+     * @return any other error
+     */
+    [[nodiscard]] status content_put(
+        request_scope& scope,
+        kvs::transaction& tx,
+        std::string_view blockid,
+        std::string_view subkey,
+        std::string_view value,
+        kvs::put_option option,
+        std::vector<lob::lob_id_type> const& lobs
+    );
+
+    /**
      * @brief delete the entry
      * @param scope the request scope of the statement
      * @param tx the transaction
@@ -329,6 +355,7 @@ private:
     std::uint64_t id_{};
     std::string storage_key_{};
     std::unique_ptr<kvs::storage> management_{};
+    std::atomic<std::uint64_t> next_partition_id_{1};
     /**
      * @brief mutex to protect entries_
      * @details it protects the map only. The block entries in it are updated atomically without the mutex.

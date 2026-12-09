@@ -115,6 +115,7 @@ file(GLOB SOURCES
 )
 
 file(GLOB GRPC_ENABLED_SOURCES
+        "jogasaki/distributed_query/*.cpp"
         "jogasaki/udf/*.cpp"
         "jogasaki/udf/bridge/*.cpp"
         "jogasaki/udf/data/*.cpp"

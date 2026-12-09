@@ -101,6 +101,7 @@ public:
      * @param columns takatori find column information
      * @param secondary_idx the secondary index used to find the primary key.
      * Pass nullptr if only primary index is used.
+     * @param host_variables host variables bound to this execution, or nullptr if none
      * @param downstream downstream operator invoked after this operation. Pass nullptr if such dispatch is not needed.
      */
     find(
@@ -111,6 +112,7 @@ public:
         yugawara::storage::index const& primary_idx,
         sequence_view<column const> columns,
         yugawara::storage::index const* secondary_idx,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream
     );
 

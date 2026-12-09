@@ -482,7 +482,7 @@ TEST_F(partition_calculation_test, left_outer_join_rtx) {
 
     auto mirrors = std::make_shared<mirror_container>();
     jogasaki::plan::impl::preprocess(b, info, mirrors);
-    auto s      = jogasaki::plan::impl::create(b, info, mirrors, nullptr);
+    auto s      = jogasaki::plan::impl::create(b, info, mirrors, {});
     auto io_map = s.relation_io_map();
     ASSERT_EQ(0, io_map->output_index(offer));
 
@@ -590,7 +590,7 @@ TEST_F(partition_calculation_test, left_outer_join_no_rtx) {
 
     auto mirrors = std::make_shared<mirror_container>();
     jogasaki::plan::impl::preprocess(b, info, mirrors);
-    auto s      = jogasaki::plan::impl::create(b, info, mirrors, nullptr);
+    auto s      = jogasaki::plan::impl::create(b, info, mirrors, {});
     auto io_map = s.relation_io_map();
     ASSERT_EQ(0, io_map->output_index(offer));
 

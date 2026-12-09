@@ -101,6 +101,7 @@ sequence_view<std::shared_ptr<model::task>> flow::create_tasks() {
             step_->io_info(),
             step_->relation_io_map(),
             *step_->io_exchange_map(),
+            step_->host_variables().get(),
             context_
         );
     } catch (plan::plan_exception const& e) {

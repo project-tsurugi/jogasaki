@@ -93,14 +93,12 @@ public:
     processor_info(
         relation::graph_type const& relations,
         yugawara::compiled_info info,
-        std::shared_ptr<impl::block_variables_definition const> definition,
-        variable_table const* host_variables = nullptr
+        std::shared_ptr<impl::block_variables_definition const> definition
     );
 
     processor_info(
         relation::graph_type const& relations,
-        yugawara::compiled_info info,
-        variable_table const* host_variables = nullptr
+        yugawara::compiled_info info
     );
 
     [[nodiscard]] relation::graph_type const& relations() const noexcept;
@@ -112,10 +110,6 @@ public:
     [[nodiscard]] impl::block_indices const& block_indices() const noexcept;
 
     [[nodiscard]] processor_details const& details() const noexcept;
-
-    [[nodiscard]] variable_table const* host_variables() const noexcept {
-        return host_variables_;
-    }
 
     /**
      * @brief returns whether the statement (not only this process) reads the tables written by the statement itself
@@ -137,7 +131,6 @@ private:
     yugawara::compiled_info info_{};
     std::shared_ptr<impl::block_variables_definition const> block_variables_definition_{};
     processor_details details_{};
-    variable_table const* host_variables_{};
     bool statement_reads_written_tables_{};
 
     processor_details create_details();

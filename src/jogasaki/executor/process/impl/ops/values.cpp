@@ -53,6 +53,7 @@ values::values(
     processor_info const& info,
     operator_base::block_index_type block_index,
     takatori::relation::values const& node,
+    variable_table const* host_variables,
     std::unique_ptr<operator_base> downstream
 ) :
     record_operator(index, info, block_index),
@@ -67,7 +68,7 @@ values::values(
         revals.reserve(row.elements().size());
         src_types.reserve(row.elements().size());
         for (auto&& elem : row.elements()) {
-            revals.emplace_back(elem, info.compiled_info(), info.host_variables());
+            revals.emplace_back(elem, info.compiled_info(), host_variables);
             src_types.emplace_back(&info.compiled_info().type_of(elem));
         }
     }

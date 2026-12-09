@@ -53,6 +53,7 @@ public:
      * @param info processor's information where this operation is contained
      * @param block_index the index of the block that this operation belongs to
      * @param expression expression used as filter condition
+     * @param host_variables host variables bound to this execution, or nullptr if none
      * @param downstream downstream operator invoked after this operation. Pass nullptr if such dispatch is not needed.
      */
     filter(
@@ -60,6 +61,7 @@ public:
         processor_info const& info,
         block_index_type block_index,
         takatori::scalar::expression const& expression,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream = nullptr
     );
 

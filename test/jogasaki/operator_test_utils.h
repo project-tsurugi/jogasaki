@@ -804,11 +804,11 @@ public:
         return process_.operators().emplace<Op>(std::forward<Args>(args)...);
     }
 
-    void create_processor_info(variable_table* host_variables = nullptr, bool validate = false) {
+    void create_processor_info(bool validate = false) {
         yugawara::analyzer::expression_analyzer resolver{expression_map_, variable_map_};
         EXPECT_TRUE(resolver.resolve(process_.operators(), validate));
         compiler_info_ = std::make_shared<yugawara::compiled_info>(expression_map_, variable_map_);
-        processor_info_ = std::make_shared<processor_info>(process_.operators(), *compiler_info_, host_variables);
+        processor_info_ = std::make_shared<processor_info>(process_.operators(), *compiler_info_);
     }
 
     template <bool ForKey, class T, class ...Args>

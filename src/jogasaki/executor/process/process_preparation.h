@@ -28,11 +28,11 @@ namespace jogasaki::executor::process {
 [[nodiscard]] std::shared_ptr<processor_info> prepare_processor(
     takatori::relation::graph_type const& graph,
     yugawara::compiled_info const& info,
-    std::shared_ptr<impl::block_variables_definition const> definition,
-    variable_table const* host_variables);
+    std::shared_ptr<impl::block_variables_definition const> definition);
 
 [[nodiscard]] step prepare_process(
     std::shared_ptr<processor_info> processor,
-    std::shared_ptr<relation_io_map> relations);
+    std::shared_ptr<relation_io_map> relations,
+    std::shared_ptr<variable_table const> host_variables);
 
 } // namespace jogasaki::executor::process

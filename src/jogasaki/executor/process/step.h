@@ -45,7 +45,8 @@ public:
     step(
         std::shared_ptr<processor_info> info,
         std::shared_ptr<class relation_io_map> relation_io_map,
-        std::shared_ptr<class io_info> io_info = {}
+        std::shared_ptr<class io_info> io_info = {},
+        std::shared_ptr<variable_table const> host_variables = {}
     );
 
     void notify_prepared(request_context& rctx) override;
@@ -93,6 +94,12 @@ public:
 
     [[nodiscard]] std::shared_ptr<class io_exchange_map> const& io_exchange_map() const noexcept;
 
+    /**
+     * @brief returns host variables bound to this executable process
+     * @return the host variable table, or empty if the statement has no host variables
+     */
+    [[nodiscard]] std::shared_ptr<variable_table const> const& host_variables() const noexcept;
+
 private:
     std::shared_ptr<processor_info> info_{};
     std::shared_ptr<abstract::process_executor_factory> executor_factory_{};
@@ -100,6 +107,7 @@ private:
     std::size_t partitions_{global::config_pool()->default_partitions()};
     std::shared_ptr<class relation_io_map> relation_io_map_{};
     std::shared_ptr<class io_exchange_map> io_exchange_map_{std::make_shared<class io_exchange_map>()};
+    std::shared_ptr<variable_table const> host_variables_{};
 
     std::shared_ptr<class io_info> create_io_info();
 };

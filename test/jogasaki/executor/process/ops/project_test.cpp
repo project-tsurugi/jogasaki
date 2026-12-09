@@ -136,8 +136,8 @@ public:
     ) {
         up.output() >> prj.input();
         prj.output() >> down.input();
-        create_processor_info(nullptr, true);
-        project op{0, *processor_info_, 0, prj.columns(), down.take()};
+        create_processor_info(true);
+        project op{0, *processor_info_, 0, prj.columns(), nullptr, down.take()};
         auto const idx = op.block_index();
         return project_executor{std::move(op), processor_info_->vars_info_list()[idx],
             &resource_, &varlen_resource_, &request_context_};

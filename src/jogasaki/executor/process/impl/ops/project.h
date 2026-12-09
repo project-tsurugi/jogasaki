@@ -73,6 +73,7 @@ public:
      * @param info processor's information where this operation is contained
      * @param block_index the index of the block that this operation belongs to
      * @param columns list of columns newly added by this project operation
+     * @param host_variables host variables bound to this execution, or nullptr if none
      * @param downstream downstream operator invoked after this operation. Pass nullptr if such dispatch is not needed.
      */
     project(
@@ -80,6 +81,7 @@ public:
         processor_info const& info,
         block_index_type block_index,
         takatori::tree::tree_fragment_vector<takatori::relation::project::column> const& columns,
+        variable_table const* host_variables,
         std::unique_ptr<operator_base> downstream = nullptr
     );
 

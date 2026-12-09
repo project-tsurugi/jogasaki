@@ -42,6 +42,13 @@ error_info::error_info(
     supplemental_text_(create_supplemental_text())
 {}
 
+error_info::error_info(error_code code, std::string_view message, std::string_view supplemental_text)
+    : error_code_(code), message_(message),
+      // Existing execution APIs require a status; classification remains in error_code_.
+      status_(code == error_code::none ? jogasaki::status::ok : jogasaki::status::err_unknown),
+      supplemental_text_(supplemental_text)
+{}
+
 std::string error_info::create_supplemental_text() noexcept {
     using json = nlohmann::json;
     try {

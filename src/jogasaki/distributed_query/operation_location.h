@@ -28,6 +28,10 @@
 
 #include <jogasaki/error_code.h>
 
+namespace yugawara {
+class compiled_info;
+} // namespace yugawara
+
 namespace jogasaki::distributed_query {
 
 class remote_catalog_snapshot;
@@ -102,6 +106,8 @@ struct process_locations_result {
  * A process with no executable location, multiple remote-only locations, or an unknown location is rejected.
  * Remote processes must have a single forward output and a supported remote execution block.
  * @param catalogs the catalog snapshot used to validate remote execution blocks
+ * @param compiled_info the analysis result of the same compilation, used to reject types and operations outside
+ * remote execution before execution (L3-04 R08); types are not checked if absent
  * @param graph the compiled plan graph
  * @param query the operation location result obtained from the compiler
  * @return the captured process placements, or a compiler error for an invalid result
@@ -109,6 +115,7 @@ struct process_locations_result {
 [[nodiscard]] process_locations_result capture_process_locations(
     takatori::plan::graph_type const& graph,
     operation_locations const& query,
-    remote_catalog_snapshot const* catalogs = nullptr);
+    remote_catalog_snapshot const* catalogs = nullptr,
+    yugawara::compiled_info const* compiled_info = nullptr);
 
 }  // namespace jogasaki::distributed_query

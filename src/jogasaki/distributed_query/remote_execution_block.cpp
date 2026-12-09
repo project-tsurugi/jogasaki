@@ -43,6 +43,7 @@
 #include <yugawara/storage/index.h>
 
 #include <jogasaki/distributed_query/remote_process_execution_block_shape.h>
+#include <jogasaki/distributed_query/remote_execution_sql_support.h>
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/meta/variable_order.h>
@@ -227,6 +228,15 @@ public:
     [[nodiscard]] std::optional<std::uint64_t> expression_index(scalar::expression const& expression) {
         if (++expression_count_ > remote_scalar_expression_limit) {
             fail(error_code::compile_exception, "too many scalar expressions");
+            return {};
+        }
+        // L3-04 R08: reject what the remote node rejects (L3-06) before the block is published.
+        if (compiled_info_ != nullptr &&
+            unsupported_remote_expression(expression, [this](scalar::expression const& e) {
+                return compiled_info_->type_of(e).kind();
+            })) {
+            fail(error_code::unsupported_compiler_feature_exception,
+                 "type or operation is outside remote execution SQL support");
             return {};
         }
         remote_scalar_expression result{};

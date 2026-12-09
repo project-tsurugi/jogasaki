@@ -41,12 +41,16 @@
 #include <takatori/util/rvalue_reference_wrapper.h>
 #include <takatori/value/primitive.h>
 #include <takatori/value/character.h>
+#include <yugawara/analyzer/expression_analyzer.h>
+#include <yugawara/analyzer/expression_mapping.h>
+#include <yugawara/analyzer/variable_mapping.h>
 #include <yugawara/binding/external_relation_info.h>
 #include <yugawara/binding/extract.h>
 #include <yugawara/binding/factory.h>
 #include <yugawara/storage/configurable_provider.h>
 #include <yugawara/storage/index.h>
 #include <yugawara/storage/table.h>
+#include <yugawara/compiled_info.h>
 
 #include <tateyama/proto/distributed_query/remote_execution_block.pb.h>
 
@@ -466,6 +470,68 @@ TEST(remote_execution_block_test, distinguishes_generation_failures_without_publ
     ASSERT_TRUE(generate());
     EXPECT_EQ(error_code::none, error.code);
     EXPECT_TRUE(error.message.empty());
+}
+
+// Generates scan -> filter -> offer with the types inferred as in a real compilation.
+template <class MakeCondition>
+std::optional<distributed_query::remote_execution_block> generate_typed_filter_block(
+    MakeCondition make_condition,
+    bool with_types,
+    distributed_query::remote_execution_block_generation_error& error) {
+    yugawara::binding::factory bindings{};
+    yugawara::storage::configurable_provider storages{};
+    auto table = storages.add_table({"T", {{"C0", type::int8{}}}});
+    auto index = storages.add_index({std::uint64_t{1}, table, "T"});
+    auto input = bindings.stream_variable("input");
+    auto column = bindings.exchange_column("output");
+    takatori::plan::forward output{column};
+    relation::graph_type graph{};
+    auto& scan = graph.insert(relation::scan{bindings(*index), {{bindings(table->columns()[0]), input}}, {}, {}});
+    auto& filter = graph.insert(relation::filter{make_condition(input)});
+    auto& offer = graph.insert(relation::step::offer{bindings.exchange(output), {{input, column}}});
+    scan.output() >> filter.input();
+    filter.output() >> offer.input();
+    auto expressions = std::make_shared<yugawara::analyzer::expression_mapping>();
+    auto variables = std::make_shared<yugawara::analyzer::variable_mapping>();
+    yugawara::analyzer::expression_analyzer analyzer{expressions, variables};
+    analyzer.allow_unresolved(false);
+    EXPECT_TRUE(analyzer.resolve(offer, true, true));
+    yugawara::compiled_info info{expressions, variables};
+    return distributed_query::create_remote_execution_block(
+        graph, with_types ? &info : nullptr, nullptr, nullptr, nullptr, {}, &error);
+}
+
+TEST(remote_execution_block_test, rejects_types_and_operations_outside_remote_support_at_generation) {
+    distributed_query::remote_execution_block_generation_error error{};
+    auto supported = [](auto const& input) {
+        return scalar::compare{scalar::comparison_operator::greater,
+            scalar::variable_reference{input}, scalar::immediate{value::int8{0}, type::int8{}}};
+    };
+    EXPECT_TRUE(generate_typed_filter_block(supported, true, error)) << error.message;
+    EXPECT_EQ(error_code::none, error.code);
+
+    // boolean = boolean is rejected by the remote node, so generation rejects it before execution (L3-04 R08)
+    auto boolean_compare = [](auto const& input) {
+        return scalar::compare{scalar::comparison_operator::equal,
+            scalar::compare{scalar::comparison_operator::greater,
+                scalar::variable_reference{input}, scalar::immediate{value::int8{0}, type::int8{}}},
+            scalar::immediate{value::boolean{true}, type::boolean{}}};
+    };
+    EXPECT_FALSE(generate_typed_filter_block(boolean_compare, true, error));
+    EXPECT_EQ(error_code::unsupported_compiler_feature_exception, error.code);
+    EXPECT_NE(std::string::npos, error.message.find("outside remote execution SQL support")) << error.message;
+
+    // int1 results are rejected in the same way
+    auto narrow_cast = [](auto const& input) {
+        return scalar::compare{scalar::comparison_operator::greater,
+            scalar::cast{type::int1{}, scalar::cast_loss_policy::error, scalar::variable_reference{input}},
+            scalar::immediate{value::int4{0}, type::int4{}}};
+    };
+    EXPECT_FALSE(generate_typed_filter_block(narrow_cast, true, error));
+    EXPECT_EQ(error_code::unsupported_compiler_feature_exception, error.code);
+
+    // without the analysis result, generation checks only the structure
+    EXPECT_TRUE(generate_typed_filter_block(boolean_compare, false, error)) << error.message;
 }
 
 TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {

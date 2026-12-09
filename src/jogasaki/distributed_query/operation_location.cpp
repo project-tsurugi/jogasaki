@@ -62,7 +62,8 @@ std::size_t process_locations::size() const noexcept {
 process_locations_result capture_process_locations(
     takatori::plan::graph_type const& graph,
     operation_locations const& query,
-    remote_catalog_snapshot const* catalogs
+    remote_catalog_snapshot const* catalogs,
+    yugawara::compiled_info const* compiled_info
 ) {
     process_locations::entity_type entity{};
     std::size_t remotes{};
@@ -107,7 +108,7 @@ process_locations_result capture_process_locations(
             return {{}, "remote process output must be a single forward exchange in remote execution"};
         }
         remote_execution_block_generation_error error{};
-        if (!create_remote_execution_block(process.operators(), nullptr, nullptr, nullptr, catalogs, server, &error)) {
+        if (!create_remote_execution_block(process.operators(), compiled_info, nullptr, nullptr, catalogs, server, &error)) {
             return {{}, std::move(error.message), error.code};
         }
         entity.emplace(&process, process_location{std::move(server), id});

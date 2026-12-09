@@ -334,6 +334,67 @@ TEST_F(sql_partitioned_table_test, descending_key) {
     verify("SELECT * FROM {} WHERE d = 1 AND s >= 2");
 }
 
+TEST_F(sql_partitioned_table_test, rollback_new_partition) {
+    fill_basic();
+    auto tx = utils::create_transaction(*db_, false, false);
+    execute_statement("INSERT INTO p VALUES (90, 1, 1)", *tx);
+    std::vector<basic_record> result{};
+    execute_query("SELECT * FROM p WHERE d = 90", *tx, result);
+    EXPECT_EQ(1, result.size());
+    ASSERT_EQ(status::ok, tx->abort());
+    verify("SELECT * FROM {}");
+    // the child storage is created in the transaction, but it remains until shirakami implements the transactional
+    // create_storage (TS7-2). This should be 5 after that.
+    EXPECT_EQ(6, child_storages());
+    // the partition can be created again
+    exec_both("INSERT INTO {} VALUES (90, 2, 2)");
+    verify("SELECT * FROM {}");
+}
+
+TEST_F(sql_partitioned_table_test, multiple_statements_in_transaction) {
+    fill_basic();
+    auto tx = utils::create_transaction(*db_, false, false);
+    execute_statement("INSERT INTO p VALUES (90, 1, 1)", *tx);
+    execute_statement("UPDATE p SET v = 2 WHERE d = 90", *tx);
+    execute_statement("DELETE FROM p WHERE d = 0", *tx);
+    std::vector<basic_record> result{};
+    execute_query("SELECT * FROM p WHERE d >= 90 OR d = 0", *tx, result);
+    EXPECT_EQ(1, result.size());
+    ASSERT_EQ(status::ok, tx->commit());
+    execute_statement("INSERT INTO n VALUES (90, 1, 2)");
+    execute_statement("DELETE FROM n WHERE d = 0");
+    verify("SELECT * FROM {}");
+}
+
+TEST_F(sql_partitioned_table_test, ltx_and_rtx) {
+    fill_basic();
+    {
+        auto tx = utils::create_transaction(*db_, true, false);
+        std::vector<basic_record> result{};
+        execute_query("SELECT * FROM p WHERE d >= 20", *tx, result);
+        EXPECT_EQ(12, result.size());
+        ASSERT_EQ(status::ok, tx->commit());
+    }
+    {
+        // LTX read only
+        auto tx = utils::create_transaction(*db_, false, true);
+        std::vector<basic_record> result{};
+        execute_query("SELECT * FROM p WHERE d >= 20", *tx, result);
+        EXPECT_EQ(12, result.size());
+        ASSERT_EQ(status::ok, tx->commit());
+    }
+    {
+        // LTX writing to an existing partition (write preserve covers the management table only)
+        auto tx = utils::create_transaction(*db_, false, true, {"p"});
+        execute_statement("UPDATE p SET v = 0 WHERE d = 20", *tx, status::err_write_without_write_preserve);
+    }
+    {
+        // LTX creating a partition
+        auto tx = utils::create_transaction(*db_, false, true, {"p"});
+        execute_statement("INSERT INTO p VALUES (95, 1, 1)", *tx, status::err_write_without_write_preserve);
+    }
+}
+
 TEST_F(sql_partitioned_table_test, prepared_statement_with_parameters) {
     fill_basic();
     std::unordered_map<std::string, api::field_type_kind> variables{

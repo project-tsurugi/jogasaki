@@ -15,14 +15,15 @@
  */
 #pragma once
 
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <google/protobuf/any.pb.h>
-#include <google/protobuf/io/coded_stream.h>
-#include <google/protobuf/io/zero_copy_stream_impl_lite.h>
-#include <google/protobuf/wire_format_lite.h>
+#include <google/protobuf/unknown_field_set.h>
 
 #include <jogasaki/api/impl/map_error_code.h>
 #include <jogasaki/error/error_info.h>
@@ -89,81 +90,58 @@ inline std::shared_ptr<error::error_info> restore_remote_sql_error(proto::sql::r
     return std::make_shared<error::error_info>(code, remote.detail(), st, remote.supplemental_text());
 }
 namespace detail {
-/** @brief Decode the status envelope while rejecting duplicate code, message, and SQL detail fields. */
+// Preserve field occurrences so duplicate envelope fields are not silently merged.
 class remote_sql_status_decoder {
 public:
     std::optional<proto::sql::response::Error> decode(std::string_view bytes, int outer_code,
                                                       std::string_view outer_message, bool& protocol_error) {
         protocol_error = false;
-        if (bytes.empty() || bytes.size() > std::size_t{64} * 1024U * 1024U) {
-            return {};
-        }
-        google::protobuf::io::ArrayInputStream array{bytes.data(), static_cast<int>(bytes.size())};
-        google::protobuf::io::CodedInputStream in{&array};
-        for (std::uint32_t tag{}; (tag = in.ReadTag()) != 0;) {
-            if (!read_field(in, tag)) {
-                return {};
+        if (bytes.empty() || bytes.size() > std::size_t{64} * 1024U * 1024U) return {};
+        google::protobuf::UnknownFieldSet envelope{};
+        if (!envelope.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) return {};
+        using field = google::protobuf::UnknownField;
+        std::optional<int> code{};
+        std::optional<std::string> message{};
+        std::vector<google::protobuf::Any> details{};
+        for (int i = 0; i < envelope.field_count(); ++i) {
+            auto const& entry = envelope.field(i);
+            switch (entry.number()) {
+                case 1:
+                    if (code || entry.type() != field::TYPE_VARINT ||
+                        entry.varint() > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) return {};
+                    code = static_cast<int>(entry.varint());
+                    break;
+                case 2:
+                    if (message || entry.type() != field::TYPE_LENGTH_DELIMITED) return {};
+                    message = entry.length_delimited();
+                    break;
+                case 3:
+                    if (entry.type() != field::TYPE_LENGTH_DELIMITED) return {};
+                    details.emplace_back();
+                    if (!details.back().ParseFromString(entry.length_delimited())) return {};
+                    break;
+                default:
+                    break;
             }
         }
-        if (!in.ConsumedEntireMessage() || !has_code_) {
-            return {};
-        }
-        if (status_code_ != static_cast<std::uint32_t>(outer_code) || status_message_ != outer_message) {
+        if (!code) return {};
+        // proto3 omits an empty message. Check envelope consistency before SQL detail validity.
+        if (*code != outer_code || message.value_or("") != outer_message) {
             protocol_error = true;
             return {};
         }
-        if (status_code_ != 2) {
-            return {};
+        constexpr int grpc_status_unknown = 2;
+        if (*code != grpc_status_unknown) return {};
+        std::optional<proto::sql::response::Error> result{};
+        for (auto const& detail : details) {
+            if (detail.type_url() != "type.googleapis.com/jogasaki.proto.sql.response.Error") continue;
+            if (result) return {};
+            result.emplace();
+            if (!result->ParseFromString(detail.value()) ||
+                result->code() == proto::sql::error::CODE_UNSPECIFIED) return {};
         }
-        return result_;
+        return result;
     }
-
-private:
-    using wire = google::protobuf::internal::WireFormatLite;
-    bool read_detail(google::protobuf::io::CodedInputStream& in) {
-        std::string payload{};
-        if (!wire::ReadString(&in, &payload)) {
-            return false;
-        }
-        google::protobuf::Any detail{};
-        if (!detail.ParseFromString(payload)) {
-            return false;
-        }
-        if (detail.type_url() != "type.googleapis.com/jogasaki.proto.sql.response.Error") {
-            return true;
-        }
-        if (result_) {
-            return false;
-        }
-        result_.emplace();
-        return result_->ParseFromString(detail.value()) &&
-               result_->code() != proto::sql::error::CODE_UNSPECIFIED;
-    }
-    bool read_field(google::protobuf::io::CodedInputStream& in, std::uint32_t tag) {
-        switch (tag) {
-            case 8:
-                if (has_code_ || !in.ReadVarint32(&status_code_)) {
-                    return false;
-                }
-                has_code_ = true;
-                return true;
-            case 18:
-                if (has_message_ || !wire::ReadString(&in, &status_message_)) {
-                    return false;
-                }
-                has_message_ = true;
-                return true;
-            case 26:
-                return read_detail(in);
-            default:
-                return wire::SkipField(&in, tag);
-        }
-    }
-    std::optional<proto::sql::response::Error> result_{};
-    std::uint32_t status_code_{};
-    bool has_code_{};
-    bool has_message_{};
-    std::string status_message_{};
 };
 } // namespace detail
 // Decode google.rpc.Status without coupling the SQL engine to Google RPC generated types.

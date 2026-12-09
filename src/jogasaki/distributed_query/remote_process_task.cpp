@@ -353,7 +353,7 @@ private:
             }
             if (protocol_error) {
                 return fail(status::err_invalid_state, "[distributed-query] remote SQL status code or message mismatch",
-                            error_code::internal_exception);
+                            error_code::sql_execution_exception);
             }
             if (state_->status().error_code() == grpc::StatusCode::CANCELLED &&
                 client_cancelled_.load(std::memory_order_acquire)) {

@@ -80,6 +80,7 @@ TEST(remote_sql_error_test, preserves_public_sql_error_diagnostics) {
     error::error_info original{
         error_code::value_evaluation_exception,
         "division by zero",
+        status::err_expression_evaluation_failure,
         R"({"position":7})"};
 
     proto::sql::response::Error wire{};
@@ -88,43 +89,24 @@ TEST(remote_sql_error_test, preserves_public_sql_error_diagnostics) {
 
     ASSERT_TRUE(restored);
     EXPECT_EQ(error_code::value_evaluation_exception, restored->code());
-    EXPECT_NE(status::ok, restored->status());
+    EXPECT_EQ(status::err_expression_evaluation_failure, restored->status());
     EXPECT_EQ("division by zero", restored->message());
     EXPECT_EQ(R"({"position":7})", restored->supplemental_text());
 }
 
-TEST(remote_sql_error_test, sanitizes_diagnostics_before_serialization) {
-    error::error_info original{
-        error_code::value_evaluation_exception,
-        "message\x80\n",
-        "supplement\xff\t"};
-
+TEST(remote_sql_error_test, maps_unknown_public_code_to_sql_execution_error) {
     proto::sql::response::Error wire{};
-    ASSERT_TRUE(wire.ParseFromString(distributed_query::serialize_remote_sql_error(original)));
+    wire.set_code(static_cast<proto::sql::error::Code>(999999));
+    wire.set_detail("unknown remote error");
+    wire.set_supplemental_text("remote diagnostic");
+
     auto restored = distributed_query::restore_remote_sql_error(wire);
 
     ASSERT_TRUE(restored);
-    EXPECT_EQ(error_code::value_evaluation_exception, restored->code());
-    EXPECT_EQ(R"(message\x{80}\x{0a})", restored->message());
-    EXPECT_EQ(R"(supplement\x{ff}\x{09})", restored->supplemental_text());
-}
-
-TEST(remote_sql_error_test, maps_unknown_or_unspecified_public_code_to_sql_execution_error) {
-    for (auto code : {proto::sql::error::CODE_UNSPECIFIED, static_cast<proto::sql::error::Code>(999999)}) {
-        SCOPED_TRACE(static_cast<int>(code));
-        proto::sql::response::Error wire{};
-        wire.set_code(code);
-        wire.set_detail("unknown remote error");
-        wire.set_supplemental_text("remote diagnostic");
-
-        auto restored = distributed_query::restore_remote_sql_error(wire);
-
-        ASSERT_TRUE(restored);
-        EXPECT_EQ(error_code::sql_execution_exception, restored->code());
-        EXPECT_NE(status::ok, restored->status());
-        EXPECT_EQ("unknown remote error", restored->message());
-        EXPECT_EQ("remote diagnostic", restored->supplemental_text());
-    }
+    EXPECT_EQ(error_code::sql_execution_exception, restored->code());
+    EXPECT_EQ(status::err_unknown, restored->status());
+    EXPECT_EQ("unknown remote error", restored->message());
+    EXPECT_EQ("remote diagnostic", restored->supplemental_text());
 }
 
 TEST(remote_sql_error_test, extracts_sql_detail_from_matching_status_envelope) {

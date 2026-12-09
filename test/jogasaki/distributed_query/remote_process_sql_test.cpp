@@ -974,7 +974,7 @@ TEST_F(remote_process_sql_test, error_after_partial_results_fails_whole_sql) {
     builder().text("SELECT C0 FROM remote.worker_schema.T ORDER BY C0").tx(*tx).expect_error(true).st(st).error(info).run();
     EXPECT_EQ(status::err_unknown, st);
     ASSERT_TRUE(info);
-    EXPECT_EQ(error_code::internal_exception, info->code());
+    EXPECT_EQ(error_code::sql_execution_exception, info->code());
     EXPECT_EQ("[distributed-query] ExecuteRemoteProcess failed: RPC internal error", info->message());
 }
 TEST_F(remote_process_sql_test, select_uses_rpc_and_existing_downstream_exchange) {
@@ -1114,7 +1114,7 @@ TEST_F(remote_process_sql_test, mismatched_sql_status_details_are_protocol_error
         std::shared_ptr<api::error_info> info{};
         ASSERT_EQ(status::ok, tx->error_info(info));
         ASSERT_TRUE(info);
-        EXPECT_EQ(error_code::internal_exception, info->code());
+        EXPECT_EQ(error_code::sql_execution_exception, info->code());
     }
 }
 TEST_F(remote_process_sql_test, malformed_sql_status_details_fall_back_to_transport_error) {
@@ -1302,11 +1302,11 @@ TEST_F(remote_process_sql_test, transport_status_mapping_preserves_failure_categ
             {grpc::StatusCode::UNIMPLEMENTED, status::err_unsupported,
              error_code::unsupported_runtime_feature_exception, "failed: unsupported feature"},
             {grpc::StatusCode::INTERNAL, status::err_unknown,
-             error_code::internal_exception, "failed: RPC internal error"},
+             error_code::sql_execution_exception, "failed: RPC internal error"},
             {grpc::StatusCode::UNAVAILABLE, status::err_io_error,
              error_code::sql_execution_exception, "failed: remote server unavailable"},
             {grpc::StatusCode::DATA_LOSS, status::err_invalid_state,
-             error_code::internal_exception, "failed: RPC reported data loss"},
+             error_code::sql_execution_exception, "failed: RPC reported data loss"},
             {grpc::StatusCode::UNAUTHENTICATED, status::err_unknown,
              error_code::sql_execution_exception, "failed: remote RPC authentication failed"}}) {
         SCOPED_TRACE(static_cast<int>(expected.transport));

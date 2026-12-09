@@ -66,4 +66,40 @@ std::unique_ptr<kvs::storage> instance::child_storage(std::uint64_t partition_id
     return global::db()->get_storage(child_storage_key(partition_id));
 }
 
+// ---------------------------------------------------------------- free functions
+
+status create_instance(
+    std::string_view storage_key,
+    sharksfin::StorageOptions const& options,
+    std::shared_ptr<instance>& out
+) {
+    if(! utils::is_surrogate_id(storage_key)) {
+        return status::err_invalid_argument;
+    }
+    auto stg = global::db()->create_storage(storage_key, options);
+    if(! stg) {
+        return status::err_already_exists;
+    }
+    out = std::make_shared<instance>(utils::from_big_endian(storage_key), std::move(stg));
+    return status::ok;
+}
+
+status delete_instance(instance& sos) {
+    std::vector<std::string> names{};
+    if(auto res = global::db()->list_storages(names); res != status::ok) {
+        return res;
+    }
+    auto prefix = sos.storage_key();
+    for(auto&& n : names) {
+        if(n.size() == prefix.size() + sizeof(std::uint64_t) && std::string_view{n}.substr(0, prefix.size()) == prefix) {
+            if(auto stg = global::db()->get_storage(n); stg) {
+                if(auto res = stg->delete_storage(); res != status::ok) {
+                    return res;
+                }
+            }
+        }
+    }
+    return sos.management().delete_storage();
+}
+
 }  // namespace jogasaki::sos::driver

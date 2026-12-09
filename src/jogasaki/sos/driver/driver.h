@@ -110,4 +110,27 @@ private:
     std::unique_ptr<kvs::storage> management_{};
 };
 
+/**
+ * @brief create new SoS instance
+ * @param storage_key the storage key of the management table, which is the surrogate id of the partitioned table
+ * @param options the storage options of the partitioned table
+ * @param out [out] the created instance, available only when status::ok is returned
+ * @return status::ok if successful
+ * @return status::err_already_exists if the management table already exists
+ * @return status::err_invalid_argument if the storage key is not a surrogate id
+ */
+[[nodiscard]] status create_instance(
+    std::string_view storage_key,
+    sharksfin::StorageOptions const& options,
+    std::shared_ptr<instance>& out
+);
+
+/**
+ * @brief delete the SoS instance with its management table and all child storages
+ * @param sos the instance to delete
+ * @return status::ok if successful
+ * @return any other error
+ */
+[[nodiscard]] status delete_instance(instance& sos);
+
 }  // namespace jogasaki::sos::driver

@@ -232,8 +232,146 @@ public:
         return {ret.begin(), ret.end()};
     }
 
+    struct stats {
+        std::size_t total_{};
+        std::size_t mismatches_{};  // partitioned table vs the oracle
+        std::size_t kvs_mismatches_{};  // normal table vs the oracle (for reference)
+        std::size_t nonempty_{};
+    };
+
+    // the oracle - filters the whole keys by the definition of end_point_kind in sharksfin/api.h
+    static bool satisfies_begin(std::string_view x, std::string_view k, kind kd) {
+        switch(kd) {
+            case kind::unbound: return true;
+            case kind::inclusive: return x >= k;
+            case kind::exclusive: return x > k;
+            case kind::prefixed_inclusive: return x >= k || x.substr(0, k.size()) == k;
+            case kind::prefixed_exclusive: return x > k && x.substr(0, k.size()) != k;
+        }
+        return false;
+    }
+
+    static bool satisfies_end(std::string_view x, std::string_view k, kind kd) {
+        switch(kd) {
+            case kind::unbound: return true;
+            case kind::inclusive: return x <= k;
+            case kind::exclusive: return x < k;
+            case kind::prefixed_inclusive: return x <= k || x.substr(0, k.size()) == k;
+            case kind::prefixed_exclusive: return x < k && x.substr(0, k.size()) != k;
+        }
+        return false;
+    }
+
+    std::vector<std::string> all_keys_{};  //NOLINT
+
+    void check(
+        scan_context& c,
+        sos::adapter::storage& n,
+        sos::adapter::storage& p,
+        std::string_view bk,
+        kind bkind,
+        std::string_view ek,
+        kind ekind,
+        std::size_t limit,
+        bool reverse,
+        stats& st
+    ) {
+        scan_result expected{};
+        for(auto&& x : all_keys_) {
+            if(satisfies_begin(x, bk, bkind) && satisfies_end(x, ek, ekind)) {
+                expected.keys_.emplace_back(x);
+            }
+        }
+        if(reverse) {
+            std::reverse(expected.keys_.begin(), expected.keys_.end());
+        }
+        if(limit != 0 && expected.keys_.size() > limit) {
+            expected.keys_.resize(limit);
+        }
+        auto actual = scan(c, p, bk, bkind, ek, ekind, limit, reverse);
+        auto kvs = scan(c, n, bk, bkind, ek, ekind, limit, reverse);
+        if(! (expected == kvs)) {
+            ++st.kvs_mismatches_;
+        }
+        ++st.total_;
+        if(! expected.keys_.empty()) {
+            ++st.nonempty_;
+        }
+        if(! (expected == actual)) {
+            ++st.mismatches_;
+            if(st.mismatches_ <= 20) {
+                ADD_FAILURE() << "begin:" << hex(bk) << " " << str(bkind) << " end:" << hex(ek) << " " << str(ekind)
+                              << " limit:" << limit << " reverse:" << reverse << "\n expected:" << to_string(expected)
+                              << "\n actual:  " << to_string(actual) << "\n kvs:     " << to_string(kvs);
+            }
+        }
+    }
+
+    void run(std::size_t random_pairs = 20000) {
+        auto c = begin();
+        auto n = utils::get_existing_storage_by_index_name("n");
+        auto p = utils::get_existing_storage_by_index_name("p");
+        ASSERT_TRUE(n);
+        ASSERT_TRUE(p);
+        all_keys_ = scan(c, *n, "", kind::unbound, "", kind::unbound, 0, false).keys_;
+        auto eps = endpoints(c);
+        std::vector<kind> kinds{kind::inclusive, kind::exclusive, kind::prefixed_inclusive, kind::prefixed_exclusive};
+
+        // the key converter logs errors with the stack trace for the keys not aligned to the field boundaries
+        auto saved = FLAGS_minloglevel;
+        FLAGS_minloglevel = google::GLOG_FATAL;
+
+        stats st{};
+        check(c, *n, *p, "", kind::unbound, "", kind::unbound, 0, false, st);
+        check(c, *n, *p, "", kind::unbound, "", kind::unbound, 0, true, st);
+        // one side bound
+        for(auto&& e : eps) {
+            for(auto k : kinds) {
+                for(bool reverse : {false, true}) {
+                    check(c, *n, *p, e, k, "", kind::unbound, 0, reverse, st);
+                    check(c, *n, *p, "", kind::unbound, e, k, 0, reverse, st);
+                }
+            }
+        }
+        // both sides bound
+        std::mt19937 gen{12345};  //NOLINT
+        std::uniform_int_distribution<std::size_t> ep_dist{0, eps.size() - 1};
+        std::uniform_int_distribution<std::size_t> kind_dist{0, kinds.size() - 1};
+        std::uniform_int_distribution<std::size_t> limit_dist{0, 8};
+        std::uniform_int_distribution<int> bool_dist{0, 1};
+        for(std::size_t i = 0; i < random_pairs; ++i) {
+            auto b = ep_dist(gen);
+            auto e = ep_dist(gen);
+            if(eps[e] < eps[b]) {
+                std::swap(b, e);  // mostly non-empty ranges
+            }
+            auto limit = limit_dist(gen);
+            limit = limit > 4 ? 0 : limit;
+            check(c, *n, *p, eps[b], kinds[kind_dist(gen)], eps[e], kinds[kind_dist(gen)], limit, bool_dist(gen) != 0, st);
+        }
+        FLAGS_minloglevel = saved;
+        std::cerr << "endpoints:" << eps.size() << " scans:" << st.total_ << " nonempty:" << st.nonempty_
+                  << " mismatches:" << st.mismatches_ << " kvs_mismatches:" << st.kvs_mismatches_ << std::endl;
+        EXPECT_EQ(0, st.mismatches_);
+        end(c);
+    }
 
     std::shared_ptr<configuration> cfg_{};  //NOLINT
 };
+
+TEST_F(sql_partitioned_scan_range_test, int_partition_key) {
+    create_tables("d INT, s INT, v INT, PRIMARY KEY(d, s)", "d");
+    std::vector<std::string> rows{};
+    std::vector<std::string> extra{};
+    for(int d = -10; d <= 50; d += 5) {
+        for(int s = -1; s <= 4; ++s) {
+            // n/p: d in {0, 10, 20, 40} (no partition for 30), s in 0..3
+            bool in = (d == 0 || d == 10 || d == 20 || d == 40) && s >= 0 && s <= 3;
+            (in ? rows : extra).emplace_back("(" + std::to_string(d) + ", " + std::to_string(s) + ", 0)");
+        }
+    }
+    insert(rows, extra);
+    run();
+}
 
 }  // namespace jogasaki::testing

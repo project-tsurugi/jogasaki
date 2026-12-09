@@ -110,10 +110,10 @@ TEST_F(remote_catalog_bridge_test, framework_exposes_sql_catalog_on_registered_r
     distributed_query::remote_catalog_fragment_assembler catalog{};
     std::string diagnostic{};
     wire::RemoteCatalogResponse response{};
-    while (reader->Read(&response)) ASSERT_EQ(status::ok, catalog.accept(response, diagnostic)) << diagnostic;
+    while (reader->Read(&response)) ASSERT_EQ(error_code::none, catalog.accept(response, diagnostic)) << diagnostic;
     ASSERT_TRUE(reader->Finish().ok());
     distributed_query::remote_catalog_information decoded{};
-    ASSERT_EQ(status::ok, catalog.finish(decoded, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, catalog.finish(decoded, diagnostic)) << diagnostic;
     auto table = std::find_if(decoded.tables.begin(), decoded.tables.end(), [](auto const& entry) { return entry.name == "T"; });
     ASSERT_NE(decoded.tables.end(), table);
     ASSERT_EQ(1U, table->columns.size());
@@ -190,12 +190,12 @@ TEST_F(remote_catalog_bridge_test, framework_executes_native_external_output_wit
     wire::RemoteProcessResult response{};
     std::vector<std::int64_t> values{};
     while (reader->Read(&response)) {
-        EXPECT_EQ(status::ok, stream.accept(response.SerializeAsString(), [&](auto bytes) {
+        EXPECT_EQ(error_code::none, stream.accept(response.SerializeAsString(), [&](auto bytes) {
             data::small_record_store record{meta};
             std::string error{};
-            if (!distributed_query::decode_remote_record(bytes, *meta, record.ref(), error)) return status::err_invalid_argument;
+            if (!distributed_query::decode_remote_record(bytes, *meta, record.ref(), error)) return error_code::internal_exception;
             values.push_back(record.ref().get_value<std::int64_t>(meta->value_offset(0)));
-            return status::ok;
+            return error_code::none;
         }));
     }
     auto rpc_status = reader->Finish();

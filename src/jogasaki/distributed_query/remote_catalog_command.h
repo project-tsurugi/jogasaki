@@ -19,7 +19,7 @@
 
 #include <jogasaki/distributed_query/remote_catalog_manager.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -48,15 +48,15 @@ struct drop_foreign_catalog_command {
  * @details Evaluates the conditional clauses, which the compiler leaves to the engine, then calls
  * remote_catalog_manager::create(). Checks the server before the published catalog.
  * When both clauses are given the catalog is created only if both conditions hold.
- * @return status::ok if created or skipped by a clause,
- * status::err_invalid_argument if a catalog or server name is invalid or reserved,
- * status::err_invalid_state if the manager is not available,
- * status::err_not_found if the server is not configured,
- * status::err_already_exists if the catalog exists,
- * status::err_serialization_failure if another creation of the same catalog is in progress,
- * otherwise the status of remote_catalog_manager::create()
+ * @return error_code::none if created or skipped by a clause,
+ * error_code::sql_execution_exception if a catalog or server name is invalid or reserved,
+ * or if the manager is not available,
+ * error_code::target_not_found_exception if the server is not configured,
+ * error_code::target_already_exists_exception if the catalog exists,
+ * error_code::cc_exception if another creation of the same catalog is in progress,
+ * otherwise the error code of remote_catalog_manager::create()
  */
-[[nodiscard]] status execute_create_foreign_catalog(
+[[nodiscard]] error_code execute_create_foreign_catalog(
     create_foreign_catalog_command const& command,
     remote_catalog_manager& catalogs,
     remote_server_channel_manager const& channels,
@@ -65,11 +65,12 @@ struct drop_foreign_catalog_command {
 
 /**
  * @brief executes DROP FOREIGN CATALOG against the runtime registry.
- * @return status::ok if dropped or skipped by the clause, status::err_not_found if the catalog does not exist,
- * status::err_invalid_state if the manager is not available,
- * otherwise the status of remote_catalog_manager::drop()
+ * @return error_code::none if dropped or skipped by the clause,
+ * error_code::target_not_found_exception if the catalog does not exist,
+ * error_code::sql_execution_exception if the manager is not available,
+ * otherwise the error code of remote_catalog_manager::drop()
  */
-[[nodiscard]] status execute_drop_foreign_catalog(
+[[nodiscard]] error_code execute_drop_foreign_catalog(
     drop_foreign_catalog_command const& command,
     remote_catalog_manager& catalogs,
     std::string& diagnostic);

@@ -590,10 +590,10 @@ remote_catalog_manager::make_published(std::vector<remote_catalog_entry> entries
     return result;
 }
 
-status remote_catalog_manager::start() {
+error_code remote_catalog_manager::start() {
     std::scoped_lock lock{mutex_};
     if (state_ != state::uninitialized) {
-        return status::err_invalid_state;
+        return error_code::internal_exception;
     }
     state_ = state::initializing;
     try {
@@ -601,23 +601,23 @@ status remote_catalog_manager::start() {
     } catch (std::exception const& e) {
         LOG_LP(ERROR) << "remote catalog manager failed to start: " << e.what();
         state_ = state::uninitialized;
-        return status::err_unknown;
+        return error_code::internal_exception;
     }
     state_ = state::available;
-    return status::ok;
+    return error_code::none;
 }
 
-status remote_catalog_manager::create(remote_catalog_reference const& reference,
-                                      remote_server_channel_manager const& channel_manager) {
+error_code remote_catalog_manager::create(remote_catalog_reference const& reference,
+                                          remote_server_channel_manager const& channel_manager) {
     std::string diagnostic{};
     return create(reference, channel_manager, diagnostic);
 }
 
 // Reservation, remote fetch, validation, and publication form one ordered state transition.
-status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive-complexity)
-                                      remote_catalog_reference const& reference,
-                                      remote_server_channel_manager const& channel_manager, std::string& diagnostic,
-                                      std::shared_ptr<error::error_info>* failure) {
+error_code remote_catalog_manager::create(  // NOLINT(readability-function-cognitive-complexity)
+                                          remote_catalog_reference const& reference,
+                                          remote_server_channel_manager const& channel_manager, std::string& diagnostic,
+                                          std::shared_ptr<error::error_info>* failure) {
     diagnostic.clear();
     if (failure) failure->reset();
     bool name_reserved = false;
@@ -632,16 +632,16 @@ status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive
         std::scoped_lock lock{mutex_};
         if (state_ != state::available) {
             diagnostic = "remote catalog manager is not available";
-            return status::err_invalid_state;
+            return error_code::sql_execution_exception;
         }
         if (reference.remote_server_name == "local") {
             diagnostic = "remote server name 'local' is reserved";
-            return status::err_invalid_argument;
+            return error_code::sql_execution_exception;
         }
         if (!valid_remote_catalog_identifier(reference.catalog_name) ||
             !valid_remote_catalog_identifier(reference.remote_server_name)) {
             diagnostic = "invalid remote catalog or server name";
-            return status::err_invalid_argument;
+            return error_code::sql_execution_exception;
         }
         bool registered = creating_.count(reference.catalog_name) != 0;
         for (auto const& entry : *published_.entries) {
@@ -649,14 +649,14 @@ status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive
         }
         if (registered) {
             diagnostic = "remote catalog already exists: " + reference.catalog_name;
-            return status::err_invalid_argument;
+            return error_code::target_already_exists_exception;
         }
         // reserves the name so that concurrent create() of the same name fails without RPC
         creating_.emplace(reference.catalog_name);
         name_reserved = true;
     }
     auto started = std::chrono::steady_clock::now();
-    status st = status::ok;
+    error_code st = error_code::none;
     std::shared_ptr<remote_catalog_snapshot const> part{};
     remote_catalog_information info{};
     // released on any failure below, together with the unpublished declarations sharing it
@@ -665,36 +665,34 @@ status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive
         // fetch
         if (auto channel = channel_manager.find_channel(reference.remote_server_name); !channel) {
             diagnostic = "remote server is not configured: " + reference.remote_server_name;
-            st = status::err_unknown;
+            st = error_code::sql_execution_exception;
         } else if (!fetcher_) {
             diagnostic = "GetRemoteCatalog client is not implemented";
-            st = status::err_not_implemented;
+            st = error_code::sql_execution_exception;
         } else if (auto rc = fetcher_->fetch(reference, channel, std::chrono::system_clock::now() + fetch_timeout_,
                                              info, diagnostic, failure);
-                   rc != status::ok) {
+                   rc != error_code::none) {
             diagnostic = "remote catalog fetch failed (" + std::string{to_string_view(rc)} + "): " + diagnostic;
             st = rc;
             if (failure && !*failure) {
-                auto code = rc == status::err_unsupported ? error_code::unsupported_runtime_feature_exception
-                          : rc == status::err_invalid_state || rc == status::err_data_corruption
-                              ? error_code::internal_exception : error_code::sql_execution_exception;
-                auto message = rc == status::err_unsupported ? "[distributed-query] unsupported remote catalog definition"
-                             : rc == status::err_invalid_state || rc == status::err_data_corruption
-                                 ? "[distributed-query] invalid remote catalog definition"
-                                 : "[distributed-query] remote catalog retrieval failed";
-                *failure = create_error_info(code, message, st);
+                auto message = rc == error_code::unsupported_runtime_feature_exception
+                                   ? "[distributed-query] unsupported remote catalog definition"
+                               : rc == error_code::internal_exception
+                                   ? "[distributed-query] invalid remote catalog definition"
+                                   : "[distributed-query] remote catalog retrieval failed";
+                *failure = create_error_info(rc, message, status::err_unknown);
             }
         } else if (auto error = validate(info); !error.empty()) {
             // resolve: semantic validation
             diagnostic = "invalid remote catalog: " + error;
             LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
                          << " internal_code:INVALID_REMOTE_CATALOG reason:" << error;
-            st = status::err_invalid_state;
+            st = error_code::internal_exception;
             if (failure) {
                 *failure = create_error_info(error_code::internal_exception,
-                    "[distributed-query] invalid remote catalog definition", st);
+                    "[distributed-query] invalid remote catalog definition", status::err_invalid_state);
             }
-        } else if (auto reserved = reserve_function_ids(info, lease, diagnostic); reserved != status::ok) {
+        } else if (auto reserved = reserve_function_ids(info, lease, diagnostic); reserved != error_code::none) {
             // resolve: coordinator-side definition IDs
             st = reserved;
         } else {
@@ -703,22 +701,22 @@ status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive
         }
     } catch (std::exception const& e) {
         diagnostic = std::string{"remote catalog construction failed: "} + e.what();
-        st = status::err_unknown;
+        st = error_code::sql_execution_exception;
         part.reset();
     } catch (...) {
         diagnostic = "remote catalog construction threw an unknown exception";
-        st = status::err_unknown;
+        st = error_code::sql_execution_exception;
         part.reset();
     }
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
     std::scoped_lock lock{mutex_};
     creating_.erase(reference.catalog_name);
     name_reserved = false;
-    if (st == status::ok && state_ != state::available) {
+    if (st == error_code::none && state_ != state::available) {
         diagnostic = "remote catalog manager stopped during create";
-        st = status::err_invalid_state;
+        st = error_code::sql_execution_exception;
     }
-    if (st == status::ok) {
+    if (st == error_code::none) {
         try {
             auto entries = *published_.entries;
             auto parts = published_.parts;
@@ -727,12 +725,12 @@ status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive
             published_ = make_published(std::move(entries), std::move(parts));
         } catch (std::exception const& e) {
             diagnostic = std::string{"remote catalog publication failed: "} + e.what();
-            st = status::err_unknown;
+            st = error_code::sql_execution_exception;
         }
     }
-    if (st != status::ok) {
+    if (st != error_code::none) {
         LOG_LP(WARNING) << "create remote catalog failed catalog:" << reference.catalog_name
-                        << " server:" << reference.remote_server_name << " status:" << st
+                        << " server:" << reference.remote_server_name << " code:" << st
                         << " elapsed_ms:" << elapsed.count() << " reason:" << diagnostic;
         return st;
     }
@@ -741,31 +739,32 @@ status remote_catalog_manager::create(  // NOLINT(readability-function-cognitive
                  << " tables:" << info.tables.size() << " columns:" << info.columns.size()
                  << " indices:" << info.indices.size() << " functions:" << info.functions.size()
                  << " aggregate_functions:" << info.aggregate_functions.size() << " elapsed_ms:" << elapsed.count();
-    return status::ok;
+    return error_code::none;
 }
 
-status remote_catalog_manager::reserve_function_ids(remote_catalog_information const& info,
-                                                    std::shared_ptr<remote_function_id_lease>& lease,
-                                                    std::string& diagnostic) const {
+error_code remote_catalog_manager::reserve_function_ids(remote_catalog_information const& info,
+                                                        std::shared_ptr<remote_function_id_lease>& lease,
+                                                        std::string& diagnostic) const {
     if (info.functions.empty() && info.aggregate_functions.empty()) {
-        return status::ok;
+        return error_code::none;
     }
     auto registry = function_ids_.lock();
     if (!registry) {
         diagnostic = "remote function definition ID registry is not available";
-        return status::err_invalid_state;
+        return error_code::sql_execution_exception;
     }
-    if (auto rc = registry->reserve(info.functions.size(), info.aggregate_functions.size(), lease); rc != status::ok) {
+    if (auto rc = registry->reserve(info.functions.size(), info.aggregate_functions.size(), lease);
+        rc != error_code::none) {
         diagnostic = "cannot reserve remote function definition IDs (" + std::string{to_string_view(rc)} + ")";
-        return status::err_unknown;
+        return error_code::sql_execution_exception;
     }
-    return status::ok;
+    return error_code::none;
 }
 
-status remote_catalog_manager::drop(std::string_view catalog_name) {
+error_code remote_catalog_manager::drop(std::string_view catalog_name) {
     std::scoped_lock lock{mutex_};
     if (state_ != state::available) {
-        return status::err_invalid_state;
+        return error_code::sql_execution_exception;
     }
     auto const& current = *published_.entries;
     for (std::size_t i = 0; i < current.size(); ++i) {
@@ -779,9 +778,9 @@ status remote_catalog_manager::drop(std::string_view catalog_name) {
         // snapshots obtained earlier keep the dropped catalog alive until released
         published_ = make_published(std::move(entries), std::move(parts));
         LOG_LP(INFO) << "dropped remote catalog catalog:" << catalog_name;
-        return status::ok;
+        return error_code::none;
     }
-    return status::err_invalid_argument;
+    return error_code::target_not_found_exception;
 }
 
 std::shared_ptr<remote_catalog_manager::entry_list_type const> remote_catalog_manager::entries() const noexcept {
@@ -814,14 +813,14 @@ std::shared_ptr<remote_catalog_snapshot const> remote_catalog_manager::snapshot(
     return published_.snapshot;
 }
 
-status remote_catalog_manager::stop() noexcept {
+error_code remote_catalog_manager::stop() noexcept {
     std::scoped_lock lock{mutex_};
     if (state_ != state::uninitialized && state_ != state::available) {
-        return status::err_invalid_state;
+        return error_code::internal_exception;
     }
     state_ = state::stopped;
     published_ = {};
-    return status::ok;
+    return error_code::none;
 }
 
 } // namespace jogasaki::distributed_query

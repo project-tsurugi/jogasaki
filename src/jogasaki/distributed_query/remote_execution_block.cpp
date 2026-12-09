@@ -169,30 +169,30 @@ public:
         : block_(&block), compiled_info_(compiled_info), result_meta_(result_meta), result_order_(result_order),
           catalogs_(catalogs), remote_server_(remote_server), error_(&error) {}
 
-    void fail(status code, std::string message) const {
-        if (error_->code == status::ok) *error_ = {code, std::move(message)};
+    void fail(error_code code, std::string message) const {
+        if (error_->code == error_code::none) *error_ = {code, std::move(message)};
     }
 
-    [[nodiscard]] bool failed() const { return error_->code != status::ok; }
+    [[nodiscard]] bool failed() const { return error_->code != error_code::none; }
 
     [[nodiscard]] std::optional<std::uint64_t> definition_id(yugawara::storage::index const& index) const {
         if (catalogs_) {
             auto identity = catalogs_->remote_definition(index);
             if (!identity || identity->kind != remote_declaration_kind::index ||
                 (!remote_server_.empty() && identity->remote_server_name != remote_server_)) {
-                fail(status::err_compiler_error, "cannot map storage reference to remote identity");
+                fail(error_code::compile_exception, "cannot map storage reference to remote identity");
                 return std::nullopt;
             }
-            if (!identity->remote_definition_id) fail(status::err_invalid_argument, "missing storage definition identity");
+            if (!identity->remote_definition_id) fail(error_code::compile_exception, "missing storage definition identity");
             return identity->remote_definition_id;
         }
         // Standalone graph conversion may use a local worker declaration. A
         // coordinator sending to a server must use its retained remote snapshot.
         if (!remote_server_.empty()) {
-            fail(status::err_compiler_error, "cannot map storage reference without a catalog snapshot");
+            fail(error_code::compile_exception, "cannot map storage reference without a catalog snapshot");
             return {};
         }
-        if (!index.definition_id()) fail(status::err_invalid_argument, "missing storage definition identity");
+        if (!index.definition_id()) fail(error_code::compile_exception, "missing storage definition identity");
         return index.definition_id();
     }
 
@@ -210,7 +210,7 @@ public:
 
     [[nodiscard]] std::uint64_t define_variable(takatori::descriptor::variable const& variable) {
         if (std::find(variables_.begin(), variables_.end(), variable) != variables_.end()) {
-            fail(status::err_invalid_argument, "duplicate stream variable definition");
+            fail(error_code::compile_exception, "duplicate stream variable definition");
         }
         return variable_id(variable);
     }
@@ -218,7 +218,7 @@ public:
     [[nodiscard]] std::optional<std::uint64_t> referenced_variable(takatori::descriptor::variable const& variable) {
         auto it = std::find(variables_.begin(), variables_.end(), variable);
         if (it == variables_.end()) {
-            fail(status::err_invalid_argument, "unresolved stream variable reference");
+            fail(error_code::compile_exception, "unresolved stream variable reference");
             return {};
         }
         return static_cast<std::uint64_t>(it - variables_.begin());
@@ -226,7 +226,7 @@ public:
 
     [[nodiscard]] std::optional<std::uint64_t> expression_index(scalar::expression const& expression) {
         if (++expression_count_ > remote_scalar_expression_limit) {
-            fail(status::err_invalid_argument, "too many scalar expressions");
+            fail(error_code::compile_exception, "too many scalar expressions");
             return {};
         }
         remote_scalar_expression result{};
@@ -319,7 +319,7 @@ public:
         auto external = yugawara::binding::extract_if<yugawara::binding::external_relation_info>(offer.destination());
         auto external_relation_id = external ? static_cast<std::uint64_t>(external->relation_id()) : 0;
         if (external && external->columns().size() != offer.columns().size()) {
-            fail(status::err_invalid_argument, "external relation column count mismatch");
+            fail(error_code::compile_exception, "external relation column count mismatch");
             return false;
         }
         op.offer = remote_offer{external_relation_id, {}};
@@ -327,18 +327,18 @@ public:
         block_->result_schema.resize(offer.columns().size());
         std::vector<bool> assigned(offer.columns().size());
         if (result_meta_ && result_meta_->field_count() != offer.columns().size()) {
-            fail(status::err_invalid_argument, "result schema width mismatch");
+            fail(error_code::compile_exception, "result schema width mismatch");
             return false;
         }
         std::vector<takatori::descriptor::variable> destinations{};
         for (auto const& mapping : offer.columns()) {
             if (std::find(destinations.begin(), destinations.end(), mapping.destination()) != destinations.end()) {
-                fail(status::err_invalid_argument, "duplicate output column mapping");
+                fail(error_code::compile_exception, "duplicate output column mapping");
                 return false;
             }
             destinations.emplace_back(mapping.destination());
             if (result_order_ != nullptr && std::find(result_order_->begin(), result_order_->end(), mapping.destination()) == result_order_->end()) {
-                fail(status::err_invalid_argument, "unresolved output column order");
+                fail(error_code::compile_exception, "unresolved output column order");
                 return false;
             }
             auto column_id = result_order_ ? result_order_->index(mapping.destination()) : op.offer->columns.size();
@@ -347,18 +347,18 @@ public:
                 auto const& columns = external->columns();
                 auto it = std::find(columns.begin(), columns.end(), mapping.destination());
                 if (it == columns.end()) {
-                    fail(status::err_invalid_argument, "unresolved external output column");
+                    fail(error_code::compile_exception, "unresolved external output column");
                     return false;
                 }
                 auto position = static_cast<std::size_t>(it - columns.begin());
                 if (result_order_ && column_id != position) {
-                    fail(status::err_invalid_argument, "output column order mismatch");
+                    fail(error_code::compile_exception, "output column order mismatch");
                     return false;
                 }
                 column_id = position;
             }
             if (column_id >= assigned.size() || assigned[column_id]) {
-                fail(status::err_invalid_argument, "invalid or duplicate output column mapping");
+                fail(error_code::compile_exception, "invalid or duplicate output column mapping");
                 return false;
             }
             assigned[column_id] = true;
@@ -508,15 +508,15 @@ std::optional<remote_execution_block> create_remote_execution_block(relation::gr
                                                                     remote_execution_block_generation_error* error) {
     remote_execution_block_generation_error diagnostic{};
     if (error) *error = {};
-    auto failure = [&](status code, std::string message) -> std::optional<remote_execution_block> {
+    auto failure = [&](error_code code, std::string message) -> std::optional<remote_execution_block> {
         if (error) {
-            *error = diagnostic.code == status::ok
+            *error = diagnostic.code == error_code::none
                 ? remote_execution_block_generation_error{code, std::move(message)} : diagnostic;
         }
         return {};
     };
     if (!is_remote_process_execution_block_shape(graph)) {
-        return failure(status::err_unsupported, "unsupported remote process shape");
+        return failure(error_code::unsupported_compiler_feature_exception, "unsupported remote process shape");
     }
 
     try {
@@ -534,10 +534,12 @@ std::optional<remote_execution_block> create_remote_execution_block(relation::gr
                 std::nullopt,
             };
             if (!create_operator_payload(*current, op, context) || context.failed()) {
-                return failure(status::err_unsupported, "unsupported remote expression, type, or operator");
+                return failure(error_code::unsupported_compiler_feature_exception,
+                               "unsupported remote expression, type, or operator");
             }
             if (has_incomplete_source(op)) {
-                return failure(status::err_invalid_argument, "missing storage definition identity, column position, or type");
+                return failure(error_code::compile_exception,
+                               "missing storage definition identity, column position, or type");
             }
             block.operators.emplace_back(std::move(op));
             if (!terminal) {
@@ -549,11 +551,12 @@ std::optional<remote_execution_block> create_remote_execution_block(relation::gr
         block.result_value_id = block.values.back();
         bool unsupported{};
         if (auto message = validate_remote_scalar_expressions(block, &unsupported)) {
-            return failure(unsupported ? status::err_unsupported : status::err_invalid_argument, std::move(*message));
+            return failure(unsupported ? error_code::unsupported_compiler_feature_exception : error_code::compile_exception,
+                           std::move(*message));
         }
         return block;
     } catch (std::invalid_argument const& e) {
-        return failure(status::err_unsupported, e.what());
+        return failure(error_code::unsupported_compiler_feature_exception, e.what());
     }
 }
 

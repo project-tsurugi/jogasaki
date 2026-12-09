@@ -30,7 +30,7 @@
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
 #include <jogasaki/distributed_query/remote_function_id_registry.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 #include <jogasaki/error/error_info.h>
 
 namespace grpc {
@@ -76,8 +76,9 @@ public:
      * @param result receives the complete catalog on success
      * @param diagnostic receives the reason on failure
      * @param failure receives the error information of the failure if not null
+     * @return error_code::none on success, or the error code of the failure
      */
-    [[nodiscard]] virtual status fetch(
+    [[nodiscard]] virtual error_code fetch(
         remote_catalog_reference const& reference,
         std::shared_ptr<grpc::ChannelInterface> const& channel,
         std::chrono::system_clock::time_point deadline,
@@ -100,7 +101,7 @@ public:
     static constexpr std::chrono::milliseconds default_fetch_timeout{30000};
 
     /**
-     * @param fetcher the GetRemoteCatalog client; create() fails with err_not_implemented if absent
+     * @param fetcher the GetRemoteCatalog client; create() fails if absent
      * @param fetch_timeout the deadline given to each fetch
      * @param function_ids the coordinator-side definition ID registry owned by the caller (the database).
      * The manager only refers to it; create() of a catalog with function declarations fails if it is absent.
@@ -116,20 +117,25 @@ public:
     remote_catalog_manager(remote_catalog_manager&&) = delete;
     remote_catalog_manager& operator=(remote_catalog_manager&&) = delete;
 
-    status start();
+    error_code start();
 
-    status create(remote_catalog_reference const& reference, remote_server_channel_manager const& channel_manager);
+    error_code create(remote_catalog_reference const& reference, remote_server_channel_manager const& channel_manager);
 
     /**
      * @brief create() that also reports the reason of a failure.
+     * @return error_code::none, error_code::target_already_exists_exception if the catalog is published or being
+     * created, the error code of the fetch failure, or the code of another failure
      */
-    status create(
+    error_code create(
         remote_catalog_reference const& reference,
         remote_server_channel_manager const& channel_manager,
         std::string& diagnostic,
         std::shared_ptr<error::error_info>* failure = nullptr);
 
-    status drop(std::string_view catalog_name);
+    /**
+     * @return error_code::none, or error_code::target_not_found_exception if the catalog is not published
+     */
+    error_code drop(std::string_view catalog_name);
 
     [[nodiscard]] std::shared_ptr<entry_list_type const> entries() const noexcept;
 
@@ -142,7 +148,7 @@ public:
      */
     [[nodiscard]] std::shared_ptr<remote_catalog_snapshot const> snapshot() const noexcept;
 
-    status stop() noexcept;
+    error_code stop() noexcept;
 
 private:
     enum class state {
@@ -171,7 +177,7 @@ private:
         std::vector<remote_catalog_entry> entries,
         std::vector<std::shared_ptr<remote_catalog_snapshot const>> parts);
 
-    [[nodiscard]] status reserve_function_ids(
+    [[nodiscard]] error_code reserve_function_ids(
         remote_catalog_information const& info,
         std::shared_ptr<remote_function_id_lease>& lease,
         std::string& diagnostic) const;

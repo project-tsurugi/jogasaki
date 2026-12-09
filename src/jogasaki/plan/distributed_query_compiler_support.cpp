@@ -75,10 +75,12 @@ private:
     std::shared_ptr<distributed_query::process_locations const> locations_{};
 };
 
-status set_remote_generation_error(compiler_context& ctx, std::string const& message, status code) {
-    ctx.error_info(create_error_info(code == status::err_unsupported
-        ? error_code::unsupported_compiler_feature_exception : error_code::compile_exception, message, code));
-    return code;
+status set_remote_generation_error(compiler_context& ctx, std::string const& message, error_code code) {
+    // the compiler reports a status as well as the error code
+    auto st = code == error_code::unsupported_compiler_feature_exception ? status::err_unsupported
+                                                                         : status::err_compiler_error;
+    ctx.error_info(create_error_info(code, message, st));
+    return st;
 }
 
 status set_operation_location_error(compiler_context& ctx, std::string_view prefix, std::exception const& e) {

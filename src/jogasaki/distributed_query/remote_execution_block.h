@@ -22,7 +22,7 @@
 #include <vector>
 
 #include <takatori/relation/graph.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace yugawara { class compiled_info; }
 namespace jogasaki::meta { class record_meta; class variable_order; }
@@ -146,7 +146,7 @@ struct remote_execution_block {
 };
 
 struct remote_execution_block_generation_error {
-    status code{status::ok};
+    error_code code{error_code::none};
     std::string message{};
 };
 
@@ -156,7 +156,7 @@ struct remote_execution_block_generation_error {
  *     storage/column/range structure and the remote execution scalar expression subset.
  *     Result schema types are populated when compiled_info is supplied.
  *     Unsupported operators, expressions, and types are rejected.
- * @param error optional failure status and reason, reset to ok on success. No partial block is returned.
+ * @param error optional failure code and reason, reset to none on success. No partial block is returned.
  */
 [[nodiscard]] std::optional<remote_execution_block> create_remote_execution_block(
     takatori::relation::graph_type const& graph,

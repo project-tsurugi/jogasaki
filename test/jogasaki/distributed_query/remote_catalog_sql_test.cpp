@@ -97,7 +97,7 @@ public:
         response.set_sequence_number(0);
         std::string diagnostic{};
         if (distributed_query::remote_catalog_encoder{}.encode(catalog, *response.mutable_catalog_fragment(), diagnostic)
-                != status::ok) {
+                != error_code::none) {
             return {grpc::StatusCode::INTERNAL, diagnostic};
         }
         return writer->Write(response) ? grpc::Status::OK
@@ -281,8 +281,8 @@ TEST_F(remote_catalog_sql_test, catalog_recreation_does_not_revalidate_old_prepa
     ASSERT_EQ(status::ok, db_->prepare("SELECT C0 FROM worker_a.schema_a.T", prepared));
     auto manager = db_impl()->remote_catalogs_manager();
     auto original = manager->find_catalog("worker_a");
-    ASSERT_EQ(status::ok, manager->drop("worker_a"));
-    ASSERT_EQ(status::ok, manager->create({"worker_a", "worker_a"}, db_impl()->remote_server_channels()));
+    ASSERT_EQ(error_code::none, manager->drop("worker_a"));
+    ASSERT_EQ(error_code::none, manager->create({"worker_a", "worker_a"}, db_impl()->remote_server_channels()));
     EXPECT_NE(original, manager->find_catalog("worker_a"));
     std::unique_ptr<api::executable_statement> statement{};
     ASSERT_EQ(status::ok, db_->resolve(prepared, std::shared_ptr{api::create_parameter_set()}, statement));
@@ -299,7 +299,7 @@ TEST_F(remote_catalog_sql_test, unrelated_catalog_drop_does_not_invalidate_remot
     std::unique_ptr<api::executable_statement> local{};
     ASSERT_EQ(status::ok, db_->create_executable("SELECT C0 FROM worker_a.schema_a.T", remote));
     ASSERT_EQ(status::ok, db_->create_executable("SELECT C0 FROM LOCAL_T", local));
-    ASSERT_EQ(status::ok, db_impl()->remote_catalogs_manager()->drop("worker_b"));
+    ASSERT_EQ(error_code::none, db_impl()->remote_catalogs_manager()->drop("worker_b"));
     for (auto* statement : {remote.get(), local.get()}) {
         auto tx = utils::create_transaction(*db_, true, false);
         std::unique_ptr<api::result_set> results{};
@@ -339,7 +339,7 @@ TEST_F(remote_catalog_sql_test, drop_between_execution_admission_and_rpc_does_no
         }, false));
     EXPECT_EQ(0, a_.calls);
     EXPECT_EQ(0U, completions);
-    ASSERT_EQ(status::ok, db_impl()->remote_catalogs_manager()->drop("worker_a"));
+    ASSERT_EQ(error_code::none, db_impl()->remote_catalogs_manager()->drop("worker_a"));
     scheduler.wait_for_progress(context->job()->id());
     EXPECT_EQ(1, a_.calls);
     EXPECT_EQ(1U, completions);
@@ -364,7 +364,7 @@ TEST_F(remote_catalog_sql_test, accepted_execution_survives_drop_but_reexecution
     });
     ASSERT_EQ(std::future_status::ready, started.wait_for(std::chrono::seconds{10}));
     auto manager = db_impl()->remote_catalogs_manager();
-    ASSERT_EQ(status::ok, manager->drop("worker_a"));
+    ASSERT_EQ(error_code::none, manager->drop("worker_a"));
     EXPECT_FALSE(manager->find_catalog("worker_a"));
     resume.set_value();
     ASSERT_EQ(status::ok, completion.get());
@@ -433,7 +433,7 @@ TEST_F(remote_catalog_sql_test, request_factory_keeps_original_snapshot_after_dr
     ASSERT_EQ(2, original->catalogs().size());
     EXPECT_EQ(manager, before->remote_catalogs_manager());
     EXPECT_EQ(std::addressof(db_impl()->remote_server_channels()), before->remote_server_channels());
-    ASSERT_EQ(status::ok, manager->drop("worker_a"));
+    ASSERT_EQ(error_code::none, manager->drop("worker_a"));
     auto after = api::impl::create_request_context(*db_impl(), {}, {}, {}, {}, false);
     EXPECT_EQ(original, before->remote_catalogs());
     EXPECT_NE(original, after->remote_catalogs());

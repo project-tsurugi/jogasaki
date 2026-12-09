@@ -17,7 +17,7 @@
 
 namespace jogasaki::distributed_query {
 
-status execute_create_foreign_catalog(
+error_code execute_create_foreign_catalog(
     create_foreign_catalog_command const& command,
     remote_catalog_manager& catalogs,
     remote_server_channel_manager const& channels,
@@ -29,51 +29,50 @@ status execute_create_foreign_catalog(
     auto const& reference = command.reference;
     if (!catalogs.entries()) {
         diagnostic = "remote catalog manager is not available";
-        return status::err_invalid_state;
+        return error_code::sql_execution_exception;
     }
     if (reference.remote_server_name == "local") {
         diagnostic = "remote server name 'local' is reserved";
-        return status::err_invalid_argument;
+        return error_code::sql_execution_exception;
     }
     if (!valid_remote_catalog_identifier(reference.catalog_name) ||
         !valid_remote_catalog_identifier(reference.remote_server_name)) {
         diagnostic = "invalid remote catalog or server name";
-        return status::err_invalid_argument;
+        return error_code::sql_execution_exception;
     }
     if (!channels.find_channel(reference.remote_server_name)) {
         if (command.if_server_exists) {
-            return status::ok;
+            return error_code::none;
         }
         diagnostic = "remote server not found: " + reference.remote_server_name;
-        return status::err_not_found;
+        return error_code::target_not_found_exception;
     }
     if (catalogs.find_catalog(reference.catalog_name)) {
         if (command.if_catalog_not_exists) {
-            return status::ok;
+            return error_code::none;
         }
         diagnostic = "remote catalog already exists: " + reference.catalog_name;
-        return status::err_already_exists;
+        return error_code::target_already_exists_exception;
     }
     std::shared_ptr<error::error_info> local_failure{};
     auto* failure_out = failure ? failure : &local_failure;
-    auto st = catalogs.create(reference, channels, diagnostic, failure_out);
-    if (st == status::err_invalid_argument && !*failure_out) {
+    auto code = catalogs.create(reference, channels, diagnostic, failure_out);
+    if (code == error_code::target_already_exists_exception && !*failure_out) {
         // A reservation is not a published catalog: do not report a conditional success
         // while another fetch could still fail.
         if (!catalogs.find_catalog(reference.catalog_name)) {
             diagnostic = "remote catalog creation is in progress: " + reference.catalog_name;
-            return status::err_serialization_failure;
+            return error_code::cc_exception;
         }
         if (command.if_catalog_not_exists) {
             diagnostic.clear();
-            return status::ok;
+            return error_code::none;
         }
-        return status::err_already_exists;
     }
-    return st;
+    return code;
 }
 
-status execute_drop_foreign_catalog(
+error_code execute_drop_foreign_catalog(
     drop_foreign_catalog_command const& command,
     remote_catalog_manager& catalogs,
     std::string& diagnostic
@@ -81,20 +80,20 @@ status execute_drop_foreign_catalog(
     diagnostic.clear();
     if (!catalogs.entries()) {
         diagnostic = "remote catalog manager is not available";
-        return status::err_invalid_state;
+        return error_code::sql_execution_exception;
     }
-    auto st = catalogs.drop(command.catalog_name);
-    if (st == status::err_invalid_argument) {
+    auto code = catalogs.drop(command.catalog_name);
+    if (code == error_code::target_not_found_exception) {
         if (command.if_catalog_exists) {
-            return status::ok;
+            return error_code::none;
         }
         diagnostic = "remote catalog not found: " + command.catalog_name;
-        return status::err_not_found;
+        return code;
     }
-    if (st != status::ok) {
+    if (code != error_code::none) {
         diagnostic = "remote catalog manager is not available";
     }
-    return st;
+    return code;
 }
 
 }  // namespace jogasaki::distributed_query

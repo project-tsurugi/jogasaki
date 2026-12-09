@@ -29,7 +29,6 @@
 #include <yugawara/storage/table.h>
 
 #include <jogasaki/distributed_query/remote_server_configuration.h>
-#include <jogasaki/status.h>
 
 namespace jogasaki::distributed_query {
 

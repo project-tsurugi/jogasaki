@@ -313,10 +313,10 @@ TEST_F(operation_location_test, preserves_generation_failure_status_at_capture) 
     distributed_query::remote_catalog_snapshot missing{{}, {{table_.get(), "worker"}}};
     auto captured = distributed_query::capture_process_locations(plan_, query, &missing);
     EXPECT_FALSE(captured.locations);
-    EXPECT_EQ(status::err_compiler_error, captured.code);
+    EXPECT_EQ(error_code::compile_exception, captured.code);
     auto valid = distributed_query::capture_process_locations(plan_, query, catalogs_.get());
     EXPECT_TRUE(valid.error.empty()) << valid.error;
-    EXPECT_EQ(status::ok, valid.code);
+    EXPECT_EQ(error_code::none, valid.code);
 
 }
 

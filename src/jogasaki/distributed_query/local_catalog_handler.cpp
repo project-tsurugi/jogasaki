@@ -27,7 +27,7 @@
 #include <jogasaki/api/impl/database.h>
 #include <jogasaki/constants.h>
 #include <jogasaki/distributed_query/remote_catalog_encoder.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -59,8 +59,8 @@ dq::remote_catalog_result local_catalog_handler::operator()() {
     }
     ::tateyama::grpc::proto::RemoteCatalog message{};
     std::string diagnostic{};
-    if (auto rc = remote_catalog_encoder{}.encode(*catalog, message, diagnostic); rc != status::ok) {
-        auto kind = rc == status::err_unsupported ?
+    if (auto rc = remote_catalog_encoder{}.encode(*catalog, message, diagnostic); rc != error_code::none) {
+        auto kind = rc == error_code::unsupported_runtime_feature_exception ?
             dq::remote_catalog_error_kind::unsupported : dq::remote_catalog_error_kind::internal;
         return {false, {}, std::move(diagnostic), kind};
     }

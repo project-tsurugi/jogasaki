@@ -25,20 +25,20 @@
 
 #include <jogasaki/meta/record_meta.h>
 
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 inline constexpr std::size_t remote_message_limit = std::size_t{64} * 1024 * 1024;
 // The transport adapter sends this protobuf as one message. It never fragments records.
 class remote_record_stream_writer {
 public:
-    using sender = std::function<status(tateyama::grpc::proto::RemoteProcessResult const&)>;
+    using sender = std::function<error_code(tateyama::grpc::proto::RemoteProcessResult const&)>;
     explicit remote_record_stream_writer(sender send, std::size_t limit = remote_message_limit,
                                          std::function<bool()> cancelled = {});
-    status append(std::string_view record);
+    error_code append(std::string_view record);
     /** @brief send the current complete-record batch without closing the stream. */
-    status flush();
-    status finish();
+    error_code flush();
+    error_code finish();
 
 private:
     sender send_;
@@ -46,7 +46,7 @@ private:
     std::size_t limit_;
     std::size_t bytes_{};
     tateyama::grpc::proto::RemoteProcessResult batch_{};
-    status failed_{status::ok};
+    error_code failed_{error_code::none};
     bool finished_{};
 };
 // Validate the whole batch before delivering any of its records to downstream.
@@ -54,14 +54,14 @@ class remote_record_stream_reader {
 public:
     explicit remote_record_stream_reader(meta::record_meta const& meta, std::size_t limit = remote_message_limit)
         : meta_(std::addressof(meta)), limit_(limit) {}
-    status accept(std::string_view bytes, std::function<status(std::string_view)> const& receive);
+    error_code accept(std::string_view bytes, std::function<error_code(std::string_view)> const& receive);
     [[nodiscard]] std::string const& diagnostic() const noexcept { return diagnostic_; }
 
 private:
     meta::record_meta const* meta_;
     std::size_t limit_;
     std::uint64_t next_{};
-    status failed_{status::ok};
+    error_code failed_{error_code::none};
     std::string diagnostic_{};
 };
 } // namespace jogasaki::distributed_query

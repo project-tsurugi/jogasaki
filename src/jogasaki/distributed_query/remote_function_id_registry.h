@@ -22,7 +22,7 @@
 #include <set>
 #include <vector>
 
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -84,9 +84,9 @@ public:
 
     /**
      * @brief reserves IDs for all function declarations of one catalog at once.
-     * @return status::ok, or status::err_resource_limit_reached if an ID space is exhausted; nothing is reserved then
+     * @return error_code::none, or error_code::sql_limit_reached_exception if an ID space is exhausted; nothing is reserved then
      */
-    [[nodiscard]] status reserve(
+    [[nodiscard]] error_code reserve(
         std::size_t functions,
         std::size_t aggregate_functions,
         std::shared_ptr<remote_function_id_lease>& out);

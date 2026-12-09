@@ -22,7 +22,7 @@
 #include <tateyama/proto/distributed_query/remote_catalog.pb.h>
 
 #include <jogasaki/distributed_query/remote_catalog_information.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -38,13 +38,14 @@ constexpr std::size_t remote_catalog_max_message_size = std::size_t{64} * 1024U 
 class remote_catalog_decoder {
 public:
     /**
-     * @return status::ok,
-     * status::err_unsupported for an unknown oneof case or enum value, or a remote execution excluded type (BIT, INTERVAL),
-     * status::err_data_corruption for a missing oneof value or required message, an unspecified or duplicate enum
+     * @return error_code::none,
+     * error_code::unsupported_runtime_feature_exception for an unknown oneof case or enum value, or a remote execution
+     * excluded type (BIT, INTERVAL),
+     * error_code::internal_exception for a missing oneof value or required message, an unspecified or duplicate enum
      * value, an invalid type parameter, or an index out of range;
      * destination is unchanged on failure
      */
-    [[nodiscard]] status decode(
+    [[nodiscard]] error_code decode(
         ::tateyama::grpc::proto::RemoteCatalog const& source,
         remote_catalog_information& destination,
         std::string& diagnostic) const;
@@ -59,18 +60,17 @@ class remote_catalog_fragment_assembler {
 public:
     /**
      * @param response the next response; its elements are moved out
-     * @return status::ok,
-     * status::err_data_corruption for a sequence gap or an absent or empty fragment,
-     * status::err_resource_limit_reached for a response over the message limit,
-     * status::err_invalid_state after a failure
+     * @return error_code::none,
+     * error_code::internal_exception for a sequence gap or an absent or empty fragment, or after a failure,
+     * error_code::sql_execution_exception for a response over the message limit
      */
-    [[nodiscard]] status accept(::tateyama::grpc::proto::RemoteCatalogResponse& response, std::string& diagnostic);
+    [[nodiscard]] error_code accept(::tateyama::grpc::proto::RemoteCatalogResponse& response, std::string& diagnostic);
 
     /**
      * @brief decodes the catalog received so far; call only after the stream ended with OK.
      * @details The assembler is reset afterwards in any case.
      */
-    [[nodiscard]] status finish(remote_catalog_information& destination, std::string& diagnostic);
+    [[nodiscard]] error_code finish(remote_catalog_information& destination, std::string& diagnostic);
 
     void reset() noexcept;
 
@@ -83,7 +83,7 @@ private:
     std::size_t bytes_{};
     bool failed_{};
 
-    status fail(status rc, std::string message, std::string& diagnostic);
+    error_code fail(error_code rc, std::string message, std::string& diagnostic);
 };
 
 }  // namespace jogasaki::distributed_query

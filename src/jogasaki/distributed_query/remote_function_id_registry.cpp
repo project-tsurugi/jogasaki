@@ -70,12 +70,12 @@ bool remote_function_id_registry::allocate(id_space& space, std::size_t count,
     return true;
 }
 
-status remote_function_id_registry::reserve(std::size_t functions, std::size_t aggregate_functions,
-                                            std::shared_ptr<remote_function_id_lease>& out) {
+error_code remote_function_id_registry::reserve(std::size_t functions, std::size_t aggregate_functions,
+                                                std::shared_ptr<remote_function_id_lease>& out) {
     auto owner = weak_from_this();
     if (owner.expired()) {
         // a lease could not release its IDs without a shared owner
-        return status::err_invalid_state;
+        return error_code::internal_exception;
     }
     std::shared_ptr<remote_function_id_lease> lease{};
     {
@@ -84,7 +84,7 @@ status remote_function_id_registry::reserve(std::size_t functions, std::size_t a
         std::scoped_lock lock{mutex_};
         if (!allocate(functions_, functions, function_ids) ||
             !allocate(aggregate_functions_, aggregate_functions, aggregate_ids)) {
-            return status::err_resource_limit_reached;
+            return error_code::sql_limit_reached_exception;
         }
         try {
             functions_.reserved.insert(function_ids.begin(), function_ids.end());
@@ -103,7 +103,7 @@ status remote_function_id_registry::reserve(std::size_t functions, std::size_t a
     }
     // assigned outside the lock: a lease previously held by out may release into this registry
     out = std::move(lease);
-    return status::ok;
+    return error_code::none;
 }
 
 bool remote_function_id_registry::function_reserved(definition_id_type id) const {

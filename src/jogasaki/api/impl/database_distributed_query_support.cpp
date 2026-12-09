@@ -95,8 +95,8 @@ public:
             LOG_LP(ERROR) << "distributed query coordinator requires at least one remote server";
             return status::err_invalid_argument;
         }
-        if (auto st = remote_server_channels_->start(db.configuration()->distributed_query_remote_servers()); st != status::ok) {
-            return st;
+        if (remote_server_channels_->start(db.configuration()->distributed_query_remote_servers()) != error_code::none) {
+            return status::err_invalid_argument;
         }
 
         auto fetcher = std::make_shared<distributed_query::rpc_remote_catalog_fetcher>();
@@ -111,7 +111,10 @@ public:
             std::move(fetcher),
             distributed_query::remote_catalog_manager::default_fetch_timeout,
             remote_function_ids_);
-        return remote_catalogs_manager_->start();
+        if (remote_catalogs_manager_->start() != error_code::none) {
+            return status::err_unknown;
+        }
+        return status::ok;
     }
 
     void shutdown() override {

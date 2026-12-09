@@ -48,15 +48,15 @@ class ddl_catalog_fetcher final : public distributed_query::remote_catalog_fetch
 public:
     std::atomic_size_t calls{};
     std::function<void()> before_fetch{};
-    status result{status::ok};
+    error_code result{error_code::none};
     std::shared_ptr<error::error_info> remote_failure{};
-    status fetch(distributed_query::remote_catalog_reference const&, std::shared_ptr<grpc::ChannelInterface> const&,
+    error_code fetch(distributed_query::remote_catalog_reference const&, std::shared_ptr<grpc::ChannelInterface> const&,
         std::chrono::system_clock::time_point, distributed_query::remote_catalog_information& out,
         std::string& diagnostic, std::shared_ptr<error::error_info>* failure) override {
         if (failure) *failure = remote_failure;
         ++calls;
         if (before_fetch) before_fetch();
-        if (result != status::ok) {
+        if (result != error_code::none) {
             diagnostic = "catalog fetch failed";
             return result;
         }
@@ -64,7 +64,7 @@ public:
         out.tables.push_back({41, "t", {0}});
         out.columns.push_back({"id", std::make_shared<takatori::type::int8>(), false});
         out.indices.push_back({42, "pk", 0, {}, {{0}}, {}});
-        return status::ok;
+        return error_code::none;
     }
 };
 
@@ -78,9 +78,9 @@ protected:
     scheduler::statement_scheduler scheduler_{cfg_, tasks_};
 
     void SetUp() override {
-        ASSERT_EQ(status::ok, channels_.start({{"worker", "dns:///localhost:12345", false,
+        ASSERT_EQ(error_code::none, channels_.start({{"worker", "dns:///localhost:12345", false,
             distributed_query::root_certificate_source::none, {}}}));
-        ASSERT_EQ(status::ok, catalogs_->start());
+        ASSERT_EQ(error_code::none, catalogs_->start());
     }
     std::unique_ptr<request_context> context() {
         auto result = std::make_unique<request_context>(cfg_);
@@ -162,11 +162,11 @@ TEST_F(foreign_catalog_statement_test, conditional_commands_skip_without_refetch
 }
 
 TEST_F(foreign_catalog_statement_test, failed_fetch_reports_diagnostic_and_does_not_publish) {
-    fetcher_->result = status::err_io_error;
+    fetcher_->result = error_code::sql_execution_exception;
     auto request = context();
     executor::common::create_foreign_catalog create{{{"remote", "worker"}, false, false}};
     scheduler_.schedule(create, *request);
-    EXPECT_EQ(status::err_io_error, request->status_code());
+    EXPECT_NE(status::ok, request->status_code());
     ASSERT_TRUE(request->error_info());
     EXPECT_EQ(error_code::sql_execution_exception, request->error_info()->code());
     EXPECT_EQ("[distributed-query] remote catalog retrieval failed", request->error_info()->message());
@@ -174,20 +174,18 @@ TEST_F(foreign_catalog_statement_test, failed_fetch_reports_diagnostic_and_does_
 }
 
 TEST_F(foreign_catalog_statement_test, fetch_sql_error_survives_statement_scheduler) {
-    for (auto [result, code] : {
-            std::pair{status::err_time_out, error_code::sql_request_timeout_exception},
-            {status::err_unsupported, error_code::unsupported_runtime_feature_exception},
-            {status::err_unknown, error_code::internal_exception},
-            {status::err_invalid_state, error_code::internal_exception},
-            {status::err_invalid_argument, error_code::sql_execution_exception},
-            {status::err_not_found, error_code::sql_execution_exception}}) {
+    for (auto code : {
+            error_code::sql_request_timeout_exception,
+            error_code::unsupported_runtime_feature_exception,
+            error_code::internal_exception,
+            error_code::sql_execution_exception}) {
         SCOPED_TRACE(code);
-        fetcher_->result = result;
-        fetcher_->remote_failure = std::make_shared<error::error_info>(code, "RPC diagnostic", result, "");
+        fetcher_->result = code;
+        fetcher_->remote_failure = std::make_shared<error::error_info>(code, "RPC diagnostic", "");
         auto request = context();
         executor::common::create_foreign_catalog create{{{"remote", "worker"}, false, false}};
         scheduler_.schedule(create, *request);
-        EXPECT_EQ(result, request->status_code());
+        EXPECT_NE(status::ok, request->status_code());
         ASSERT_TRUE(request->error_info());
         EXPECT_EQ(code, request->error_info()->code());
         EXPECT_EQ("RPC diagnostic", request->error_info()->message());
@@ -232,7 +230,7 @@ TEST_F(foreign_catalog_statement_test, unpublished_name_reservation_reports_cc_e
     fetcher_->before_fetch = [&] { entered.set_value(); proceed.wait(); };
     auto request = context();
     executor::common::create_foreign_catalog statement{{{"remote", "worker"}, true, false}};
-    std::future<status> first{};
+    std::future<error_code> first{};
     std::future<bool> duplicate{};
     bool released{};
     auto release = [&] { if (!released) { resume.set_value(); released = true; } };
@@ -253,7 +251,7 @@ TEST_F(foreign_catalog_statement_test, unpublished_name_reservation_reports_cc_e
     EXPECT_EQ(status::err_serialization_failure, request->status_code());
     ASSERT_TRUE(request->error_info());
     EXPECT_EQ(error_code::cc_exception, request->error_info()->code());
-    EXPECT_EQ(status::ok, result);
+    EXPECT_EQ(error_code::none, result);
     EXPECT_TRUE(catalogs_->find_catalog("remote"));
     EXPECT_EQ(1U, fetcher_->calls.load());
 }

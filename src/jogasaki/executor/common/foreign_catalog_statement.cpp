@@ -40,20 +40,21 @@ static bool validate_catalog_auth(request_context& context) {
     return true;
 }
 
-static bool report_catalog_result(request_context& context, status result, std::string const& diagnostic) {
-    if (result == status::ok) {
+static bool report_catalog_result(request_context& context, error_code code, std::string const& diagnostic) {
+    if (code == error_code::none) {
         return true;
     }
-    auto code = error_code::sql_execution_exception;
-    if (result == status::err_already_exists) {
-        code = error_code::target_already_exists_exception;
-    } else if (result == status::err_not_found) {
-        code = error_code::target_not_found_exception;
-    } else if (result == status::err_serialization_failure) {
-        code = error_code::cc_exception;
+    // request_context reports a status as well as the error code
+    auto st = status::err_unknown;
+    if (code == error_code::target_already_exists_exception) {
+        st = status::err_already_exists;
+    } else if (code == error_code::target_not_found_exception) {
+        st = status::err_not_found;
+    } else if (code == error_code::cc_exception) {
+        st = status::err_serialization_failure;
     }
     set_error_context(context, code,
-        diagnostic.empty() ? "foreign catalog operation failed" : diagnostic, result);
+        diagnostic.empty() ? "foreign catalog operation failed" : diagnostic, st);
     return false;
 }
 
@@ -87,8 +88,9 @@ bool create_foreign_catalog::operator()(request_context& context) const {
     auto const& catalogs = context.remote_catalogs_manager();
     auto const* channels = context.remote_server_channels();
     if (!catalogs || !channels) {
-        return report_catalog_result(context, status::err_invalid_state,
-            "remote catalog manager or channels are not available");
+        set_error_context(context, error_code::sql_execution_exception,
+            "remote catalog manager or channels are not available", status::err_invalid_state);
+        return false;
     }
     std::string diagnostic{};
     std::shared_ptr<error::error_info> failure{};
@@ -98,7 +100,7 @@ bool create_foreign_catalog::operator()(request_context& context) const {
         if_server_exists_,
     };
     auto result = distributed_query::execute_create_foreign_catalog(command, *catalogs, *channels, diagnostic, &failure);
-    if (failure && result != status::ok) {
+    if (failure && result != error_code::none) {
         error::set_error_info(context, failure);
         return false;
     }
@@ -122,8 +124,9 @@ bool drop_foreign_catalog::operator()(request_context& context) const {
     if (!validate_catalog_auth(context)) return false;
     auto const& catalogs = context.remote_catalogs_manager();
     if (!catalogs) {
-        return report_catalog_result(context, status::err_invalid_state,
-            "remote catalog manager is not available");
+        set_error_context(context, error_code::sql_execution_exception,
+            "remote catalog manager is not available", status::err_invalid_state);
+        return false;
     }
     std::string diagnostic{};
     distributed_query::drop_foreign_catalog_command command{catalog_name_, if_catalog_exists_};

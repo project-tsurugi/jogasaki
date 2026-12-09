@@ -21,7 +21,7 @@
 
 #include <jogasaki/distributed_query/remote_catalog_information.h>
 #include <jogasaki/distributed_query/remote_catalog_manager.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -34,13 +34,11 @@ namespace jogasaki::distributed_query {
 class rpc_remote_catalog_fetcher : public remote_catalog_fetcher {
 public:
     /**
-     * @return status::ok, or the failure mapped from the gRPC status
-     * (err_time_out for DEADLINE_EXCEEDED, err_io_error for UNAVAILABLE or CANCELLED, err_unsupported for
-     * UNIMPLEMENTED, err_resource_limit_reached for RESOURCE_EXHAUSTED, err_invalid_argument for INVALID_ARGUMENT,
-     * err_not_found for NOT_FOUND, err_invalid_state for DATA_LOSS, err_unknown otherwise),
-     * or the status of a wire contract violation detected here
+     * @return error_code::none, or the error code of the failure, which is also set to failure if not null:
+     * the code mapped from the gRPC status by classify_remote_rpc_error(),
+     * or the code of a wire contract violation detected here
      */
-    [[nodiscard]] status fetch(
+    [[nodiscard]] error_code fetch(
         remote_catalog_reference const& reference,
         std::shared_ptr<grpc::ChannelInterface> const& channel,
         std::chrono::system_clock::time_point deadline,

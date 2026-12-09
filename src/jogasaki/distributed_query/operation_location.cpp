@@ -74,7 +74,7 @@ process_locations_result capture_process_locations(
         auto const& process = takatori::util::unsafe_downcast<takatori::plan::process>(step);
         auto ids = query.find(process);
         if (ids.empty()) {
-            return {{}, "no executable location for a compiled process", status::err_compiler_error};
+            return {{}, "no executable location for a compiled process", error_code::compile_exception};
         }
         // A location-independent process can also run locally. Prefer the coordinator
         // before requiring a unique remote location (including Phase-C0 relay processes).
@@ -83,17 +83,17 @@ process_locations_result capture_process_locations(
             continue;
         }
         if (ids.size() != 1) {
-            return {{}, "remote execution requires exactly one executable location per process", status::err_compiler_error};
+            return {{}, "remote execution requires exactly one executable location per process", error_code::compile_exception};
         }
         auto id = *ids.begin();
         std::string server{};
         try {
             server = query.location_name(id);
         } catch (std::out_of_range const&) {
-            return {{}, "unknown location ID " + std::to_string(id), status::err_compiler_error};
+            return {{}, "unknown location ID " + std::to_string(id), error_code::compile_exception};
         }
         if (server.empty()) {
-            return {{}, "remote location ID " + std::to_string(id) + " has no server name", status::err_compiler_error};
+            return {{}, "remote location ID " + std::to_string(id) + " has no server name", error_code::compile_exception};
         }
         if (++remotes > 1) {
             return {{}, "remote execution permits at most one remote execution block per SQL execution"};
@@ -112,7 +112,7 @@ process_locations_result capture_process_locations(
         }
         entity.emplace(&process, process_location{std::move(server), id});
     }
-    return {std::make_shared<process_locations const>(std::move(entity)), {}, status::ok};
+    return {std::make_shared<process_locations const>(std::move(entity)), {}, error_code::none};
 }
 
 }  // namespace jogasaki::distributed_query

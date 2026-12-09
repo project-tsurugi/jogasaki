@@ -100,12 +100,12 @@ classify_remote_rtx_start_failure(status result, bool stopping) noexcept {
     }
 }
 
-tateyama::grpc::distributed_query::remote_process_result remote_output_failure(status result) {
+tateyama::grpc::distributed_query::remote_process_result remote_output_failure(error_code code) {
     using kind = tateyama::grpc::distributed_query::remote_process_error_kind;
-    if (result == status::err_resource_limit_reached) {
+    if (code == error_code::sql_limit_reached_exception) {
         return {false, {}, "remote result exceeds 64 MiB", kind::resource_exhausted};
     }
-    if (result == status::request_canceled) {
+    if (code == error_code::request_canceled) {
         return {false, {}, "remote result sink was closed", kind::cancelled};
     }
     return {false, {}, "remote result encoding or sink failed", kind::internal};
@@ -212,7 +212,7 @@ public:
         if (records) {
             records_ = std::make_unique<remote_record_stream_writer>([records](auto const& batch) {
                 std::vector<std::string> rows{batch.record_list().begin(), batch.record_list().end()};
-                return records(rows) ? status::ok : status::request_canceled;
+                return records(rows) ? error_code::none : error_code::request_canceled;
             }, remote_message_limit, cancelled);
         }
     }
@@ -242,17 +242,17 @@ public:
     [[nodiscard]] bool failed() const noexcept { return failed_; }
     [[nodiscard]] bool internal_error() const noexcept { return internal_error_; }
     [[nodiscard]] dq::remote_process_result failure() const {
-        if (overflow_) return remote_output_failure(status::err_resource_limit_reached);
-        if (internal_error_) return remote_output_failure(status::err_unknown);
-        return remote_output_failure(failed_ ? status::request_canceled : status::err_unknown);
+        if (overflow_) return remote_output_failure(error_code::sql_limit_reached_exception);
+        if (internal_error_) return remote_output_failure(error_code::internal_exception);
+        return remote_output_failure(failed_ ? error_code::request_canceled : error_code::internal_exception);
     }
     std::string release() { return sink_ || records_ ? std::string{} : std::move(payload_); }
 
 private:
-    bool update_status(status result) {
-        overflow_ = overflow_ || result == status::err_resource_limit_reached;
-        failed_ = failed_ || result != status::ok;
-        return result == status::ok;
+    bool update_status(error_code code) {
+        overflow_ = overflow_ || code == error_code::sql_limit_reached_exception;
+        failed_ = failed_ || code != error_code::none;
+        return code == error_code::none;
     }
     bool write_impl(accessor::record_ref record) {
         auto row = encode_remote_record(record, meta_);

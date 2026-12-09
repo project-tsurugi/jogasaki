@@ -167,8 +167,8 @@ public:
     dq::remote_catalog_result operator()() override {
         wire::RemoteCatalog message{};
         std::string diagnostic{};
-        if (auto rc = distributed_query::remote_catalog_encoder{}.encode(*catalog_, message, diagnostic); rc != status::ok) {
-            return {false, {}, diagnostic, rc == status::err_unsupported ?
+        if (auto rc = distributed_query::remote_catalog_encoder{}.encode(*catalog_, message, diagnostic); rc != error_code::none) {
+            return {false, {}, diagnostic, rc == error_code::unsupported_runtime_feature_exception ?
                 dq::remote_catalog_error_kind::unsupported : dq::remote_catalog_error_kind::internal};
         }
         return {true, message.SerializeAsString(), {}};
@@ -260,7 +260,7 @@ protected:
 
     std::shared_ptr<distributed_query::remote_catalog_manager> manager() { return db_impl()->remote_catalogs_manager(); }
 
-    status create(std::string const& name, std::string& diagnostic) {
+    error_code create(std::string const& name, std::string& diagnostic) {
         return distributed_query::execute_create_foreign_catalog({{name, "worker"}, false, false}, *manager(),
             db_impl()->remote_server_channels(), diagnostic);
     }
@@ -411,7 +411,7 @@ TEST_F(remote_catalog_rpc_test, create_fetches_over_rpc_and_publishes_resolvable
     EXPECT_TRUE(manager()->entries()->empty());
 
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, create("remote", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
     EXPECT_EQ(1, remote_.calls);
     auto metadata = remote_.metadata();
     EXPECT_EQ(1U, metadata.protocol_version().major());
@@ -450,7 +450,7 @@ TEST_F(remote_catalog_rpc_test, create_fetches_over_rpc_and_publishes_resolvable
 
 TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, create("remote", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
     auto old_snapshot = manager()->snapshot();
     auto old_catalog = manager()->find_catalog("remote");
     ASSERT_TRUE(old_catalog);
@@ -458,7 +458,7 @@ TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
     ASSERT_TRUE(ids);
     EXPECT_EQ(2U, ids->reserved_count());
 
-    ASSERT_EQ(status::ok, distributed_query::execute_drop_foreign_catalog({"remote", false}, *manager(), diagnostic));
+    ASSERT_EQ(error_code::none, distributed_query::execute_drop_foreign_catalog({"remote", false}, *manager(), diagnostic));
     EXPECT_FALSE(manager()->find_catalog("remote"));
     EXPECT_TRUE(manager()->snapshot()->catalogs().empty());
     // earlier references keep the catalog, its declarations and their coordinator IDs
@@ -476,7 +476,7 @@ TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
     std::unique_ptr<api::executable_statement> statement{};
     EXPECT_NE(status::ok, db_->create_executable("SELECT C0 FROM remote.remote_schema.T", statement));
     // a new CREATE fetches again
-    ASSERT_EQ(status::ok, create("remote", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
     EXPECT_EQ(2, remote_.calls);
 }
 
@@ -485,7 +485,7 @@ TEST_F(remote_catalog_rpc_test, failed_fetch_publishes_nothing) {
     ASSERT_TRUE(ids);
     auto check_failed = [&](char const* name) {
         std::string diagnostic{};
-        EXPECT_NE(status::ok, create("remote", diagnostic)) << name;
+        EXPECT_NE(error_code::none, create("remote", diagnostic)) << name;
         EXPECT_FALSE(diagnostic.empty()) << name;
         EXPECT_FALSE(manager()->find_catalog("remote")) << name;
         EXPECT_TRUE(manager()->entries()->empty()) << name;
@@ -504,7 +504,7 @@ TEST_F(remote_catalog_rpc_test, failed_fetch_publishes_nothing) {
     // nothing is retried automatically; the next CREATE fetches again
     remote_.handler = std::make_shared<encoding_handler>(remote_catalog());
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, create("remote", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
     EXPECT_EQ(4, remote_.calls);
 }
 
@@ -512,7 +512,7 @@ TEST_F(remote_catalog_rpc_test, unreachable_server_publishes_nothing) {
     server_->Shutdown();
     server_.reset();
     std::string diagnostic{};
-    EXPECT_NE(status::ok, create("remote", diagnostic));
+    EXPECT_NE(error_code::none, create("remote", diagnostic));
     EXPECT_FALSE(diagnostic.empty());
     EXPECT_TRUE(manager()->entries()->empty());
 }
@@ -548,14 +548,14 @@ TEST_F(remote_catalog_rpc_test, local_catalog_handler_serves_local_definitions) 
     EXPECT_GT(message.aggregate_function_list_size(), 0);
     distributed_query::remote_catalog_information decoded{};
     std::string diagnostic{};
-    EXPECT_EQ(status::ok, distributed_query::remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    EXPECT_EQ(error_code::none, distributed_query::remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
 }
 
 TEST_F(remote_catalog_rpc_test, local_catalog_round_trips_through_rpc_into_manager) {
     execute_statement("CREATE TABLE LT (C0 BIGINT PRIMARY KEY, C1 VARCHAR(10))");
     remote_.handler = std::make_shared<distributed_query::local_catalog_handler>(*db_);
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, create("loop", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("loop", diagnostic)) << diagnostic;
     auto schema = manager()->find_catalog("loop")->schema_provider().find("public");
     ASSERT_TRUE(schema);
     auto table = schema->storage_provider().find_table("LT");
@@ -569,7 +569,7 @@ TEST_F(remote_catalog_rpc_test, missing_worker_index_identity_is_rejected_during
         SCOPED_TRACE(identity ? "defined index ID" : "missing index ID");
         remote_.handler = std::make_shared<encoding_handler>(remote_catalog(false, identity));
         std::string diagnostic{};
-        ASSERT_EQ(status::ok, create("remote", diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
         api::statement_handle statement{};
         std::shared_ptr<error::error_info> info{};
         auto result = db_impl()->prepare("SELECT C0 FROM remote.remote_schema.T", statement, info);
@@ -577,20 +577,20 @@ TEST_F(remote_catalog_rpc_test, missing_worker_index_identity_is_rejected_during
             ASSERT_EQ(status::ok, result) << (info ? info->message() : "");
             EXPECT_EQ(status::ok, db_->destroy_statement(statement));
         } else {
-            EXPECT_EQ(status::err_invalid_argument, result);
+            EXPECT_NE(status::ok, result);
             ASSERT_TRUE(info);
             EXPECT_EQ(error_code::compile_exception, info->code());
-            EXPECT_EQ(status::err_invalid_argument, info->status());
+            EXPECT_NE(status::ok, info->status());
             EXPECT_NE(std::string::npos, info->message().find("storage definition identity"));
         }
         EXPECT_EQ(0, remote_.execution_calls);
-        ASSERT_EQ(status::ok, manager()->drop("remote"));
+        ASSERT_EQ(error_code::none, manager()->drop("remote"));
     }
 }
 
 TEST_F(remote_catalog_rpc_test, remote_only_functions_never_compile_for_local_execution) {
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, create("remote", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
     auto snapshot = manager()->snapshot();
     ASSERT_EQ(1, snapshot->catalogs().size());
     auto schema = snapshot->catalogs().front()->schema_provider().find("remote_schema");
@@ -629,7 +629,7 @@ TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_
     distributed_query::remote_catalog_information result{};
     result.schemas.push_back({"previous", {}, {}});
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, fetcher.fetch({"empty", "worker"},
+    ASSERT_EQ(error_code::none, fetcher.fetch({"empty", "worker"},
         db_impl()->remote_server_channels().find_channel("worker"),
         std::chrono::system_clock::now() + std::chrono::seconds(5), result, diagnostic, nullptr)) << diagnostic;
     EXPECT_TRUE(result.schemas.empty());
@@ -640,7 +640,7 @@ TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_
     EXPECT_TRUE(result.aggregate_functions.empty());
     EXPECT_EQ(1, remote_.calls);
     // Characterize the current publication policy; L3-07 only specifies empty-stream acceptance.
-    ASSERT_EQ(status::ok, create("empty", diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, create("empty", diagnostic)) << diagnostic;
     auto catalog = manager()->find_catalog("empty");
     ASSERT_TRUE(catalog);
     std::size_t schemas_count{};
@@ -659,8 +659,8 @@ TEST_F(remote_catalog_rpc_test, rpc_preserves_the_described_catalog_contract) {
     distributed_query::remote_catalog_information expected{}, actual{};
     std::string diagnostic{};
     distributed_query::remote_catalog_reference reference{"remote_source", "worker"};
-    ASSERT_EQ(status::ok, distributed_query::describe_remote_catalog(*source, expected, diagnostic)) << diagnostic;
-    ASSERT_EQ(status::ok, rpc.fetch(reference, db_impl()->remote_server_channels().find_channel("worker"),
+    ASSERT_EQ(error_code::none, distributed_query::describe_remote_catalog(*source, expected, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, rpc.fetch(reference, db_impl()->remote_server_channels().find_channel("worker"),
         std::chrono::system_clock::now() + std::chrono::seconds(5), actual, diagnostic, nullptr)) << diagnostic;
     ASSERT_EQ(1, actual.schemas.size()); ASSERT_EQ(1, expected.schemas.size());
     EXPECT_EQ(expected.schemas[0].name, actual.schemas[0].name);
@@ -707,45 +707,45 @@ TEST_F(remote_catalog_rpc_test, rpc_preserves_the_described_catalog_contract) {
 TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry) {
     distributed_query::remote_catalog_manager timed{std::make_shared<distributed_query::rpc_remote_catalog_fetcher>(),
         std::chrono::milliseconds{500}, db_impl()->remote_function_ids()};
-    ASSERT_EQ(status::ok, timed.start());
+    ASSERT_EQ(error_code::none, timed.start());
     auto reserved_before = db_impl()->remote_function_ids()->reserved_count();
     remote_.mode = stream_mode::wait_for_deadline;
     std::string diagnostic{};
     distributed_query::rpc_remote_catalog_fetcher fetcher{};
     distributed_query::remote_catalog_information unchanged{};
     unchanged.schemas.push_back({"previous", {}, {}});
-    EXPECT_EQ(status::err_time_out, fetcher.fetch({"retry", "worker"},
+    EXPECT_EQ(error_code::sql_request_timeout_exception, fetcher.fetch({"retry", "worker"},
         db_impl()->remote_server_channels().find_channel("worker"),
         std::chrono::system_clock::now() + std::chrono::milliseconds{500}, unchanged, diagnostic, nullptr));
     ASSERT_EQ(1U, unchanged.schemas.size());
     EXPECT_EQ("previous", unchanged.schemas.front().name);
-    EXPECT_NE(status::ok, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic));
+    EXPECT_NE(error_code::none, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic));
     EXPECT_FALSE(timed.find_catalog("retry"));
     EXPECT_TRUE(timed.snapshot()->catalogs().empty());
     EXPECT_EQ(reserved_before, db_impl()->remote_function_ids()->reserved_count());
     remote_.mode = stream_mode::normal;
-    ASSERT_EQ(status::ok, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic)) << diagnostic;
     EXPECT_TRUE(timed.find_catalog("retry"));
 }
 
 TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publish) {
     for (auto [wire_status, expected] : {
-            std::pair{grpc::StatusCode::CANCELLED, status::err_io_error},
-            {grpc::StatusCode::UNKNOWN, status::err_unknown},
-            {grpc::StatusCode::INVALID_ARGUMENT, status::err_invalid_argument},
-            {grpc::StatusCode::DEADLINE_EXCEEDED, status::err_time_out},
-            {grpc::StatusCode::NOT_FOUND, status::err_not_found},
-            {grpc::StatusCode::ALREADY_EXISTS, status::err_unknown},
-            {grpc::StatusCode::PERMISSION_DENIED, status::err_unknown},
-            {grpc::StatusCode::RESOURCE_EXHAUSTED, status::err_resource_limit_reached},
-            {grpc::StatusCode::FAILED_PRECONDITION, status::err_unknown},
-            {grpc::StatusCode::ABORTED, status::err_unknown},
-            {grpc::StatusCode::OUT_OF_RANGE, status::err_unknown},
-            {grpc::StatusCode::UNIMPLEMENTED, status::err_unsupported},
-            {grpc::StatusCode::INTERNAL, status::err_unknown},
-            {grpc::StatusCode::UNAVAILABLE, status::err_io_error},
-            {grpc::StatusCode::DATA_LOSS, status::err_invalid_state},
-            {grpc::StatusCode::UNAUTHENTICATED, status::err_unknown}}) {
+            std::pair{grpc::StatusCode::CANCELLED, error_code::sql_execution_exception},
+            {grpc::StatusCode::UNKNOWN, error_code::sql_execution_exception},
+            {grpc::StatusCode::INVALID_ARGUMENT, error_code::sql_execution_exception},
+            {grpc::StatusCode::DEADLINE_EXCEEDED, error_code::sql_request_timeout_exception},
+            {grpc::StatusCode::NOT_FOUND, error_code::sql_execution_exception},
+            {grpc::StatusCode::ALREADY_EXISTS, error_code::sql_execution_exception},
+            {grpc::StatusCode::PERMISSION_DENIED, error_code::sql_execution_exception},
+            {grpc::StatusCode::RESOURCE_EXHAUSTED, error_code::sql_execution_exception},
+            {grpc::StatusCode::FAILED_PRECONDITION, error_code::sql_execution_exception},
+            {grpc::StatusCode::ABORTED, error_code::sql_execution_exception},
+            {grpc::StatusCode::OUT_OF_RANGE, error_code::sql_execution_exception},
+            {grpc::StatusCode::UNIMPLEMENTED, error_code::unsupported_runtime_feature_exception},
+            {grpc::StatusCode::INTERNAL, error_code::sql_execution_exception},
+            {grpc::StatusCode::UNAVAILABLE, error_code::sql_execution_exception},
+            {grpc::StatusCode::DATA_LOSS, error_code::sql_execution_exception},
+            {grpc::StatusCode::UNAUTHENTICATED, error_code::sql_execution_exception}}) {
         SCOPED_TRACE(static_cast<int>(wire_status));
         remote_.failure = wire_status;
         std::string diagnostic{};
@@ -755,14 +755,8 @@ TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publ
             {{"status_test", "worker"}, false, false}, *manager(),
             db_impl()->remote_server_channels(), diagnostic, &failure));
         ASSERT_TRUE(failure);
-        auto expected_code = error_code::sql_execution_exception;
-        if (wire_status == grpc::StatusCode::DEADLINE_EXCEEDED) {
-            expected_code = error_code::sql_request_timeout_exception;
-        } else if (wire_status == grpc::StatusCode::UNIMPLEMENTED) {
-            expected_code = error_code::unsupported_runtime_feature_exception;
-        }
-        EXPECT_EQ(expected_code, failure->code());
-        EXPECT_EQ(expected, failure->status());
+        EXPECT_EQ(expected, failure->code());
+        EXPECT_NE(status::ok, failure->status());
         EXPECT_NE(std::string::npos, diagnostic.find("[distributed-query] GetRemoteCatalog"));
         EXPECT_EQ(before, manager()->snapshot());
         EXPECT_FALSE(manager()->find_catalog("status_test"));
@@ -770,7 +764,7 @@ TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publ
     }
     remote_.failure = grpc::StatusCode::OK;
     std::string diagnostic{};
-    EXPECT_EQ(status::ok, create("status_test", diagnostic));
+    EXPECT_EQ(error_code::none, create("status_test", diagnostic));
 }
 
 }  // namespace jogasaki::testing

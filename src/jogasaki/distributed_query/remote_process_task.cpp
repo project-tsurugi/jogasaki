@@ -213,8 +213,8 @@ public:
             LOG_LP(INFO) << "distributed query job_id:" << (context()->job() ? std::to_string(context()->job()->id()) : "none")
                      << " execution_id:" << (state_->execution_id().empty() ? "none" : state_->execution_id().c_str())
                          << " server:" << server_ << " internal_code:REMOTE_TRANSPORT_EXCEPTION reason:" << e.what();
-            return fail(status::err_unknown, "[distributed-query] unexpected remote transport error",
-                        error_code::internal_exception);
+            return fail(create_error_info(error_code::internal_exception,
+                "[distributed-query] unexpected remote transport error", status::err_unknown));
         }
     }
     model::task_result execute() {
@@ -222,21 +222,23 @@ public:
             auto* channels = context()->remote_server_channels();
             auto channel = channels ? channels->find_channel(server_) : nullptr;
             if (!channel) {
-                return fail_local(status::err_not_found, "REMOTE_CHANNEL_NOT_FOUND",
-                                  "[distributed-query] remote server channel not found");
+                return fail_local(create_error_info(error_code::sql_execution_exception,
+                    "[distributed-query] remote server channel not found", status::err_not_found),
+                    "REMOTE_CHANNEL_NOT_FOUND");
             }
             auto job = context()->job()->id();
             try {
                 state_->start(std::move(channel), std::move(payload_), job, server_);
             } catch (std::exception const& e) {
-                return fail_local(status::err_resource_limit_reached, "REMOTE_TRANSPORT_START_FAILED",
-                                  "[distributed-query] failed to start remote process transport", e.what());
+                return fail_local(create_error_info(error_code::sql_execution_exception,
+                    "[distributed-query] failed to start remote process transport", status::err_resource_limit_reached),
+                    "REMOTE_TRANSPORT_START_FAILED", e.what());
             }
             started_ = true;
         }
         // Cancellation already observed by wait() must not become success even if the RPC finished OK.
         if (client_cancelled_.load(std::memory_order_acquire)) {
-            return fail(status::request_canceled, "remote process cancelled");
+            return cancelled();
         }
         if (auto payload = state_->take_result()) {
             if (auto result = write_result(*payload)) {
@@ -280,13 +282,15 @@ private:
                 writer_ = task_context_->downstream_writer(0);
             }
             if (!writer_) {
-                return fail_local(status::err_io_error, "REMOTE_DOWNSTREAM_FAILED",
-                                  "[distributed-query] remote downstream writer unavailable");
+                return fail_local(create_error_info(error_code::sql_execution_exception,
+                    "[distributed-query] remote downstream writer unavailable", status::err_io_error),
+                    "REMOTE_DOWNSTREAM_FAILED");
             }
             // A satisfied writer accepted the row. Drain the RPC to observe its final status.
             if (writer_->write(record.ref()) == executor::io::write_result::error) {
-                return fail_local(status::err_io_error, "REMOTE_DOWNSTREAM_FAILED",
-                                  "[distributed-query] remote downstream write failed");
+                return fail_local(create_error_info(error_code::sql_execution_exception,
+                    "[distributed-query] remote downstream write failed", status::err_io_error),
+                    "REMOTE_DOWNSTREAM_FAILED");
             }
         }
         return std::nullopt;
@@ -295,8 +299,8 @@ private:
         LOG_LP(INFO) << "distributed query job_id:" << (context()->job() ? std::to_string(context()->job()->id()) : "none")
                      << " execution_id:" << (state_->execution_id().empty() ? "none" : state_->execution_id().c_str())
                      << " server:" << server_ << " internal_code:INVALID_REMOTE_RESULT reason:" << reason;
-        return fail(status::err_invalid_state,
-                    "[distributed-query] failed to decode remote result record", error_code::internal_exception);
+        return fail(create_error_info(error_code::internal_exception,
+            "[distributed-query] failed to decode remote result record", status::err_invalid_state));
     }
     model::task_result complete_rpc() {
         if (state_->has_rpc_status()) {
@@ -316,16 +320,17 @@ private:
         switch (state_->failure()) {
             case local_failure::request_size:
                 diagnose("REMOTE_REQUEST_TOO_LARGE");
-                return fail(status::err_resource_limit_reached,
-                            "[distributed-query] remote request exceeds RPC message size limit");
+                return fail(create_error_info(error_code::sql_execution_exception,
+                    "[distributed-query] remote request exceeds RPC message size limit",
+                    status::err_resource_limit_reached));
             case local_failure::response_shape:
                 diagnose("INVALID_REMOTE_RESULT");
-                return fail(status::err_invalid_state,
-                            "[distributed-query] invalid remote response sequence or size", error_code::internal_exception);
+                return fail(create_error_info(error_code::internal_exception,
+                    "[distributed-query] invalid remote response sequence or size", status::err_invalid_state));
             case local_failure::exception:
                 diagnose("REMOTE_TRANSPORT_EXCEPTION");
-                return fail(status::err_unknown,
-                            "[distributed-query] unexpected remote transport error", error_code::internal_exception);
+                return fail(create_error_info(error_code::internal_exception,
+                    "[distributed-query] unexpected remote transport error", status::err_unknown));
             case local_failure::none:
                 break;
         }
@@ -350,14 +355,16 @@ private:
                 return finish();
             }
             if (protocol_error) {
-                return fail(status::err_invalid_state, "[distributed-query] remote SQL status code or message mismatch",
-                            error_code::sql_execution_exception);
+                return fail(create_error_info(error_code::sql_execution_exception,
+                    "[distributed-query] remote SQL status code or message mismatch", status::err_invalid_state));
             }
             if (state_->status().error_code() == grpc::StatusCode::CANCELLED &&
                 client_cancelled_.load(std::memory_order_acquire)) {
-                return fail(status::request_canceled, "remote process cancelled");
+                return cancelled();
             }
-            return fail(failure.result, remote_rpc_message("ExecuteRemoteProcess", failure), failure.code);
+            // remote_rpc_error carries no status; the request reports err_unknown as for a restored SQL error
+            return fail(create_error_info(failure.code, remote_rpc_message("ExecuteRemoteProcess", failure),
+                status::err_unknown));
         }
         return finish();
     }
@@ -412,25 +419,28 @@ private:
             }});
         return model::task_result::complete;
     }
-    model::task_result fail_local(status result, std::string_view diagnostic, std::string const& message,
+    model::task_result fail_local(std::shared_ptr<error::error_info> const& info, std::string_view diagnostic,
                                   std::string_view reason = {}) {
         LOG_LP(INFO) << "distributed query job_id:" << (context()->job() ? std::to_string(context()->job()->id()) : "none")
                      << " execution_id:" << (state_->execution_id().empty() ? "none" : state_->execution_id().c_str())
                      << " server:" << server_ << " internal_code:" << diagnostic
-                     << " status:" << result << " reason:" << reason;
-        return fail(result, message);
+                     << " code:" << info->code() << " reason:" << reason;
+        return fail(info);
     }
-    model::task_result fail(status status, const std::string& message,
-                            error_code code = error_code::sql_execution_exception) {
+    model::task_result fail(std::shared_ptr<error::error_info> const& info) {
         state_->cancel();
         if (auto existing = context()->error_info(); existing && *existing) {
             return finish();
         }
-        if (status == status::request_canceled) {
-            utils::cancel_request_impl(*context(), __FILE__, "remote process cancelled");
-        } else {
-            error::set_error_info(*context(), create_error_info(code, message, status));
+        error::set_error_info(*context(), info);
+        return finish();
+    }
+    model::task_result cancelled() {
+        state_->cancel();
+        if (auto existing = context()->error_info(); existing && *existing) {
+            return finish();
         }
+        utils::cancel_request_impl(*context(), __FILE__, "remote process cancelled");
         return finish();
     }
     std::string server_{};
@@ -446,11 +456,12 @@ private:
 };
 class failed_remote_process_task final : public executor::common::task {
 public:
-    failed_remote_process_task(request_context& context, executor::process::step& step, std::string message, error_code code, status result)
-        : executor::common::task(&context, &step), message_(std::move(message)), code_(code), result_(result) {}
+    failed_remote_process_task(request_context& context, executor::process::step& step,
+                               std::shared_ptr<error::error_info> info)
+        : executor::common::task(&context, &step), info_(std::move(info)) {}
     model::task_result operator()() override {
         if (auto existing = context()->error_info(); !existing || !*existing) {
-            error::set_error_info(*context(), create_error_info(code_, message_, result_));
+            error::set_error_info(*context(), info_);
         }
         executor::common::complete_dag_task(*context(), step()->id(), id());
         return model::task_result::complete;
@@ -460,9 +471,7 @@ public:
     }
 
 private:
-    std::string message_{};
-    error_code code_;
-    status result_;
+    std::shared_ptr<error::error_info> info_{};
 };
 } // namespace
 std::shared_ptr<model::task> make_remote_process_task(request_context& context, executor::process::step& step,
@@ -471,15 +480,15 @@ std::shared_ptr<model::task> make_remote_process_task(request_context& context, 
     if (!context.transaction() || !context.transaction()->option() ||
         !context.transaction()->option()->readonly()) {
         LOG_LP(INFO) << "distributed query job_id:" << (context.job() ? std::to_string(context.job()->id()) : "none") << " internal_code:RTX_REQUIRED";
-        return std::make_shared<failed_remote_process_task>(
-            context, step, "[distributed-query] execution requires an RTX",
-            error_code::restricted_operation_exception, status::err_illegal_operation);
+        return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
+            error_code::restricted_operation_exception, "[distributed-query] execution requires an RTX",
+            status::err_illegal_operation));
     }
     if (server.empty() || !context.remote_catalogs()) {
         LOG_LP(INFO) << "distributed query job_id:" << (context.job() ? std::to_string(context.job()->id()) : "none") << " internal_code:REMOTE_METADATA_MISSING";
-        return std::make_shared<failed_remote_process_task>(
-            context, step, "[distributed-query] required remote execution metadata is missing",
-            error_code::internal_exception, status::err_invalid_state);
+        return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
+            error_code::internal_exception, "[distributed-query] required remote execution metadata is missing",
+            status::err_invalid_state));
     }
     try {
         if (step.io_info()->output_count() != 1 || step.io_exchange_map()->output_count() != 1) {
@@ -490,32 +499,32 @@ std::shared_ptr<model::task> make_remote_process_task(request_context& context, 
             step.io_info()->output_at(0).meta().get(), &step.io_info()->output_at(0).column_order(),
             context.remote_catalogs().get(), server, &error);
         if (!block) {
-            if (error.code == status::err_unsupported) {
+            if (error.code == error_code::unsupported_compiler_feature_exception) {
                 LOG_LP(INFO) << "distributed query server:" << server
                              << " internal_code:UNSUPPORTED_REMOTE_PLAN reason:" << error.message;
-                return std::make_shared<failed_remote_process_task>(context, step,
-                    "[distributed-query] unsupported remote execution plan",
-                    error_code::unsupported_runtime_feature_exception, error.code);
+                return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
+                    error_code::unsupported_runtime_feature_exception,
+                    "[distributed-query] unsupported remote execution plan", status::err_unsupported));
             }
             LOG_LP(INFO) << "distributed query server:" << server
                          << " internal_code:REMOTE_IR_GENERATION_FAILED reason:" << error.message;
-            return std::make_shared<failed_remote_process_task>(context, step,
-                "[distributed-query] failed to generate remote execution plan", error_code::internal_exception,
-                error.code == status::err_compiler_error ? status::err_invalid_state : error.code);
+            return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
+                error_code::internal_exception, "[distributed-query] failed to generate remote execution plan",
+                status::err_invalid_state));
         }
         auto payload = serialize_remote_execution_block_proto(*block);
         return std::make_shared<remote_process_task>(context, step, info, std::move(server), std::move(payload));
     } catch (std::invalid_argument const& e) {
         LOG_LP(INFO) << "distributed query server:" << server
                      << " internal_code:UNSUPPORTED_REMOTE_PLAN reason:" << e.what();
-        return std::make_shared<failed_remote_process_task>(
-            context, step, "[distributed-query] unsupported remote execution plan",
-            error_code::unsupported_runtime_feature_exception, status::err_unsupported);
+        return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
+            error_code::unsupported_runtime_feature_exception, "[distributed-query] unsupported remote execution plan",
+            status::err_unsupported));
     } catch (std::exception const& e) {
         LOG_LP(INFO) << "distributed query internal_code:REMOTE_TRANSPORT_EXCEPTION reason:" << e.what();
-        return std::make_shared<failed_remote_process_task>(
-            context, step, "[distributed-query] unexpected remote transport error",
-            error_code::internal_exception, status::err_unknown);
+        return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
+            error_code::internal_exception, "[distributed-query] unexpected remote transport error",
+            status::err_unknown));
     }
 }
 } // namespace jogasaki::distributed_query

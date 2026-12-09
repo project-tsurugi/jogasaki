@@ -17,6 +17,7 @@
 
 #include <tateyama/grpc/distributed_query/service_adapter.h>
 
+#include <jogasaki/error_code.h>
 #include <jogasaki/status.h>
 
 namespace jogasaki::api { class database; }
@@ -27,9 +28,9 @@ namespace jogasaki::distributed_query {
 [[nodiscard]] tateyama::grpc::distributed_query::remote_process_error_kind
 classify_remote_rtx_start_failure(status result, bool stopping) noexcept;
 
-/** @brief Classify a failed output status consistently for write and finish. */
+/** @brief Classify a failed output consistently for write and finish. */
 [[nodiscard]] tateyama::grpc::distributed_query::remote_process_result
-remote_output_failure(status result);
+remote_output_failure(error_code code);
 
 /** @brief Apply the L3-05 close condition after the RTX guard has completed cleanup.
  * @details Preserve an existing execution failure; a successful execution requires an observed successful close.

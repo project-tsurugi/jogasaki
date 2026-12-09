@@ -43,97 +43,97 @@ remote_record_stream_writer::remote_record_stream_writer(sender send, std::size_
         throw std::invalid_argument("invalid record stream binding or limit");
     }
 }
-status remote_record_stream_writer::append(std::string_view record) {
-    if (failed_ != status::ok) {
+error_code remote_record_stream_writer::append(std::string_view record) {
+    if (failed_ != error_code::none) {
         return failed_;
     }
     if (finished_) {
-        return status::err_invalid_state;
+        return error_code::internal_exception;
     }
     if (cancelled_ && cancelled_()) {
-        return failed_ = status::request_canceled;
+        return failed_ = error_code::request_canceled;
     }
     if (record.size() > limit_) {
-        return failed_ = status::err_resource_limit_reached;
+        return failed_ = error_code::sql_limit_reached_exception;
     }
     auto size = 1 + varint_size(record.size()) + record.size();
     if (size + sequence_size(batch_.sequence_number()) > limit_) {
-        return failed_ = status::err_resource_limit_reached;
+        return failed_ = error_code::sql_limit_reached_exception;
     }
     if (bytes_ + size > limit_) {
-        if (auto st = flush(); st != status::ok) {
+        if (auto st = flush(); st != error_code::none) {
             return st;
         }
         if (bytes_ + size > limit_) {
-            return failed_ = status::err_resource_limit_reached;
+            return failed_ = error_code::sql_limit_reached_exception;
         }
     }
     batch_.add_record_list(record.data(), record.size());
     bytes_ += size;
-    return status::ok;
+    return error_code::none;
 }
-status remote_record_stream_writer::flush() {
-    if (failed_ != status::ok) return failed_;
-    if (finished_) return status::err_invalid_state;
+error_code remote_record_stream_writer::flush() {
+    if (failed_ != error_code::none) return failed_;
+    if (finished_) return error_code::internal_exception;
     if (batch_.record_list().empty()) {
-        return status::ok;
+        return error_code::none;
     }
     if (cancelled_ && cancelled_()) {
-        return failed_ = status::request_canceled;
+        return failed_ = error_code::request_canceled;
     }
-    if (auto st = send_(batch_); st != status::ok) {
+    if (auto st = send_(batch_); st != error_code::none) {
         return failed_ = st;
     }
     if (batch_.sequence_number() == std::numeric_limits<std::uint64_t>::max()) {
-        return failed_ = status::err_resource_limit_reached;
+        return failed_ = error_code::sql_limit_reached_exception;
     }
     batch_.set_sequence_number(batch_.sequence_number() + 1);
     batch_.clear_record_list();
     bytes_ = sequence_size(batch_.sequence_number());
-    return status::ok;
+    return error_code::none;
 }
-status remote_record_stream_writer::finish() {
-    if (failed_ != status::ok) {
+error_code remote_record_stream_writer::finish() {
+    if (failed_ != error_code::none) {
         return failed_;
     }
     if (finished_) {
-        return status::err_invalid_state;
+        return error_code::internal_exception;
     }
     if (cancelled_ && cancelled_()) {
-        return failed_ = status::request_canceled;
+        return failed_ = error_code::request_canceled;
     }
     auto st = flush();
     finished_ = true;
     return st;
 }
-status remote_record_stream_reader::accept(std::string_view bytes,
-                                           std::function<status(std::string_view)> const& receive) {
-    if (failed_ != status::ok) {
+error_code remote_record_stream_reader::accept(std::string_view bytes,
+                                               std::function<error_code(std::string_view)> const& receive) {
+    if (failed_ != error_code::none) {
         return failed_;
     }
     tateyama::grpc::proto::RemoteProcessResult batch{};
     if (bytes.size() > limit_ || bytes.size() > remote_message_limit) {
         diagnostic_ = "remote record batch exceeds message limit";
-        return failed_ = status::err_resource_limit_reached;
+        return failed_ = error_code::sql_limit_reached_exception;
     }
     if (!receive || !batch.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) ||
         batch.sequence_number() != next_) {
         diagnostic_ = "invalid remote record batch or sequence";
-        return failed_ = status::err_invalid_argument;
+        return failed_ = error_code::internal_exception;
     }
     auto meta = std::make_shared<meta::record_meta>(*meta_);
     data::small_record_store record{meta};
     for (auto const& row : batch.record_list()) {
         if (!decode_remote_record(row, *meta_, record.ref(), diagnostic_)) {
-            return failed_ = status::err_invalid_argument;
+            return failed_ = error_code::internal_exception;
         }
     }
     for (auto const& row : batch.record_list()) {
-        if (auto st = receive(row); st != status::ok) {
+        if (auto st = receive(row); st != error_code::none) {
             return failed_ = st;
         }
     }
     ++next_;
-    return status::ok;
+    return error_code::none;
 }
 } // namespace jogasaki::distributed_query

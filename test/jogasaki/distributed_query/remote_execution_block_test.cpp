@@ -439,32 +439,32 @@ TEST(remote_execution_block_test, distinguishes_generation_failures_without_publ
     distributed_query::remote_execution_block_generation_error error{};
     auto generate = [&] { return distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, nullptr, {}, &error); };
     ASSERT_TRUE(generate());
-    EXPECT_EQ(status::ok, error.code);
+    EXPECT_EQ(error_code::none, error.code);
     scan.row_slice() = relation::scan::row_slice_type{1, 25};
     EXPECT_FALSE(generate());
-    EXPECT_EQ(status::err_unsupported, error.code);
+    EXPECT_EQ(error_code::unsupported_compiler_feature_exception, error.code);
     scan.row_slice() = relation::scan::row_slice_type{};
     offer.columns().emplace_back(input, column);
     EXPECT_FALSE(generate());
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     offer.columns().pop_back();
     offer.columns().clear();
     offer.columns().emplace_back(bindings.stream_variable("undefined"), column);
     EXPECT_FALSE(generate());
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     EXPECT_NE(std::string::npos, error.message.find("unresolved stream variable"));
     offer.columns().clear();
     offer.columns().emplace_back(input, column);
     scan.columns().emplace_back(bindings(table->columns()[0]), input);
     EXPECT_FALSE(generate());
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     EXPECT_NE(std::string::npos, error.message.find("duplicate stream variable"));
     scan.columns().pop_back();
     meta::variable_order missing_order{};
     EXPECT_FALSE(distributed_query::create_remote_execution_block(graph, nullptr, nullptr, &missing_order, nullptr, {}, &error));
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     ASSERT_TRUE(generate());
-    EXPECT_EQ(status::ok, error.code);
+    EXPECT_EQ(error_code::none, error.code);
     EXPECT_TRUE(error.message.empty());
 }
 
@@ -481,7 +481,7 @@ TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {
     scan.output() >> offer.input();
     distributed_query::remote_execution_block_generation_error error{};
     EXPECT_FALSE(distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, nullptr, {}, &error));
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     index->definition_id(0);
     auto block = distributed_query::create_remote_execution_block(graph);
     ASSERT_TRUE(block);
@@ -490,7 +490,7 @@ TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {
     block->result_schema[0].type_payload = distributed_query::encode_remote_type(type::int8{});
     EXPECT_EQ(std::optional<std::uint64_t>{0}, block->operators[0].source->definition_id);
     EXPECT_FALSE(distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, nullptr, "worker", &error));
-    EXPECT_EQ(status::err_compiler_error, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     using identity = distributed_query::remote_declaration_identity;
     using kind = distributed_query::remote_declaration_kind;
     auto make_snapshot = [&](identity value) {
@@ -501,7 +501,7 @@ TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {
     ASSERT_TRUE(forwarded);
     auto checked = distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, &remote, "worker", &error);
     ASSERT_TRUE(checked);
-    EXPECT_EQ(status::ok, error.code);
+    EXPECT_EQ(error_code::none, error.code);
     EXPECT_EQ(std::optional<std::uint64_t>{5678}, forwarded->operators[0].source->definition_id);
     auto remote_zero = make_snapshot({"worker", kind::index, 0});
     auto zero = distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, &remote_zero, "worker");
@@ -509,10 +509,9 @@ TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {
     EXPECT_EQ(std::optional<std::uint64_t>{0}, zero->operators[0].source->definition_id);
     for (auto invalid : {identity{"other", kind::index, 5678}, identity{"worker", kind::table, 5678},
                          identity{"worker", kind::index, std::nullopt}}) {
-        auto expected = invalid.remote_definition_id ? status::err_compiler_error : status::err_invalid_argument;
         auto snapshot = make_snapshot(std::move(invalid));
         EXPECT_FALSE(distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, &snapshot, "worker", &error));
-        EXPECT_EQ(expected, error.code);
+        EXPECT_EQ(error_code::compile_exception, error.code);
     }
     distributed_query::remote_catalog_snapshot missing_identity{};
     EXPECT_FALSE(distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, &missing_identity, "worker"));
@@ -950,10 +949,10 @@ TEST(remote_execution_block_test, rejects_scalar_overflow_and_invalid_literals_b
     EXPECT_FALSE(distributed_query::validate_remote_scalar_expressions(*valid));
     distributed_query::remote_execution_block_generation_error error{};
     EXPECT_FALSE(generate(513, {}, &error));
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
     EXPECT_TRUE(generate(1, "ab"));
     EXPECT_FALSE(generate(1, "abc", &error));
-    EXPECT_EQ(status::err_invalid_argument, error.code);
+    EXPECT_EQ(error_code::compile_exception, error.code);
 }
 
 TEST(remote_execution_block_test, direct_builder_preserves_scalar_failure_classification) {

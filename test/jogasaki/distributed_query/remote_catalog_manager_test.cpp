@@ -54,10 +54,10 @@ using namespace distributed_query;
 class test_catalog_fetcher final : public remote_catalog_fetcher {
 public:
     std::atomic_size_t calls{};
-    status result{status::ok};
+    error_code result{error_code::none};
     remote_catalog_information info{};
     std::function<void()> before_fetch{};
-    status fetch(remote_catalog_reference const&, std::shared_ptr<grpc::ChannelInterface> const&,
+    error_code fetch(remote_catalog_reference const&, std::shared_ptr<grpc::ChannelInterface> const&,
         std::chrono::system_clock::time_point deadline, remote_catalog_information& out, std::string&, std::shared_ptr<error::error_info>*) override {
         ++calls;
         EXPECT_GT(deadline, std::chrono::system_clock::now());
@@ -90,13 +90,13 @@ protected:
     remote_server_channel_manager channels{};
     std::string diagnostic{};
     void SetUp() override {
-        ASSERT_EQ(status::ok, channels.start({{"worker", "dns:///localhost:12345", false,
+        ASSERT_EQ(error_code::none, channels.start({{"worker", "dns:///localhost:12345", false,
             root_certificate_source::none, {}}}));
         fetcher->info.schemas.push_back({"public", {0}, {0}});
         fetcher->info.tables.push_back({41, "t", {0}});
         fetcher->info.columns.push_back({"id", std::make_shared<takatori::type::int8>(), false});
         fetcher->info.indices.push_back({42, "pk", 0, {}, {{0}}, {}});
-        ASSERT_EQ(status::ok, manager.start());
+        ASSERT_EQ(error_code::none, manager.start());
     }
 };
 TEST_F(remote_catalog_manager_test, start_is_empty_without_fetch) {
@@ -105,20 +105,20 @@ TEST_F(remote_catalog_manager_test, start_is_empty_without_fetch) {
     EXPECT_EQ(0, fetcher->calls);
 }
 TEST_F(remote_catalog_manager_test, create_publishes_only_complete_catalog_and_drop_keeps_old_snapshot) {
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels, diagnostic));
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic));
     auto old = manager.snapshot();
     auto catalog = manager.find_catalog("remote");
     ASSERT_TRUE(catalog);
     EXPECT_EQ(1, old->catalogs().size());
-    EXPECT_EQ(status::ok, manager.drop("remote"));
+    EXPECT_EQ(error_code::none, manager.drop("remote"));
     EXPECT_FALSE(manager.find_catalog("remote"));
     EXPECT_TRUE(manager.snapshot()->catalogs().empty());
     EXPECT_EQ(catalog, old->catalogs().front());
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels));
     EXPECT_NE(catalog.get(), manager.find_catalog("remote").get());
 }
 TEST_F(remote_catalog_manager_test, remote_definition_ids_are_kept_separate_from_transfer_indices) {
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels));
     auto snapshot = manager.snapshot();
     auto schema = manager.find_catalog("remote")->schema_provider().find("public");
     ASSERT_TRUE(schema);
@@ -133,28 +133,28 @@ TEST_F(remote_catalog_manager_test, remote_definition_ids_are_kept_separate_from
     EXPECT_EQ("worker", table_id->remote_server_name);
 }
 TEST_F(remote_catalog_manager_test, stopped_instance_cannot_restart_but_new_instance_starts_empty) {
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels));
-    ASSERT_EQ(status::ok, manager.stop());
-    EXPECT_EQ(status::err_invalid_state, manager.start());
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.stop());
+    EXPECT_EQ(error_code::internal_exception, manager.start());
     remote_catalog_manager restarted{fetcher};
-    EXPECT_EQ(status::ok, restarted.start());
+    EXPECT_EQ(error_code::none, restarted.start());
     ASSERT_TRUE(restarted.entries());
     EXPECT_TRUE(restarted.entries()->empty());
     EXPECT_EQ(1, fetcher->calls);
 }
 
 TEST_F(remote_catalog_manager_test, failed_fetch_preserves_published_view) {
-    ASSERT_EQ(status::ok, manager.create({"first", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"first", "worker"}, channels));
     auto before = manager.snapshot();
-    fetcher->result = status::err_io_error;
-    EXPECT_NE(status::ok, manager.create({"second", "worker"}, channels, diagnostic));
+    fetcher->result = error_code::sql_execution_exception;
+    EXPECT_NE(error_code::none, manager.create({"second", "worker"}, channels, diagnostic));
     EXPECT_EQ(before, manager.snapshot());
     EXPECT_FALSE(manager.find_catalog("second"));
     EXPECT_FALSE(diagnostic.empty());
 }
 TEST_F(remote_catalog_manager_test, malformed_references_do_not_publish) {
     fetcher->info.tables.front().columns = {99};
-    EXPECT_NE(status::ok, manager.create({"bad", "worker"}, channels, diagnostic));
+    EXPECT_NE(error_code::none, manager.create({"bad", "worker"}, channels, diagnostic));
     EXPECT_TRUE(manager.entries()->empty());
     EXPECT_FALSE(diagnostic.empty());
 }
@@ -176,7 +176,7 @@ void add_functions(remote_catalog_information& info) {
 
 TEST_F(remote_catalog_manager_test, functions_are_restored_with_coordinator_ids_and_remote_identity) {
     add_functions(fetcher->info);
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
     auto snapshot = manager.snapshot();
     auto schema = manager.find_catalog("remote")->schema_provider().find("public");
     ASSERT_TRUE(schema);
@@ -208,14 +208,14 @@ TEST_F(remote_catalog_manager_test, functions_are_restored_with_coordinator_ids_
 
 TEST_F(remote_catalog_manager_test, function_ids_stay_reserved_until_last_reference_is_released) {
     add_functions(fetcher->info);
-    ASSERT_EQ(status::ok, manager.create({"first", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"first", "worker"}, channels));
     auto old = manager.snapshot();
     auto function = first_function(manager.find_catalog("first")->schema_provider().find("public")->function_provider());
     ASSERT_TRUE(function);
     auto id = function->definition_id();
-    ASSERT_EQ(status::ok, manager.drop("first"));
+    ASSERT_EQ(error_code::none, manager.drop("first"));
     // still referenced: a new catalog must not take the ID
-    ASSERT_EQ(status::ok, manager.create({"second", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"second", "worker"}, channels));
     auto other = first_function(manager.find_catalog("second")->schema_provider().find("public")->function_provider());
     ASSERT_TRUE(other);
     EXPECT_NE(id, other->definition_id());
@@ -225,7 +225,7 @@ TEST_F(remote_catalog_manager_test, function_ids_stay_reserved_until_last_refere
     function.reset();
     EXPECT_FALSE(ids->function_reserved(id));
     // released IDs may be reused by a later create
-    ASSERT_EQ(status::ok, manager.create({"third", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"third", "worker"}, channels));
     auto reused = first_function(manager.find_catalog("third")->schema_provider().find("public")->function_provider());
     ASSERT_TRUE(reused);
     EXPECT_EQ(id, reused->definition_id());
@@ -233,8 +233,8 @@ TEST_F(remote_catalog_manager_test, function_ids_stay_reserved_until_last_refere
 
 TEST_F(remote_catalog_manager_test, unpublished_create_releases_function_ids) {
     add_functions(fetcher->info);
-    fetcher->before_fetch = [&] { EXPECT_EQ(status::ok, manager.stop()); };
-    EXPECT_EQ(status::err_invalid_state, manager.create({"remote", "worker"}, channels));
+    fetcher->before_fetch = [&] { EXPECT_EQ(error_code::none, manager.stop()); };
+    EXPECT_EQ(error_code::sql_execution_exception, manager.create({"remote", "worker"}, channels));
     EXPECT_EQ(0, ids->reserved_count());
 }
 
@@ -260,7 +260,7 @@ TEST_F(remote_catalog_manager_test, invalid_function_declarations_reject_whole_c
     edit([](auto& i) { i.functions.push_back(i.functions[0]); i.schemas[0].functions.push_back(1); });
     for (auto const& info : invalid) {
         fetcher->info = info;
-        EXPECT_NE(status::ok, manager.create({"bad", "worker"}, channels, diagnostic));
+        EXPECT_NE(error_code::none, manager.create({"bad", "worker"}, channels, diagnostic));
         EXPECT_TRUE(manager.entries()->empty());
         EXPECT_FALSE(diagnostic.empty());
         EXPECT_EQ(0, ids->reserved_count());
@@ -272,7 +272,7 @@ TEST_F(remote_catalog_manager_test, table_valued_function_keeps_table_return_typ
     auto& function = fetcher->info.functions[0];
     function.features = {yugawara::function::function_feature::table_valued_function};
     function.return_type = table_type({"a", "b"});
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
     auto restored = first_function(manager.find_catalog("remote")->schema_provider().find("public")->function_provider());
     ASSERT_TRUE(restored);
     EXPECT_TRUE(restored->features().contains(yugawara::function::function_feature::table_valued_function));
@@ -281,10 +281,10 @@ TEST_F(remote_catalog_manager_test, table_valued_function_keeps_table_return_typ
 
 TEST_F(remote_catalog_manager_test, functions_require_registry_but_tables_do_not) {
     remote_catalog_manager without_registry{fetcher};
-    ASSERT_EQ(status::ok, without_registry.start());
-    ASSERT_EQ(status::ok, without_registry.create({"tables", "worker"}, channels));
+    ASSERT_EQ(error_code::none, without_registry.start());
+    ASSERT_EQ(error_code::none, without_registry.create({"tables", "worker"}, channels));
     add_functions(fetcher->info);
-    EXPECT_EQ(status::err_invalid_state, without_registry.create({"functions", "worker"}, channels, diagnostic));
+    EXPECT_EQ(error_code::sql_execution_exception, without_registry.create({"functions", "worker"}, channels, diagnostic));
     EXPECT_FALSE(without_registry.find_catalog("functions"));
 }
 
@@ -300,14 +300,14 @@ TEST_F(remote_catalog_manager_test, described_catalog_functions_round_trip_with_
         std::make_shared<yugawara::storage::configurable_provider>(), {}, functions, aggregates});
     yugawara::schema::catalog source{"source", std::nullopt, schemas};
     remote_catalog_information described{};
-    ASSERT_EQ(status::ok, describe_remote_catalog(source, described, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, describe_remote_catalog(source, described, diagnostic)) << diagnostic;
     ASSERT_EQ(1, described.functions.size());
     ASSERT_EQ(1, described.aggregate_functions.size());
     EXPECT_EQ(77, described.functions[0].remote_definition_id);
     EXPECT_EQ(78, described.aggregate_functions[0].remote_definition_id);
     EXPECT_FALSE(described.aggregate_functions[0].incremental);
     fetcher->info = described;
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
     auto restored = first_function(manager.find_catalog("remote")->schema_provider().find("public")->function_provider());
     ASSERT_TRUE(restored);
     EXPECT_NE(77, restored->definition_id());
@@ -321,11 +321,11 @@ TEST(remote_function_id_registry_test, id_spaces_are_separate_and_skip_local_ids
     ids->exclude_function(100);
     ids->exclude_function(102);
     std::shared_ptr<remote_function_id_lease> lease{};
-    ASSERT_EQ(status::ok, ids->reserve(2, 1, lease));
+    ASSERT_EQ(error_code::none, ids->reserve(2, 1, lease));
     EXPECT_EQ((std::vector<remote_function_id_lease::definition_id_type>{101, 103}), lease->functions());
     EXPECT_EQ((std::vector<remote_function_id_lease::definition_id_type>{100}), lease->aggregate_functions());
     std::shared_ptr<remote_function_id_lease> second{};
-    ASSERT_EQ(status::ok, ids->reserve(1, 0, second));
+    ASSERT_EQ(error_code::none, ids->reserve(1, 0, second));
     EXPECT_EQ(104, second->functions().front());
     lease.reset();
     EXPECT_FALSE(ids->function_reserved(101));
@@ -335,27 +335,27 @@ TEST(remote_function_id_registry_test, id_spaces_are_separate_and_skip_local_ids
 TEST(remote_function_id_registry_test, never_uses_zero_and_requires_shared_owner) {
     auto ids = std::make_shared<remote_function_id_registry>(0);
     std::shared_ptr<remote_function_id_lease> lease{};
-    ASSERT_EQ(status::ok, ids->reserve(1, 1, lease));
+    ASSERT_EQ(error_code::none, ids->reserve(1, 1, lease));
     EXPECT_NE(0, lease->functions().front());
     EXPECT_NE(0, lease->aggregate_functions().front());
     remote_function_id_registry unowned{};
     std::shared_ptr<remote_function_id_lease> orphan{};
-    EXPECT_EQ(status::err_invalid_state, unowned.reserve(1, 0, orphan));
+    EXPECT_EQ(error_code::internal_exception, unowned.reserve(1, 0, orphan));
     EXPECT_EQ(0, unowned.reserved_count());
 }
 
 TEST(remote_function_id_registry_test, lease_outliving_registry_is_harmless) {
     auto ids = std::make_shared<remote_function_id_registry>();
     std::shared_ptr<remote_function_id_lease> lease{};
-    ASSERT_EQ(status::ok, ids->reserve(1, 0, lease));
+    ASSERT_EQ(error_code::none, ids->reserve(1, 0, lease));
     ids.reset();
     lease.reset();
 }
 TEST_F(remote_catalog_manager_test, missing_server_and_duplicate_name_do_not_fetch) {
-    EXPECT_NE(status::ok, manager.create({"bad", "missing"}, channels));
+    EXPECT_NE(error_code::none, manager.create({"bad", "missing"}, channels));
     EXPECT_EQ(0, fetcher->calls);
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels));
-    EXPECT_NE(status::ok, manager.create({"remote", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels));
+    EXPECT_NE(error_code::none, manager.create({"remote", "worker"}, channels));
     EXPECT_EQ(1, fetcher->calls);
 }
 TEST_F(remote_catalog_manager_test, stop_during_fetch_never_publishes) {
@@ -365,34 +365,34 @@ TEST_F(remote_catalog_manager_test, stop_during_fetch_never_publishes) {
     auto create = std::async(std::launch::async, [&] { return manager.create({"remote", "worker"}, channels); });
     auto entry = entered.get_future().wait_for(std::chrono::seconds(5));
     EXPECT_EQ(std::future_status::ready, entry);
-    EXPECT_EQ(status::ok, manager.stop());
+    EXPECT_EQ(error_code::none, manager.stop());
     resume.set_value();
-    EXPECT_EQ(status::err_invalid_state, create.get());
+    EXPECT_EQ(error_code::sql_execution_exception, create.get());
     EXPECT_FALSE(manager.entries());
     EXPECT_FALSE(manager.snapshot());
 }
 TEST_F(remote_catalog_manager_test, conditional_commands_skip_only_existing_objects) {
     create_foreign_catalog_command create{{"remote", "worker"}, true, false};
-    EXPECT_EQ(status::ok, execute_create_foreign_catalog(create, manager, channels, diagnostic));
-    EXPECT_EQ(status::ok, execute_create_foreign_catalog(create, manager, channels, diagnostic));
+    EXPECT_EQ(error_code::none, execute_create_foreign_catalog(create, manager, channels, diagnostic));
+    EXPECT_EQ(error_code::none, execute_create_foreign_catalog(create, manager, channels, diagnostic));
     EXPECT_EQ(1, fetcher->calls);
-    EXPECT_EQ(status::ok, execute_drop_foreign_catalog({"remote", true}, manager, diagnostic));
-    EXPECT_EQ(status::ok, execute_drop_foreign_catalog({"remote", true}, manager, diagnostic));
-    EXPECT_EQ(status::err_not_found, execute_drop_foreign_catalog({"remote", false}, manager, diagnostic));
-    EXPECT_EQ(status::ok, execute_create_foreign_catalog({{"skip", "missing"}, false, true}, manager, channels, diagnostic));
+    EXPECT_EQ(error_code::none, execute_drop_foreign_catalog({"remote", true}, manager, diagnostic));
+    EXPECT_EQ(error_code::none, execute_drop_foreign_catalog({"remote", true}, manager, diagnostic));
+    EXPECT_EQ(error_code::target_not_found_exception, execute_drop_foreign_catalog({"remote", false}, manager, diagnostic));
+    EXPECT_EQ(error_code::none, execute_create_foreign_catalog({{"skip", "missing"}, false, true}, manager, channels, diagnostic));
     EXPECT_FALSE(manager.find_catalog("skip"));
 }
 TEST_F(remote_catalog_manager_test, conditional_create_does_not_report_success_for_unpublished_reservation) {
     std::promise<void> entered{}, resume{};
     auto wait = resume.get_future().share();
     fetcher->before_fetch = [&] { entered.set_value(); wait.wait(); };
-    fetcher->result = status::err_io_error;
+    fetcher->result = error_code::sql_execution_exception;
     auto create = std::async(std::launch::async, [&] { return manager.create({"remote", "worker"}, channels); });
     EXPECT_EQ(std::future_status::ready, entered.get_future().wait_for(std::chrono::seconds(5)));
-    EXPECT_EQ(status::err_serialization_failure,
+    EXPECT_EQ(error_code::cc_exception,
         execute_create_foreign_catalog({{"remote", "worker"}, true, false}, manager, channels, diagnostic));
     resume.set_value();
-    EXPECT_NE(status::ok, create.get());
+    EXPECT_NE(error_code::none, create.get());
     EXPECT_FALSE(manager.find_catalog("remote"));
 }
 
@@ -402,24 +402,24 @@ TEST_F(remote_catalog_manager_test, same_name_concurrent_create_does_not_fetch_t
     fetcher->before_fetch = [&] { entered.set_value(); wait.wait(); };
     auto create = std::async(std::launch::async, [&] { return manager.create({"remote", "worker"}, channels); });
     EXPECT_EQ(std::future_status::ready, entered.get_future().wait_for(std::chrono::seconds(5)));
-    EXPECT_NE(status::ok, manager.create({"remote", "worker"}, channels));
+    EXPECT_NE(error_code::none, manager.create({"remote", "worker"}, channels));
     resume.set_value();
-    EXPECT_EQ(status::ok, create.get());
+    EXPECT_EQ(error_code::none, create.get());
     EXPECT_EQ(1, fetcher->calls);
 }
 } // namespace
 TEST_F(remote_catalog_manager_test, reserved_local_server_is_rejected_before_fetch_and_publication) {
     auto before = manager.snapshot();
-    EXPECT_EQ(status::err_invalid_argument, manager.create({"bad", "local"}, channels, diagnostic));
+    EXPECT_EQ(error_code::sql_execution_exception, manager.create({"bad", "local"}, channels, diagnostic));
     EXPECT_NE(std::string::npos, diagnostic.find("reserved"));
     EXPECT_EQ(0, fetcher->calls);
     EXPECT_EQ(before, manager.snapshot());
     create_foreign_catalog_command command{{"bad", "local"}, true, false};
-    EXPECT_EQ(status::err_invalid_argument,
+    EXPECT_EQ(error_code::sql_execution_exception,
         execute_create_foreign_catalog(command, manager, channels, diagnostic));
     EXPECT_EQ(0, fetcher->calls);
     EXPECT_EQ(before, manager.snapshot());
-    EXPECT_EQ(status::ok, manager.create({"valid", "worker"}, channels, diagnostic));
+    EXPECT_EQ(error_code::none, manager.create({"valid", "worker"}, channels, diagnostic));
 }
 
 TEST(remote_function_id_registry_test, exhaustion_is_atomic_and_preserves_output_lease) {
@@ -427,19 +427,19 @@ TEST(remote_function_id_registry_test, exhaustion_is_atomic_and_preserves_output
     auto maximum = std::numeric_limits<id_type>::max();
     auto ids = std::make_shared<remote_function_id_registry>(maximum);
     std::shared_ptr<remote_function_id_lease> held{};
-    ASSERT_EQ(status::ok, ids->reserve(1, 0, held));
+    ASSERT_EQ(error_code::none, ids->reserve(1, 0, held));
     EXPECT_EQ(maximum, held->functions().front());
     auto output = held;
-    EXPECT_EQ(status::err_resource_limit_reached, ids->reserve(0, 2, output));
+    EXPECT_EQ(error_code::sql_limit_reached_exception, ids->reserve(0, 2, output));
     EXPECT_EQ(held, output);
     EXPECT_EQ(1, ids->reserved_count());
     EXPECT_FALSE(ids->aggregate_function_reserved(maximum));
     held.reset(); output.reset();
     // First space can allocate, second cannot: neither space may be committed.
-    EXPECT_EQ(status::err_resource_limit_reached, ids->reserve(1, 2, output));
+    EXPECT_EQ(error_code::sql_limit_reached_exception, ids->reserve(1, 2, output));
     EXPECT_FALSE(output);
     EXPECT_EQ(0, ids->reserved_count());
-    ASSERT_EQ(status::ok, ids->reserve(1, 1, output));
+    ASSERT_EQ(error_code::none, ids->reserve(1, 1, output));
     EXPECT_EQ(maximum, output->functions().front());
     EXPECT_EQ(maximum, output->aggregate_functions().front());
     output.reset();
@@ -450,7 +450,7 @@ TEST(remote_function_id_registry_test, concurrent_reservations_are_unique_and_re
     auto ids = std::make_shared<remote_function_id_registry>(100);
     constexpr std::size_t workers = 8;
     std::vector<std::shared_ptr<remote_function_id_lease>> leases(workers);
-    std::vector<status> results(workers);
+    std::vector<error_code> results(workers);
     std::vector<std::thread> threads{};
     std::promise<void> start{};
     auto ready = start.get_future().share();
@@ -461,7 +461,7 @@ TEST(remote_function_id_registry_test, concurrent_reservations_are_unique_and_re
     for (auto& thread : threads) thread.join();
     std::set<remote_function_id_lease::definition_id_type> regular{}, aggregate{};
     for (std::size_t i = 0; i < workers; ++i) {
-        ASSERT_EQ(status::ok, results[i]);
+        ASSERT_EQ(error_code::none, results[i]);
         for (auto id : leases[i]->functions()) EXPECT_TRUE(regular.insert(id).second);
         for (auto id : leases[i]->aggregate_functions()) EXPECT_TRUE(aggregate.insert(id).second);
     }
@@ -469,11 +469,11 @@ TEST(remote_function_id_registry_test, concurrent_reservations_are_unique_and_re
     threads.clear();
     // Release one lease while another request reserves. Kept leases must remain reserved.
     std::shared_ptr<remote_function_id_lease> replacement{};
-    status next{};
+    error_code next{};
     std::thread release{[&] { leases[0].reset(); }};
     std::thread reserve{[&] { next = ids->reserve(2, 1, replacement); }};
     release.join(); reserve.join();
-    ASSERT_EQ(status::ok, next);
+    ASSERT_EQ(error_code::none, next);
     for (std::size_t i = 1; i < workers; ++i) {
         for (auto id : leases[i]->functions()) EXPECT_TRUE(ids->function_reserved(id));
         for (auto id : leases[i]->aggregate_functions()) EXPECT_TRUE(ids->aggregate_function_reserved(id));
@@ -486,7 +486,7 @@ TEST(remote_function_id_registry_test, concurrent_reservations_are_unique_and_re
     }
     leases.clear(); replacement.reset();
     EXPECT_EQ(0, ids->reserved_count());
-    ASSERT_EQ(status::ok, ids->reserve(1, 1, replacement));
+    ASSERT_EQ(error_code::none, ids->reserve(1, 1, replacement));
     EXPECT_EQ(100, replacement->functions().front());
     EXPECT_EQ(100, replacement->aggregate_functions().front());
 }
@@ -494,7 +494,7 @@ TEST(remote_function_id_registry_test, concurrent_reservations_are_unique_and_re
 TEST_F(remote_catalog_manager_test, key_column_may_also_be_an_index_value) {
     // Real composite-primary-key metadata may keep a key column in the value list as well.
     fetcher->info.indices[0].values = {0};
-    ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
     auto schema = manager.find_catalog("remote")->schema_provider().find("public");
     ASSERT_TRUE(schema);
     auto index = schema->storage_provider().find_index("pk");
@@ -505,7 +505,7 @@ TEST_F(remote_catalog_manager_test, key_column_may_also_be_an_index_value) {
 }
 
 TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_preserves_published_snapshot) {
-    ASSERT_EQ(status::ok, manager.create({"existing", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"existing", "worker"}, channels));
     auto existing = manager.find_catalog("existing");
     add_functions(fetcher->info);
     auto const valid = fetcher->info;
@@ -576,7 +576,7 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         auto before = manager.snapshot();
         fetcher->info = valid;
         entry.edit(fetcher->info);
-        EXPECT_EQ(status::err_invalid_state, manager.create({"invalid", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::internal_exception, manager.create({"invalid", "worker"}, channels, diagnostic));
         EXPECT_NE(std::string::npos, diagnostic.find(entry.diagnostic)) << diagnostic;
         EXPECT_EQ(before, manager.snapshot());
         EXPECT_EQ(existing, manager.find_catalog("existing"));
@@ -584,8 +584,8 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         EXPECT_EQ(0U, ids->reserved_count());
         // The failed name reservation must be reusable.
         fetcher->info = valid;
-        ASSERT_EQ(status::ok, manager.create({"invalid", "worker"}, channels, diagnostic)) << diagnostic;
-        ASSERT_EQ(status::ok, manager.drop("invalid"));
+        ASSERT_EQ(error_code::none, manager.create({"invalid", "worker"}, channels, diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, manager.drop("invalid"));
     }
 }
 
@@ -597,7 +597,7 @@ TEST_F(remote_catalog_manager_test, different_name_concurrent_creates_keep_both_
     fetcher->before_fetch = [&] {
         if (arrivals.fetch_add(1) == 0) { entered.set_value(); proceed.wait(); }
     };
-    std::future<status> first{}, second{};
+    std::future<error_code> first{}, second{};
     bool released{};
     auto release = [&] { if (!released) { resume.set_value(); released = true; } };
     // Destroyed before either future, including exception and assertion exits.
@@ -611,8 +611,8 @@ TEST_F(remote_catalog_manager_test, different_name_concurrent_creates_keep_both_
     auto first_result = first.get();
     fetcher->before_fetch = {};
     EXPECT_EQ(std::future_status::ready, second_ready);
-    ASSERT_EQ(status::ok, second_result);
-    ASSERT_EQ(status::ok, first_result);
+    ASSERT_EQ(error_code::none, second_result);
+    ASSERT_EQ(error_code::none, first_result);
     EXPECT_EQ(2U, manager.entries()->size());
     EXPECT_EQ(2U, manager.snapshot()->catalogs().size());
     EXPECT_TRUE(manager.find_catalog("first"));
@@ -621,7 +621,7 @@ TEST_F(remote_catalog_manager_test, different_name_concurrent_creates_keep_both_
 }
 
 TEST_F(remote_catalog_manager_test, dropped_snapshot_preserves_placement_and_definition_identity) {
-    ASSERT_EQ(status::ok, manager.create({"branch", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"branch", "worker"}, channels));
     auto old = manager.snapshot();
     auto catalog = manager.find_catalog("branch");
     ASSERT_TRUE(catalog);
@@ -630,9 +630,9 @@ TEST_F(remote_catalog_manager_test, dropped_snapshot_preserves_placement_and_def
     auto table = schema->storage_provider().find_table("t");
     auto index = schema->storage_provider().find_index("pk");
     ASSERT_TRUE(table); ASSERT_TRUE(index);
-    ASSERT_EQ(status::ok, manager.drop("branch"));
+    ASSERT_EQ(error_code::none, manager.drop("branch"));
     EXPECT_TRUE(manager.snapshot()->catalogs().empty());
-    ASSERT_EQ(status::ok, manager.create({"branch", "worker"}, channels));
+    ASSERT_EQ(error_code::none, manager.create({"branch", "worker"}, channels));
     EXPECT_NE(catalog, manager.find_catalog("branch"));
     EXPECT_EQ(nullptr, manager.snapshot()->remote_server(*table));
     EXPECT_EQ(nullptr, manager.snapshot()->remote_definition(*table));
@@ -661,7 +661,7 @@ TEST_F(remote_catalog_manager_test, zero_storage_ids_and_all_index_feature_combi
             if ((mask & (std::size_t{1} << bit)) != 0) features.insert(values[bit]);
         }
         fetcher->info.indices[0].features = features;
-        ASSERT_EQ(status::ok, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
         auto snapshot = manager.snapshot();
         auto schema = manager.find_catalog("remote")->schema_provider().find("public");
         auto table = schema->storage_provider().find_table("t");
@@ -672,7 +672,7 @@ TEST_F(remote_catalog_manager_test, zero_storage_ids_and_all_index_feature_combi
         ASSERT_TRUE(snapshot->remote_definition(*index));
         EXPECT_EQ(0U, snapshot->remote_definition(*table)->remote_definition_id);
         EXPECT_EQ(0U, snapshot->remote_definition(*index)->remote_definition_id);
-        ASSERT_EQ(status::ok, manager.drop("remote"));
+        ASSERT_EQ(error_code::none, manager.drop("remote"));
     }
 }
 
@@ -684,13 +684,14 @@ TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_serve
                     SCOPED_TRACE(::testing::Message{} << existing << server
                         << if_catalog_not_exists << if_server_exists);
                     remote_catalog_manager catalogs{fetcher};
-                    ASSERT_EQ(status::ok, catalogs.start());
-                    if (existing) ASSERT_EQ(status::ok, catalogs.create({"remote", "worker"}, channels));
+                    ASSERT_EQ(error_code::none, catalogs.start());
+                    if (existing) ASSERT_EQ(error_code::none, catalogs.create({"remote", "worker"}, channels));
                     auto before = catalogs.snapshot();
                     auto calls = fetcher->calls.load();
-                    auto expected = !server ? (if_server_exists ? status::ok : status::err_not_found)
-                        : existing ? (if_catalog_not_exists ? status::ok : status::err_already_exists)
-                        : status::ok;
+                    auto expected = !server
+                        ? (if_server_exists ? error_code::none : error_code::target_not_found_exception)
+                        : existing ? (if_catalog_not_exists ? error_code::none : error_code::target_already_exists_exception)
+                        : error_code::none;
                     EXPECT_EQ(expected, execute_create_foreign_catalog(
                         {{"remote", server ? "worker" : "missing"}, if_catalog_not_exists, if_server_exists},
                         catalogs, channels, diagnostic));
@@ -698,7 +699,7 @@ TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_serve
                     EXPECT_EQ(calls + (created ? 1U : 0U), fetcher->calls.load());
                     EXPECT_EQ(existing || created, static_cast<bool>(catalogs.find_catalog("remote")));
                     if (!created) EXPECT_EQ(before, catalogs.snapshot());
-                    EXPECT_EQ(expected == status::ok, diagnostic.empty());
+                    EXPECT_EQ(expected == error_code::none, diagnostic.empty());
                 }
             }
         }
@@ -713,33 +714,33 @@ TEST_F(remote_catalog_manager_test, reference_names_are_checked_before_condition
         EXPECT_FALSE(valid_remote_catalog_identifier(name));
         for (auto const& reference : {remote_catalog_reference{name, "worker"},
                                      remote_catalog_reference{"remote", name}}) {
-            EXPECT_EQ(status::err_invalid_argument, manager.create(reference, channels, diagnostic));
-            EXPECT_EQ(status::err_invalid_argument,
+            EXPECT_EQ(error_code::sql_execution_exception, manager.create(reference, channels, diagnostic));
+            EXPECT_EQ(error_code::sql_execution_exception,
                 execute_create_foreign_catalog({reference, true, true}, manager, channels, diagnostic));
             EXPECT_EQ(before, manager.snapshot());
             EXPECT_FALSE(diagnostic.empty());
         }
     }
     EXPECT_EQ(0U, fetcher->calls.load());
-    EXPECT_EQ(status::err_invalid_argument,
+    EXPECT_EQ(error_code::sql_execution_exception,
         execute_create_foreign_catalog({{"remote", "local"}, true, true}, manager, channels, diagnostic));
     EXPECT_EQ(before, manager.snapshot());
     EXPECT_EQ(0U, fetcher->calls.load());
     // Reference identifiers preserve quoted-identifier spelling instead of imposing an ASCII token grammar.
     for (auto const& name : {std::string{"remote catalog"}, std::string{"販売"}}) {
         EXPECT_TRUE(valid_remote_catalog_identifier(name));
-        ASSERT_EQ(status::ok, manager.create({name, "worker"}, channels, diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, manager.create({name, "worker"}, channels, diagnostic)) << diagnostic;
         EXPECT_TRUE(manager.find_catalog(name));
-        EXPECT_EQ(status::ok, execute_drop_foreign_catalog({name, false}, manager, diagnostic));
+        EXPECT_EQ(error_code::none, execute_drop_foreign_catalog({name, false}, manager, diagnostic));
     }
 }
 
 TEST_F(remote_catalog_manager_test, unavailable_manager_does_not_turn_conditional_commands_into_success) {
-    ASSERT_EQ(status::ok, manager.stop());
-    EXPECT_EQ(status::err_invalid_state,
+    ASSERT_EQ(error_code::none, manager.stop());
+    EXPECT_EQ(error_code::sql_execution_exception,
         execute_create_foreign_catalog({{"remote", "missing"}, true, true}, manager, channels, diagnostic));
     EXPECT_FALSE(diagnostic.empty());
-    EXPECT_EQ(status::err_invalid_state, execute_drop_foreign_catalog({"missing", true}, manager, diagnostic));
+    EXPECT_EQ(error_code::sql_execution_exception, execute_drop_foreign_catalog({"missing", true}, manager, diagnostic));
     EXPECT_FALSE(diagnostic.empty());
     EXPECT_EQ(0U, fetcher->calls.load());
 }
@@ -750,7 +751,7 @@ TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog
     fetcher->info.functions[0].remote_definition_id = 1;
     fetcher->info.aggregate_functions[0].remote_definition_id = 1;
     auto valid = fetcher->info;
-    ASSERT_EQ(status::ok, manager.create({"existing", "worker"}, channels, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, manager.create({"existing", "worker"}, channels, diagnostic)) << diagnostic;
     ASSERT_EQ(2U, ids->reserved_count());
     for (bool aggregate : {false, true}) {
         SCOPED_TRACE(aggregate);
@@ -769,7 +770,7 @@ TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog
             fetcher->info.functions.push_back(invalid);
             fetcher->info.schemas[0].functions.push_back(valid.functions.size());
         }
-        EXPECT_EQ(status::err_invalid_state, manager.create({"candidate", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::internal_exception, manager.create({"candidate", "worker"}, channels, diagnostic));
         EXPECT_NE(std::string::npos, diagnostic.find(aggregate
             ? "unresolved remote definition ID of aggregate function: unresolved"
             : "unresolved remote definition ID of function: unresolved"));
@@ -777,15 +778,15 @@ TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog
         EXPECT_FALSE(manager.find_catalog("candidate"));
         EXPECT_EQ(2U, ids->reserved_count());
         fetcher->info = valid;
-        ASSERT_EQ(status::ok, manager.create({"candidate", "worker"}, channels, diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, manager.create({"candidate", "worker"}, channels, diagnostic)) << diagnostic;
         EXPECT_EQ(4U, ids->reserved_count());
-        ASSERT_EQ(status::ok, manager.drop("candidate"));
+        ASSERT_EQ(error_code::none, manager.drop("candidate"));
         EXPECT_EQ(2U, ids->reserved_count());
     }
 }
 
 TEST_F(remote_catalog_manager_test, fetch_exceptions_preserve_publication_and_release_the_name) {
-    ASSERT_EQ(status::ok, manager.create({"existing", "worker"}, channels, diagnostic));
+    ASSERT_EQ(error_code::none, manager.create({"existing", "worker"}, channels, diagnostic));
     auto existing = manager.find_catalog("existing");
     std::vector<std::function<void()>> exceptions{
         [] { throw std::runtime_error{"fetch failed"}; },
@@ -798,7 +799,7 @@ TEST_F(remote_catalog_manager_test, fetch_exceptions_preserve_publication_and_re
         SCOPED_TRACE(i);
         auto before = manager.snapshot();
         fetcher->before_fetch = exceptions[i];
-        EXPECT_EQ(status::err_unknown, manager.create({"candidate", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::sql_execution_exception, manager.create({"candidate", "worker"}, channels, diagnostic));
         EXPECT_EQ(before, manager.snapshot());
         EXPECT_EQ(existing, manager.find_catalog("existing"));
         EXPECT_FALSE(manager.find_catalog("candidate"));
@@ -808,8 +809,8 @@ TEST_F(remote_catalog_manager_test, fetch_exceptions_preserve_publication_and_re
             EXPECT_EQ("remote catalog construction threw an unknown exception", diagnostic);
         }
         fetcher->before_fetch = {};
-        ASSERT_EQ(status::ok, manager.create({"candidate", "worker"}, channels, diagnostic)) << diagnostic;
-        ASSERT_EQ(status::ok, manager.drop("candidate"));
+        ASSERT_EQ(error_code::none, manager.create({"candidate", "worker"}, channels, diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, manager.drop("candidate"));
     }
 }
 

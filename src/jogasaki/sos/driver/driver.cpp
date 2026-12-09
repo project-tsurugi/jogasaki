@@ -66,6 +66,32 @@ std::unique_ptr<kvs::storage> instance::child_storage(std::uint64_t partition_id
     return global::db()->get_storage(child_storage_key(partition_id));
 }
 
+block_entry* instance::find_or_create_entry(std::uint64_t partition_id) {
+    std::lock_guard lk{entries_mutex_};
+    auto& p = entries_[partition_id];
+    if(! p) {
+        p = std::make_unique<block_entry>();
+    }
+    return p.get();
+}
+
+void instance::remove_entry_if_unused(std::uint64_t partition_id) noexcept {
+    std::lock_guard lk{entries_mutex_};
+    auto it = entries_.find(partition_id);
+    if(it == entries_.end()) {
+        return;
+    }
+    if(it->second->lock_.load() != 0 || it->second->refs_.load() != 0) {
+        return;
+    }
+    entries_.erase(it);
+}
+
+bool instance::has_entry(std::uint64_t partition_id) {
+    std::lock_guard lk{entries_mutex_};
+    return entries_.count(partition_id) != 0;
+}
+
 // ---------------------------------------------------------------- free functions
 
 status create_instance(

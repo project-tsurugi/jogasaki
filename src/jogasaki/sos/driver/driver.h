@@ -46,6 +46,18 @@ class tx_scope;
 class request_scope;
 
 /**
+ * @brief in-memory state of a block (partition)
+ * @details lock_ holds the number of the statements sharing the block, with the exclusive bit and the tombstone bit.
+ * refs_ holds the number of the transactions referring to the block.
+ */
+struct block_entry {
+    static constexpr std::uint64_t exclusive_bit = 1ULL << 63U;
+    static constexpr std::uint64_t tombstone_bit = 1ULL << 62U;
+    std::atomic<std::uint64_t> lock_{0};
+    std::atomic<std::uint64_t> refs_{0};
+};
+
+/**
  * @brief SoS instance (one partitioned table)
  */
 class instance : public std::enable_shared_from_this<instance> {
@@ -100,6 +112,32 @@ public:
     [[nodiscard]] std::unique_ptr<kvs::storage> child_storage(std::uint64_t partition_id) const;
 
     /**
+     * @brief find the block entry, or create it if it does not exist
+     * @param partition_id the partition id
+     * @return the block entry, valid until it is removed by remove_entry_if_unused(). The caller uses it without the
+     * lock of the entries, so see remove_entry_if_unused() for the condition to remove it.
+     */
+    [[nodiscard]] block_entry* find_or_create_entry(std::uint64_t partition_id);
+
+    /**
+     * @brief remove the block entry if it is neither locked nor referenced
+     * @details checking the lock and the references is not enough to remove the entry safely, because the caller of
+     * find_or_create_entry() uses the entry without the lock of the entries and may not have locked or referenced it
+     * yet. The caller of this function must ensure that no one else can find the partition id, e.g. the partition
+     * created by the transaction that is not committed.
+     * @param partition_id the partition id
+     */
+    void remove_entry_if_unused(std::uint64_t partition_id) noexcept;
+
+    /**
+     * @brief check whether the block entry exists
+     * @param partition_id the partition id
+     * @return true if the block entry exists
+     * @return false otherwise
+     */
+    [[nodiscard]] bool has_entry(std::uint64_t partition_id);
+
+    /**
      * @brief accessor to the management table
      */
     [[nodiscard]] kvs::storage& management() noexcept;
@@ -108,6 +146,15 @@ private:
     std::uint64_t id_{};
     std::string storage_key_{};
     std::unique_ptr<kvs::storage> management_{};
+    /**
+     * @brief mutex to protect entries_
+     * @details it protects the map only. The block entries in it are updated atomically without the mutex.
+     */
+    std::mutex entries_mutex_{};
+    /**
+     * @brief the block entries keyed by the partition id
+     */
+    std::unordered_map<std::uint64_t, std::unique_ptr<block_entry>> entries_{};
 };
 
 /**

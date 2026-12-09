@@ -93,6 +93,22 @@ TEST(remote_sql_error_test, preserves_public_sql_error_diagnostics) {
     EXPECT_EQ(R"({"position":7})", restored->supplemental_text());
 }
 
+TEST(remote_sql_error_test, sanitizes_diagnostics_before_serialization) {
+    error::error_info original{
+        error_code::value_evaluation_exception,
+        "message\x80\n",
+        "supplement\xff\t"};
+
+    proto::sql::response::Error wire{};
+    ASSERT_TRUE(wire.ParseFromString(distributed_query::serialize_remote_sql_error(original)));
+    auto restored = distributed_query::restore_remote_sql_error(wire);
+
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(error_code::value_evaluation_exception, restored->code());
+    EXPECT_EQ(R"(message\x{80}\x{0a})", restored->message());
+    EXPECT_EQ(R"(supplement\x{ff}\x{09})", restored->supplemental_text());
+}
+
 TEST(remote_sql_error_test, maps_unknown_or_unspecified_public_code_to_sql_execution_error) {
     for (auto code : {proto::sql::error::CODE_UNSPECIFIED, static_cast<proto::sql::error::Code>(999999)}) {
         SCOPED_TRACE(static_cast<int>(code));

@@ -399,6 +399,29 @@ public:
     );
 
     /**
+     * @brief scan the entries in the range
+     * @details the blocks in the range are fixed and locked in shared mode by this call, and the blocks created
+     * afterwards are not included in the result.
+     * @param scope the request scope of the statement
+     * @param tx the transaction
+     * @param range the scan range
+     * @param it [out] the iterator over the result, available only when status::ok is returned
+     * @param limit the maximum number of entries to iterate, or 0 if unlimited
+     * @param options the scan options
+     * @return status::ok if successful
+     * @return status::err_data_corruption if the management table has an invalid value
+     * @return any other error
+     */
+    [[nodiscard]] status content_scan(
+        request_scope& scope,
+        kvs::transaction& tx,
+        scan_range const& range,
+        std::unique_ptr<iterator>& it,
+        std::size_t limit,
+        kvs::scan_options const& options
+    );
+
+    /**
      * @brief get the storage key of the child storage
      * @param partition_id the partition id
      * @return the storage key of the management table followed by the partition id (8 bytes, big endian)
@@ -497,6 +520,8 @@ private:
         std::string_view blockid,
         std::unique_ptr<kvs::storage>& out
     );
+
+    [[nodiscard]] status list_blocks(kvs::transaction& tx, block_range const& range, std::vector<iterator::block>& out);
 };
 
 /**

@@ -416,6 +416,83 @@ status instance::content_delete(
     return child->content_delete(tx, subkey);
 }
 
+// read the current entry of the management table, returning not_found if the entry is concurrently removed
+static status read_management_entry(
+    kvs::transaction& tx,
+    kvs::iterator& it,
+    std::string_view& key,
+    std::string_view& value
+) {
+    if(auto res = it.read_key(key); res != status::ok) {
+        utils::modify_concurrent_operation_status(tx, res, true);
+        return res;
+    }
+    if(auto res = it.read_value(value); res != status::ok) {
+        utils::modify_concurrent_operation_status(tx, res, true);
+        return res;
+    }
+    return status::ok;
+}
+
+status instance::list_blocks(kvs::transaction& tx, block_range const& range, std::vector<iterator::block>& out) {
+    std::unique_ptr<kvs::iterator> mit{};
+    if(auto res = management_->content_scan(
+           tx,
+           range.begin_blockid_,
+           range.begin_kind_,
+           range.end_blockid_,
+           range.end_kind_,
+           mit
+       );
+       res != status::ok) {
+        return res == status::not_found ? status::ok : res;
+    }
+    while(true) {
+        if(auto res = mit->next(); res != status::ok) {
+            return res == status::not_found ? status::ok : res;
+        }
+        std::string_view k{};
+        std::string_view v{};
+        if(auto res = read_management_entry(tx, *mit, k, v); res != status::ok) {
+            if(res == status::not_found) {
+                continue;
+            }
+            return res;
+        }
+        std::uint64_t pid{};
+        if(auto res = decode_management_value(v, pid); res != status::ok) {
+            return res;
+        }
+        out.emplace_back(iterator::block{std::string{k}, pid});
+    }
+}
+
+status instance::content_scan(
+    request_scope& scope,
+    kvs::transaction& tx,
+    scan_range const& range,
+    std::unique_ptr<iterator>& it,
+    std::size_t limit,
+    kvs::scan_options const& options
+) {
+    // phase 1: fix the target blocks and lock them in shared mode
+    std::vector<iterator::block> blocks{};
+    if(auto res = list_blocks(tx, range.blocks_, blocks); res != status::ok) {
+        return res;
+    }
+    for(auto&& b : blocks) {
+        if(auto res = scope.lock_shared(shared_from_this(), b.partition_id_, false); res != status::ok) {
+            return res;
+        }
+    }
+    if(options.reverse_) {
+        std::reverse(blocks.begin(), blocks.end());
+    }
+    // phase 2: scan each child storage lazily
+    it = std::make_unique<iterator>(shared_from_this(), tx, std::move(blocks), range, limit, options);
+    return status::ok;
+}
+
 // ---------------------------------------------------------------- free functions
 
 status create_instance(

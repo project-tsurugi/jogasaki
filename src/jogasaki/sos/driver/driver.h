@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -55,6 +56,70 @@ struct block_entry {
     static constexpr std::uint64_t tombstone_bit = 1ULL << 62U;
     std::atomic<std::uint64_t> lock_{0};
     std::atomic<std::uint64_t> refs_{0};
+};
+
+/**
+ * @brief transaction scope
+ * @details the scope holds the references of the blocks accessed by the transaction. On the end of the transaction,
+ * the references are released, and the block entries of the blocks created by the transaction are removed if it is
+ * not committed. The child storages and the management table rows of such blocks are discarded by the abort of the
+ * transaction.
+ */
+class tx_scope {
+public:
+    tx_scope() = default;
+    tx_scope(tx_scope const&) = delete;
+    tx_scope& operator=(tx_scope const&) = delete;
+    tx_scope(tx_scope&&) = delete;
+    tx_scope& operator=(tx_scope&&) = delete;
+    ~tx_scope() noexcept;
+
+    /**
+     * @brief create the request scope for a statement of the transaction
+     * @return the created request scope, which must not outlive this object
+     */
+    [[nodiscard]] std::unique_ptr<request_scope> create_request_scope();
+
+    /**
+     * @brief notify the end of the transaction
+     * @details this releases the references of the blocks accessed by the transaction. If the transaction is not
+     * committed, the block entries of the blocks created by the transaction are removed. The object is kept alive
+     * after this call since the request scopes of the finished statements may still refer to it. Calling this more
+     * than once does nothing. If the object is destroyed without this notification, the transaction is treated as
+     * not committed.
+     * @param committed whether the transaction is committed successfully
+     */
+    void notify_end_transaction(bool committed) noexcept;
+
+    /**
+     * @brief add the reference of the block to the transaction
+     * @details adding the same block again does nothing. The block created by the transaction is always added first
+     * with created = true, since its partition id is newly assigned on the creation.
+     * @param inst the SoS instance
+     * @param partition_id the partition id of the block
+     * @param entry the block entry
+     * @param created whether the block is created by the transaction
+     * @throws std::logic_error if the end of the transaction is already notified, which should not happen since the
+     * statements of the transaction finish before its end
+     */
+    void add_reference(std::shared_ptr<instance> const& inst, std::uint64_t partition_id, block_entry* entry, bool created);
+
+private:
+    struct reference {
+        std::shared_ptr<instance> inst_{};
+        block_entry* entry_{};
+        bool created_{};
+    };
+    /**
+     * @brief mutex to protect references_ and ended_
+     */
+    std::mutex mutex_{};
+    /**
+     * @brief the references of the blocks accessed by the transaction
+     * @details the key is the pair of the instance id and the partition id.
+     */
+    std::map<std::pair<std::uint64_t, std::uint64_t>, reference> references_{};
+    bool ended_{};
 };
 
 /**
@@ -179,5 +244,11 @@ private:
  * @return any other error
  */
 [[nodiscard]] status delete_instance(instance& sos);
+
+/**
+ * @brief create the transaction scope
+ * @return the created transaction scope
+ */
+[[nodiscard]] std::unique_ptr<tx_scope> create_tx_scope();
 
 }  // namespace jogasaki::sos::driver

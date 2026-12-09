@@ -23,10 +23,61 @@
 #include <jogasaki/kvs/database.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
+#include <jogasaki/utils/assert.h>
 #include <jogasaki/utils/modify_status.h>
 #include <jogasaki/utils/surrogate_id_utils.h>
 
 namespace jogasaki::sos::driver {
+
+// ---------------------------------------------------------------- tx_scope
+
+tx_scope::~tx_scope() noexcept {
+    // not notified - treat it as not committed
+    notify_end_transaction(false);
+}
+
+std::unique_ptr<request_scope> tx_scope::create_request_scope() {
+    return std::make_unique<request_scope>(*this);
+}
+
+void tx_scope::notify_end_transaction(bool committed) noexcept {
+    decltype(references_) refs{};
+    {
+        std::lock_guard lk{mutex_};
+        if(ended_) {
+            return;
+        }
+        ended_ = true;
+        refs = std::move(references_);
+    }
+    for(auto&& [key, r] : refs) {
+        r.entry_->refs_.fetch_sub(1);
+    }
+    if(! committed) {
+        for(auto&& [key, r] : refs) {
+            if(r.created_) {
+                // other transactions cannot find the partition since the management table row is not committed
+                r.inst_->remove_entry_if_unused(key.second);
+            }
+        }
+    }
+}
+
+void tx_scope::add_reference(
+    std::shared_ptr<instance> const& inst,
+    std::uint64_t partition_id,
+    block_entry* entry,
+    bool created
+) {
+    std::lock_guard lk{mutex_};
+    assert_with_exception(! ended_, partition_id);
+    std::pair key{inst->id(), partition_id};
+    if(references_.count(key) != 0) {
+        return;
+    }
+    entry->refs_.fetch_add(1);
+    references_.emplace(key, reference{inst, entry, created});
+}
 
 // ---------------------------------------------------------------- instance
 
@@ -126,6 +177,10 @@ status delete_instance(instance& sos) {
         }
     }
     return sos.management().delete_storage();
+}
+
+std::unique_ptr<tx_scope> create_tx_scope() {
+    return std::make_unique<tx_scope>();
 }
 
 }  // namespace jogasaki::sos::driver

@@ -374,4 +374,63 @@ TEST_F(sql_partitioned_scan_range_test, int_partition_key) {
     run();
 }
 
+TEST_F(sql_partitioned_scan_range_test, multi_column_partition_key) {
+    create_tables("d1 INT, d2 INT, s INT, v INT, PRIMARY KEY(d1, d2, s)", "d1, d2");
+    std::vector<std::string> rows{};
+    std::vector<std::string> extra{};
+    for(int d1 = 0; d1 <= 3; ++d1) {
+        for(int d2 = 0; d2 <= 3; ++d2) {
+            for(int s = 0; s <= 2; ++s) {
+                bool in = d1 != 2 && d2 != 1 && s != 1;
+                (in ? rows : extra).emplace_back(
+                    "(" + std::to_string(d1) + ", " + std::to_string(d2) + ", " + std::to_string(s) + ", 0)");
+            }
+        }
+    }
+    insert(rows, extra);
+    run();
+}
+
+TEST_F(sql_partitioned_scan_range_test, desc_columns) {
+    create_tables("d INT, s INT, v INT, PRIMARY KEY(d DESC, s DESC)", "d");
+    std::vector<std::string> rows{};
+    std::vector<std::string> extra{};
+    for(int d = 0; d <= 5; ++d) {
+        for(int s = 0; s <= 3; ++s) {
+            bool in = d != 2 && d != 5 && s != 2;
+            (in ? rows : extra).emplace_back("(" + std::to_string(d) + ", " + std::to_string(s) + ", 0)");
+        }
+    }
+    insert(rows, extra);
+    run();
+}
+
+TEST_F(sql_partitioned_scan_range_test, varchar_columns) {
+    create_tables("d VARCHAR(10), s VARCHAR(10), v INT, PRIMARY KEY(d, s)", "d");
+    std::vector<std::string> ds{"''", "'a'", "'aa'", "'ab'", "'b'", "'ba'", "'c'"};
+    std::vector<std::string> ss{"''", "'x'", "'xy'", "'y'"};
+    std::vector<std::string> rows{};
+    std::vector<std::string> extra{};
+    for(std::size_t i = 0; i < ds.size(); ++i) {
+        for(std::size_t j = 0; j < ss.size(); ++j) {
+            bool in = i != 2 && i != 5 && j != 2;
+            (in ? rows : extra).emplace_back("(" + ds[i] + ", " + ss[j] + ", 0)");
+        }
+    }
+    insert(rows, extra);
+    run();
+}
+
+TEST_F(sql_partitioned_scan_range_test, empty_subkey) {
+    create_tables("d INT, v INT, PRIMARY KEY(d)", "d");
+    std::vector<std::string> rows{};
+    std::vector<std::string> extra{};
+    for(int d = 0; d <= 10; ++d) {
+        bool in = d % 3 != 1;
+        (in ? rows : extra).emplace_back("(" + std::to_string(d) + ", 0)");
+    }
+    insert(rows, extra);
+    run();
+}
+
 }  // namespace jogasaki::testing

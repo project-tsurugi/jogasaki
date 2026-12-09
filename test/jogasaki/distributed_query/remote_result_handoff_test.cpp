@@ -24,8 +24,6 @@
 
 namespace jogasaki::testing {
 
-namespace {
-
 using namespace std::chrono_literals;
 
 static_assert(!std::is_copy_constructible_v<distributed_query::remote_result_handoff>);
@@ -78,7 +76,5 @@ TEST(remote_result_handoff_test, cancellation_discards_pending_result_and_unbloc
     EXPECT_FALSE(handoff.take());
     EXPECT_FALSE(handoff.put("third"));
 }
-
-}  // namespace
 
 }  // namespace jogasaki::testing

@@ -24,11 +24,7 @@
 
 namespace jogasaki::distributed_query {
 
-namespace {
-
 namespace relation = takatori::relation;
-
-} // namespace
 
 [[nodiscard]] static bool is_source(relation::expression_kind kind) noexcept {
     using kind_type = relation::expression_kind;

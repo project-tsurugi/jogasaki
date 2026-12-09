@@ -36,8 +36,6 @@
 
 namespace jogasaki::distributed_query {
 
-namespace {
-
 namespace relation = takatori::relation;
 namespace scalar = takatori::scalar;
 namespace type = takatori::type;
@@ -173,7 +171,5 @@ TEST_F(remote_process_execution_block_shape_test, rejects_connection_to_node_out
 
     EXPECT_FALSE(is_remote_process_execution_block_shape(graph));
 }
-
-} // namespace
 
 } // namespace jogasaki::distributed_query

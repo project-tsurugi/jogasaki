@@ -307,6 +307,55 @@ status decode_nullable(
     });
 }
 
+namespace details {
+
+/**
+ * @brief consume the non-nullable field from the stream
+ * @throws std::domain_error if the stream doesn't hold the valid encoded field
+ */
+static void consume_field(
+    readable_stream& src,
+    meta::field_type const& type,
+    coding_spec spec,
+    coding_context& ctx
+) {
+    using kind = meta::field_type_kind;
+    auto odr = spec.ordering();
+    src.set_context(ctx);
+    switch(type.kind()) {
+        case kind::boolean: src.read<runtime_t<kind::boolean>>(odr, true); break;
+        case kind::int1: src.read<runtime_t<kind::int1>>(odr, true); break;
+        case kind::int2: src.read<runtime_t<kind::int2>>(odr, true); break;
+        case kind::int4: src.read<runtime_t<kind::int4>>(odr, true); break;
+        case kind::int8: src.read<runtime_t<kind::int8>>(odr, true); break;
+        case kind::float4: src.read<runtime_t<kind::float4>>(odr, true); break;
+        case kind::float8: src.read<runtime_t<kind::float8>>(odr, true); break;
+        case kind::decimal: src.read<runtime_t<kind::decimal>>(odr, true, *type.option<kind::decimal>()); break;
+        case kind::character: src.read<runtime_t<kind::character>>(odr, true, nullptr); break;
+        case kind::octet: src.read<runtime_t<kind::octet>>(odr, true, *type.option<kind::octet>(), nullptr); break;
+        case kind::date: src.read<runtime_t<kind::date>>(odr, true); break;
+        case kind::time_of_day: src.read<runtime_t<kind::time_of_day>>(odr, true); break;
+        case kind::time_point: src.read<runtime_t<kind::time_point>>(odr, true); break;
+        case kind::blob: src.read<runtime_t<kind::blob>>(odr, true); break;
+        case kind::clob: src.read<runtime_t<kind::clob>>(odr, true); break;
+        default:
+            throw_exception(std::domain_error{"Unsupported types or metadata corruption"});
+    }
+}
+
+/**
+ * @brief consume the nullity flag from the stream
+ * @return the flag value read (0 for null, 1 for non-null, and others if the data is not valid)
+ * @throws std::domain_error if the stream doesn't hold the flag
+ */
+static std::int64_t consume_nullity_flag(readable_stream& src, coding_spec spec, coding_context& ctx) {
+    using kind = meta::field_type_kind;
+    src.set_context(ctx);
+    return src.read<runtime_t<kind::boolean>>(spec.ordering(), false);
+}
+
+}  // namespace details
+
 status consume_stream(
     readable_stream& src,
     meta::field_type const& type,
@@ -314,28 +363,7 @@ status consume_stream(
     coding_context& ctx
 ) {
     return details::catch_domain_error([&]() {
-        using kind = meta::field_type_kind;
-        auto odr = spec.ordering();
-        src.set_context(ctx);
-        switch(type.kind()) {
-            case kind::boolean: src.read<runtime_t<kind::boolean>>(odr, true); break;
-            case kind::int1: src.read<runtime_t<kind::int1>>(odr, true); break;
-            case kind::int2: src.read<runtime_t<kind::int2>>(odr, true); break;
-            case kind::int4: src.read<runtime_t<kind::int4>>(odr, true); break;
-            case kind::int8: src.read<runtime_t<kind::int8>>(odr, true); break;
-            case kind::float4: src.read<runtime_t<kind::float4>>(odr, true); break;
-            case kind::float8: src.read<runtime_t<kind::float8>>(odr, true); break;
-            case kind::decimal: src.read<runtime_t<kind::decimal>>(odr, true, *type.option<kind::decimal>()); break;
-            case kind::character: src.read<runtime_t<kind::character>>(odr, true, nullptr); break;
-            case kind::octet: src.read<runtime_t<kind::octet>>(odr, true, *type.option<kind::octet>(), nullptr); break;
-            case kind::date: src.read<runtime_t<kind::date>>(odr, true); break;
-            case kind::time_of_day: src.read<runtime_t<kind::time_of_day>>(odr, true); break;
-            case kind::time_point: src.read<runtime_t<kind::time_point>>(odr, true); break;
-            case kind::blob: src.read<runtime_t<kind::blob>>(odr, true); break;
-            case kind::clob: src.read<runtime_t<kind::clob>>(odr, true); break;
-            default:
-                throw_exception(std::domain_error{"Unsupported types or metadata corruption"});
-        }
+        details::consume_field(src, type, spec, ctx);
         return status::ok;
     });
 }
@@ -347,20 +375,41 @@ status consume_stream_nullable(
     coding_context& ctx
 ) {
     return details::catch_domain_error([&]() {
-        using kind = meta::field_type_kind;
-        auto odr = spec.ordering();
-        src.set_context(ctx);
-        auto flag = src.read<runtime_t<kind::boolean>>(odr, false);
+        auto flag = details::consume_nullity_flag(src, spec, ctx);
         if(! (flag == 0 || flag == 1)) {
             LOG_LP(ERROR) << "unexpected data in nullity bit:" << flag; //NOLINT
             return status::err_data_corruption;
         }
         bool is_null = flag == 0;
         if (! is_null) {
-            return consume_stream(src, type, spec, ctx);
+            details::consume_field(src, type, spec, ctx);
         }
         return status::ok;
     });
+}
+
+bool try_consume_stream(
+    readable_stream& src,
+    meta::field_type const& type,
+    coding_spec spec,
+    bool nullable,
+    coding_context& ctx
+) {
+    try {
+        if(nullable) {
+            auto flag = details::consume_nullity_flag(src, spec, ctx);
+            if(! (flag == 0 || flag == 1)) {
+                return false;
+            }
+            if(flag == 0) {
+                return true;
+            }
+        }
+        details::consume_field(src, type, spec, ctx);
+        return true;
+    } catch (std::domain_error const&) {
+        return false;
+    }
 }
 
 }

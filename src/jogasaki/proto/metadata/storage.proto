@@ -347,6 +347,138 @@ message IndexDefinition {
 
     // whether the index deletion is reserved for background processing.
     bool delete_reserved = 60;
+
+    // the optional partition definition.
+    oneof partition_optional {
+
+        // the partition definition, only for partitioned tables.
+        PartitionDefinition partition = 70;
+    }
+}
+
+// the unit to truncate date or time point values.
+enum TruncateUnit {
+
+    // unspecified.
+    TRUNCATE_UNIT_UNSPECIFIED = 0;
+
+    // truncates to the year.
+    YEAR = 1;
+
+    // truncates to the month.
+    MONTH = 2;
+
+    // truncates to the day.
+    DAY = 3;
+
+    // truncates to the hour. (only for time points)
+    HOUR = 4;
+
+    // truncates to the minute. (only for time points)
+    MINUTE = 5;
+
+    // truncates to the second. (only for time points)
+    SECOND = 6;
+}
+
+// extracts the prefix of a character string.
+message CharacterPrefix {
+
+    // the number of characters to extract.
+    uint64 length = 1;
+}
+
+// extracts the prefix of an octet string.
+message BinaryPrefix {
+
+    // the number of octets to extract.
+    uint64 length = 1;
+}
+
+// extracts the quotient of the division.
+message FloorDivision {
+
+    // the divisor of the division.
+    oneof divisor {
+
+        // the divisor as an integer.
+        int64 integer_divisor = 1;
+
+        // the divisor as a decimal number.
+        common.Decimal decimal_divisor = 2;
+    }
+}
+
+// truncates the fractional part of a decimal number.
+message FloorFractional {
+
+    // the number of digits to keep after the decimal point.
+    int32 scale = 1;
+}
+
+// truncates a time point.
+message TimestampTruncate {
+
+    // the truncation unit.
+    TruncateUnit unit = 1;
+
+    // the optional sub-second scale.
+    oneof scale_optional {
+
+        // the number of digits to keep after the decimal point of the seconds, only if the unit is SECOND.
+        int32 scale = 2;
+    }
+}
+
+// truncates a date.
+message DateTruncate {
+
+    // the truncation unit. only YEAR, MONTH and DAY are available.
+    TruncateUnit unit = 1;
+}
+
+// the partition key element of partitioned tables. (see yugawara::storage::partition_key_element)
+message PartitionKeyElement {
+
+    // the name of the source index key column.
+    string column = 1;
+
+    // the optional element name.
+    oneof name_optional {
+
+        // the element name, only if it differs from the source column name (that is, the element is a virtual column).
+        string name = 2;
+    }
+
+    // the prefix extractor to compute the element value from the source column.
+    // if none of them is set, the whole column value is used.
+    oneof prefix_extractor {
+
+        // extracts the prefix characters.
+        CharacterPrefix character_prefix = 10;
+
+        // extracts the prefix octets.
+        BinaryPrefix binary_prefix = 11;
+
+        // extracts the quotient of the division.
+        FloorDivision floor_division = 12;
+
+        // truncates the fractional part.
+        FloorFractional floor_fractional = 13;
+
+        // truncates the time point.
+        TimestampTruncate timestamp_truncate = 14;
+
+        // truncates the date.
+        DateTruncate date_truncate = 15;
+    }
+}
+
+// definition of partitioned tables.
+message PartitionDefinition {
+
+    // the partition key elements, in the order of the partition key.
+    repeated PartitionKeyElement partition_key_columns = 1;
 }
 
 /* For text-based table definition (deprecated). */

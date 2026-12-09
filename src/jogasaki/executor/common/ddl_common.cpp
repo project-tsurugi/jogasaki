@@ -37,6 +37,7 @@
 #include <jogasaki/recovery/storage_options.h>
 #include <jogasaki/request_context.h>
 #include <jogasaki/sos/adapter/adapter.h>
+#include <jogasaki/sos/adapter/partitioned.h>
 #include <jogasaki/status.h>
 #include <jogasaki/storage/storage_list.h>
 #include <jogasaki/storage/storage_manager.h>
@@ -237,6 +238,30 @@ bool create_primary_storage(
 
     sharksfin::StorageOptions options{};
     options.payload(std::move(storage));
+    if(! primary_idx.partition_key_columns().empty()) {
+        // create partitioned table
+        sos::adapter::partition_spec spec{};
+        if(auto res = sos::adapter::make_partition_spec(primary_idx, spec); res != status::ok || ! opt.has_value()) {
+            set_error_context(
+                context,
+                error_code::unsupported_runtime_feature_exception,
+                "partitioned table with virtual columns or without storage key is not supported",
+                status::err_unsupported
+            );
+            return false;
+        }
+        if(auto stg = sos::adapter::create_partitioned_storage(opt.value(), options, spec); ! stg) {
+            set_error_context(
+                context,
+                error_code::target_already_exists_exception,
+                "failed to create partitioned storage",
+                status::err_already_exists
+            );
+            return false;
+        }
+        tid = entry_id;
+        return true;
+    }
     if(auto stg = sos::adapter::create_storage(
            (opt.has_value() ? opt.value() : primary_idx.simple_name()), options); ! stg) {
         set_error_context(

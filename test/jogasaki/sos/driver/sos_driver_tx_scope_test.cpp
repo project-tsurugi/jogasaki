@@ -1,0 +1,133 @@
+/*
+ * Copyright 2018-2026 Project Tsurugi.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+#include <memory>
+#include <gtest/gtest.h>
+
+#include <jogasaki/sos/driver/driver.h>
+#include <jogasaki/status.h>
+
+namespace jogasaki::sos::driver {
+
+// tests for the block entries held by tx_scope and request_scope (no storage access)
+class sos_driver_tx_scope_test : public ::testing::Test {
+public:
+    std::shared_ptr<instance> inst_{std::make_shared<instance>("T", nullptr)};  //NOLINT
+};
+
+TEST_F(sos_driver_tx_scope_test, committed_keeps_created_entry) {
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, true));
+        EXPECT_EQ(1, e->lock_.load());
+        EXPECT_EQ(1, e->refs_.load());
+    }
+    EXPECT_EQ(0, e->lock_.load());
+    EXPECT_EQ(1, e->refs_.load());
+    txs->notify_end_transaction(true);
+    ASSERT_TRUE(inst_->has_entry(1));
+    EXPECT_EQ(0, e->refs_.load());
+}
+
+TEST_F(sos_driver_tx_scope_test, not_committed_removes_created_entry) {
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, true));
+    }
+    EXPECT_EQ(1, e->refs_.load());
+    txs->notify_end_transaction(false);
+    EXPECT_FALSE(inst_->has_entry(1));
+}
+
+TEST_F(sos_driver_tx_scope_test, not_committed_keeps_existing_entry) {
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, false));
+    }
+    txs->notify_end_transaction(false);
+    ASSERT_TRUE(inst_->has_entry(1));
+    EXPECT_EQ(0, e->refs_.load());
+}
+
+TEST_F(sos_driver_tx_scope_test, references_released_before_destruction) {
+    // the references are released on the notification, without waiting for the destruction of tx_scope
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    auto* e2 = inst_->find_or_create_entry(2);
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, false));
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, false));  // acquiring again does nothing
+    }
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, false));  // same block from another statement
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 2, false));
+    }
+    EXPECT_EQ(1, e->refs_.load());
+    EXPECT_EQ(1, e2->refs_.load());
+    txs->notify_end_transaction(false);
+    EXPECT_EQ(0, e->refs_.load());
+    EXPECT_EQ(0, e2->refs_.load());
+}
+
+TEST_F(sos_driver_tx_scope_test, second_notification_does_nothing) {
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, true));
+    }
+    txs->notify_end_transaction(true);
+    txs->notify_end_transaction(false);
+    ASSERT_TRUE(inst_->has_entry(1));
+    EXPECT_EQ(0, e->refs_.load());
+    txs.reset();
+    EXPECT_TRUE(inst_->has_entry(1));
+}
+
+TEST_F(sos_driver_tx_scope_test, destruction_without_notification) {
+    // treated as not committed
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->acquire(inst_, 1, true));
+    }
+    EXPECT_EQ(1, e->refs_.load());
+    txs.reset();
+    EXPECT_FALSE(inst_->has_entry(1));
+}
+
+TEST_F(sos_driver_tx_scope_test, request_scope_outlives_notification) {
+    // the request scope of the finished statement may remain after the notification
+    auto txs = create_tx_scope();
+    auto* e = inst_->find_or_create_entry(1);
+    auto rs = txs->create_request_scope();
+    ASSERT_EQ(status::ok, rs->acquire(inst_, 1, false));
+    txs->notify_end_transaction(true);
+    EXPECT_EQ(0, e->refs_.load());
+    EXPECT_EQ(1, e->lock_.load());
+    rs.reset();
+    EXPECT_EQ(0, e->lock_.load());
+}
+
+}  // namespace jogasaki::sos::driver

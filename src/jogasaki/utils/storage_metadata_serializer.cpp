@@ -66,6 +66,8 @@
 #include <yugawara/storage/column_value.h>
 #include <yugawara/storage/column_value_kind.h>
 #include <yugawara/storage/index_feature.h>
+#include <yugawara/storage/partition/prefix_extractor.h>
+#include <yugawara/storage/partition_key_element.h>
 #include <yugawara/storage/sequence.h>
 #include <yugawara/storage/table.h>
 #include <yugawara/variable/criteria.h>
@@ -331,6 +333,81 @@ static std::optional<::jogasaki::proto::metadata::storage::IndexFeature> from(yu
     }
 }
 
+static proto::metadata::storage::TruncateUnit from(yugawara::storage::partition::date_unit unit) {
+    using kind = yugawara::storage::partition::date_unit;
+    switch(unit) {
+        case kind::year: return proto::metadata::storage::TruncateUnit::YEAR;
+        case kind::month: return proto::metadata::storage::TruncateUnit::MONTH;
+        case kind::day: return proto::metadata::storage::TruncateUnit::DAY;
+    }
+    std::abort();
+}
+
+static proto::metadata::storage::TruncateUnit from(yugawara::storage::partition::timestamp_unit unit) {
+    using kind = yugawara::storage::partition::timestamp_unit;
+    switch(unit) {
+        case kind::year: return proto::metadata::storage::TruncateUnit::YEAR;
+        case kind::month: return proto::metadata::storage::TruncateUnit::MONTH;
+        case kind::day: return proto::metadata::storage::TruncateUnit::DAY;
+        case kind::hour: return proto::metadata::storage::TruncateUnit::HOUR;
+        case kind::minute: return proto::metadata::storage::TruncateUnit::MINUTE;
+        case kind::second: return proto::metadata::storage::TruncateUnit::SECOND;
+    }
+    std::abort();
+}
+
+static void serialize_prefix_extractor(
+    yugawara::storage::partition::prefix_extractor const& extractor,
+    proto::metadata::storage::PartitionKeyElement& out
+) {
+    using kind = yugawara::storage::partition::prefix_extractor_kind;
+    switch(extractor.kind()) {
+        case kind::nothing: break;
+        case kind::character_prefix:
+            out.mutable_character_prefix()->set_length(extractor.element<kind::character_prefix>().length());
+            break;
+        case kind::binary_prefix:
+            out.mutable_binary_prefix()->set_length(extractor.element<kind::binary_prefix>().length());
+            break;
+        case kind::floor_division:
+            out.mutable_floor_division()->set_integer_divisor(extractor.element<kind::floor_division>().divisor());
+            break;
+        case kind::floor_fractional:
+            out.mutable_floor_fractional()->set_scale(
+                static_cast<std::int32_t>(extractor.element<kind::floor_fractional>().scale())
+            );
+            break;
+        case kind::date_truncate:
+            out.mutable_date_truncate()->set_unit(from(extractor.element<kind::date_truncate>().unit()));
+            break;
+        case kind::timestamp_truncate: {
+            auto const& e = extractor.element<kind::timestamp_truncate>();
+            auto* t = out.mutable_timestamp_truncate();
+            t->set_unit(from(e.unit()));
+            if(e.unit() == yugawara::storage::partition::timestamp_unit::second) {
+                t->set_scale(static_cast<std::int32_t>(e.second_scale()));
+            }
+            break;
+        }
+    }
+}
+
+static void serialize_partition(
+    std::vector<yugawara::storage::partition_key_element> const& elements,
+    proto::metadata::storage::PartitionDefinition& out
+) {
+    auto* columns = out.mutable_partition_key_columns();
+    for(auto&& e : elements) {
+        auto* pe = columns->Add();
+        auto source = e.column().simple_name();
+        pe->mutable_column()->assign(source);
+        if(e.column_name() != source) {
+            pe->set_name(std::string{e.column_name()});
+        }
+        serialize_prefix_extractor(e.prefix_extractor(), *pe);
+    }
+}
+
 static void serialize_index(
     yugawara::storage::index const& idx,
     proto::metadata::storage::IndexDefinition& idef,
@@ -370,6 +447,10 @@ static void serialize_index(
         if(auto feature = from(f)) {
             features->Add(*feature);
         }
+    }
+
+    if(! idx.partition_key_columns().empty()) {
+        serialize_partition(idx.partition_key_columns(), *idef.mutable_partition());
     }
 }
 
@@ -700,6 +781,94 @@ static yugawara::storage::index_feature_set features(::jogasaki::proto::metadata
     return ret;
 }
 
+[[noreturn]] static void throw_invalid_partition(std::string_view message) {
+    throw_exception(storage_metadata_exception{
+        status::err_unknown,
+        error_code::sql_execution_exception,
+        string_builder{} << "invalid partition definition: " << message << string_builder::to_string
+    });
+}
+
+static yugawara::storage::partition::date_unit date_unit(proto::metadata::storage::TruncateUnit unit) {
+    using kind = yugawara::storage::partition::date_unit;
+    switch(unit) {
+        case proto::metadata::storage::TruncateUnit::YEAR: return kind::year;
+        case proto::metadata::storage::TruncateUnit::MONTH: return kind::month;
+        case proto::metadata::storage::TruncateUnit::DAY: return kind::day;
+        default: break;
+    }
+    throw_invalid_partition(string_builder{} << "unexpected date truncate unit:" << unit << string_builder::to_string);
+}
+
+static yugawara::storage::partition::timestamp_unit timestamp_unit(proto::metadata::storage::TruncateUnit unit) {
+    using kind = yugawara::storage::partition::timestamp_unit;
+    switch(unit) {
+        case proto::metadata::storage::TruncateUnit::YEAR: return kind::year;
+        case proto::metadata::storage::TruncateUnit::MONTH: return kind::month;
+        case proto::metadata::storage::TruncateUnit::DAY: return kind::day;
+        case proto::metadata::storage::TruncateUnit::HOUR: return kind::hour;
+        case proto::metadata::storage::TruncateUnit::MINUTE: return kind::minute;
+        case proto::metadata::storage::TruncateUnit::SECOND: return kind::second;
+        default: break;
+    }
+    throw_invalid_partition(
+        string_builder{} << "unexpected timestamp truncate unit:" << unit << string_builder::to_string
+    );
+}
+
+static yugawara::storage::partition::prefix_extractor prefix_extractor(
+    proto::metadata::storage::PartitionKeyElement const& pe
+) {
+    namespace partition = yugawara::storage::partition;
+    using kind = proto::metadata::storage::PartitionKeyElement::PrefixExtractorCase;
+    switch(pe.prefix_extractor_case()) {
+        case kind::PREFIX_EXTRACTOR_NOT_SET: return {};
+        case kind::kCharacterPrefix: return partition::character_prefix{pe.character_prefix().length()};
+        case kind::kBinaryPrefix: return partition::binary_prefix{pe.binary_prefix().length()};
+        case kind::kFloorDivision:
+            if(pe.floor_division().divisor_case() != proto::metadata::storage::FloorDivision::kIntegerDivisor) {
+                throw_invalid_partition("floor division with non-integer divisor is not supported");
+            }
+            return partition::floor_division{pe.floor_division().integer_divisor()};
+        case kind::kFloorFractional:
+            if(pe.floor_fractional().scale() < 0) {
+                throw_invalid_partition("negative scale of floor fractional");
+            }
+            return partition::floor_fractional{static_cast<std::size_t>(pe.floor_fractional().scale())};
+        case kind::kTimestampTruncate: {
+            auto const& t = pe.timestamp_truncate();
+            if(t.scale() < 0) {
+                throw_invalid_partition("negative scale of timestamp truncate");
+            }
+            return partition::timestamp_truncate{timestamp_unit(t.unit()), static_cast<std::size_t>(t.scale())};
+        }
+        case kind::kDateTruncate: return partition::date_truncate{date_unit(pe.date_truncate().unit())};
+    }
+    throw_invalid_partition("unknown prefix extractor");
+}
+
+static std::vector<yugawara::storage::partition_key_element> partition_key_columns(
+    proto::metadata::storage::PartitionDefinition const& def,
+    yugawara::storage::table const& tbl
+) {
+    std::vector<yugawara::storage::partition_key_element> ret{};
+    ret.reserve(def.partition_key_columns_size());
+    for(auto&& pe : def.partition_key_columns()) {
+        auto* c = find_column(tbl, pe.column());
+        if(c == nullptr) {
+            throw_invalid_partition(
+                string_builder{} << "partition key column '" << pe.column() << "' not found in the base table"
+                                 << string_builder::to_string
+            );
+        }
+        auto name = pe.name_optional_case() != proto::metadata::storage::PartitionKeyElement::NAME_OPTIONAL_NOT_SET ?
+            pe.name() :
+            pe.column();
+        ret.emplace_back(*c, std::move(name), prefix_extractor(pe));
+    }
+    return ret;
+}
+
 static void deserialize_index(
     ::jogasaki::proto::metadata::storage::IndexDefinition const& idef,
     std::shared_ptr<yugawara::storage::table const> tbl,
@@ -758,6 +927,9 @@ static void deserialize_index(
         features(idef),
         idef.description()
     );
+    if(idef.has_partition()) {
+        out->partition_key_columns() = partition_key_columns(idef.partition(), out->table());
+    }
 }
 
 void storage_metadata_serializer::deserialize(

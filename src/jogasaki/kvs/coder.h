@@ -388,5 +388,26 @@ status consume_stream_nullable(
     coding_spec spec,
     coding_context& ctx);
 
+/**
+ * @brief read kvs binary representation, proceed the stream, and discard the result, without reporting errors
+ * @details this is used to find the field boundaries of the input that is not always a complete encoded key,
+ * such as the pivots of the parallel scan. Unlike consume_stream(), this doesn't log the input not holding
+ * the valid encoded field.
+ * @param src the stream where the encoded data is read
+ * @param type the type of the field that holds decoded data
+ * @param spec the coding spec for the decoded field
+ * @param nullable whether the field is nullable
+ * @param ctx the context of the encoding/decoding
+ * @return true if the field is consumed
+ * @return false if the stream doesn't hold the valid encoded field (e.g. the input ends in the middle of the
+ * field). The read stream state should be reset or discarded in this case.
+ */
+bool try_consume_stream(
+    readable_stream& src,
+    meta::field_type const& type,
+    coding_spec spec,
+    bool nullable,
+    coding_context& ctx);
+
 }
 

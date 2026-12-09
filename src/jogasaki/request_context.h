@@ -42,6 +42,7 @@
 #include <jogasaki/scheduler/job_context.h>
 #include <jogasaki/status.h>
 #include <jogasaki/storage/shared_lock.h>
+#include <jogasaki/sos/driver/driver.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/interference_size.h>
 
@@ -295,6 +296,22 @@ public:
      */
     void writer_pool(std::shared_ptr<executor::io::writer_pool> arg) noexcept;
 
+    /**
+     * @brief accessor for the SoS request scope
+     * @return nullptr if the statement does not touch partitioned tables
+     */
+    [[nodiscard]] sos::driver::request_scope* sos_request_scope() const noexcept {
+        return sos_request_scope_.get();
+    }
+
+    /**
+     * @brief setter for the SoS request scope
+     * @param arg the request scope of the statement accessing partitioned tables
+     */
+    void sos_request_scope(std::unique_ptr<sos::driver::request_scope> arg) noexcept {
+        sos_request_scope_ = std::move(arg);
+    }
+
 private:
     std::shared_ptr<class configuration> config_{std::make_shared<class configuration>()};
     std::shared_ptr<memory::lifo_paged_memory_resource> request_resource_{};
@@ -320,6 +337,7 @@ private:
     std::shared_ptr<commit_context> commit_ctx_{};
     std::unique_ptr<storage::shared_lock> storage_lock_{};
     std::shared_ptr<executor::io::writer_pool> writer_pool_{};
+    std::unique_ptr<sos::driver::request_scope> sos_request_scope_{};
 };
 
 /**

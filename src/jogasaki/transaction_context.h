@@ -35,6 +35,7 @@
 #include <jogasaki/status.h>
 #include <jogasaki/storage/reference_scope.h>
 #include <jogasaki/storage/unique_lock.h>
+#include <jogasaki/sos/driver/driver.h>
 #include <jogasaki/termination_state.h>
 #include <jogasaki/transaction_state.h>
 #include <jogasaki/utils/interference_size.h>
@@ -448,6 +449,18 @@ public:
     void reset_storage_ref_scope() noexcept;
 
     /**
+     * @brief get or create the SoS transaction scope (thread-safe)
+     */
+    [[nodiscard]] sos::driver::tx_scope& sos_tx_scope();
+
+    /**
+     * @brief end the SoS transaction scope
+     * @details this does nothing if the transaction does not access partitioned tables.
+     * @param committed whether the transaction is committed successfully
+     */
+    void end_sos_tx_scope(bool committed) noexcept;
+
+    /**
      * @brief add a storage entry to the transaction-level reference scope
      * @param entry the storage entry to reference
      * @details Increments the ref_transaction_count for the given storage entry so that
@@ -481,6 +494,9 @@ private:
     transaction_state state_{};
     std::unique_ptr<storage::unique_lock> storage_lock_{};
     std::unique_ptr<storage::reference_scope> storage_ref_scope_{};
+    std::mutex sos_mutex_{};
+    std::unique_ptr<sos::driver::tx_scope> sos_tx_scope_{};
+    std::atomic_bool sos_tx_scope_created_{};
 
     cache_align static inline std::atomic_size_t surrogate_id_source_{};  //NOLINT
 };

@@ -93,6 +93,8 @@
 #include <jogasaki/executor/tables.h>
 #include <jogasaki/external_log/event_logging.h>
 #include <jogasaki/kvs/database.h>
+#include <jogasaki/sos/adapter/adapter.h>
+#include <jogasaki/sos/adapter/partitioned.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/storage_dump.h>
 #include <jogasaki/kvs/system_storage.h>
@@ -460,6 +462,7 @@ database::database() : database(std::make_shared<class configuration>()) {}
 
 bool database::init() {
     global::storage_manager()->clear(); // clean up global objects first
+    sos::adapter::reset_registry(); // partitioned tables are registered again on recovery
     global::config_pool(cfg_);
     if(initialized_) {
         return true;
@@ -1357,7 +1360,35 @@ status database::recover_index_metadata(  //NOLINT(readability-function-cognitiv
                 LOG_LP(ERROR) << "Metadata recovery failed. Invalid metadata:" << *err;
                 return err->status();
             }
+            if(is_primary && idef.has_partition()) {
+                if(auto res = recover_partitioned_table(name, storage_key); res != status::ok) {
+                    return res;
+                }
+            }
         }
+    }
+    return status::ok;
+}
+
+status database::recover_partitioned_table(std::string_view name, std::optional<std::string_view> storage_key) {
+    if(! storage_key.has_value()) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Partitioned table without storage key:" << name;
+        return status::err_unknown;
+    }
+    auto idx = tables_->find_index(name);
+    if(! idx) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Partitioned table not found:" << name;
+        return status::err_unknown;
+    }
+    sos::adapter::partition_spec spec{};
+    if(auto res = sos::adapter::make_partition_spec(*idx, spec); res != status::ok) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Unsupported partition definition:" << name;
+        return res;
+    }
+    if(auto res = sos::adapter::register_partitioned_table(*storage_key, spec); res != status::ok) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Registering partitioned table failed:" << name
+                      << " status:" << res;
+        return res;
     }
     return status::ok;
 }
@@ -1386,6 +1417,10 @@ status database::recover_metadata() {
         return res;
     }
     global::storage_manager()->init_next_surrogate_id(max_surrogate_id + 1);
+    if(auto res = sos::adapter::recover(); res != status::ok) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Recovering partitioned tables failed status:" << res;
+        return res;
+    }
     return status::ok;
 }
 

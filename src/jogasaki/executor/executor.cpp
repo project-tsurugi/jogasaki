@@ -1146,6 +1146,7 @@ scheduler::job_context::job_id_type commit_async(
 
                 // release storage lock and storage reference scope as soon as commit callback completes
                 // TODO when commit fails for tx with DDL, we need to repair storage metadata and then unlock
+                rctx->transaction()->end_sos_tx_scope(st == ::sharksfin::StatusCode::OK);
                 rctx->transaction()->reset_storage_ref_scope();
                 rctx->transaction()->storage_lock(nullptr);
             });

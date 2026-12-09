@@ -41,6 +41,8 @@
 #include <yugawara/storage/column_value.h>
 #include <yugawara/storage/configurable_provider.h>
 #include <yugawara/storage/index_feature.h>
+#include <yugawara/storage/partition/prefix_extractor.h>
+#include <yugawara/storage/partition_key_element.h>
 #include <yugawara/storage/relation_kind.h>
 #include <yugawara/storage/sequence.h>
 #include <yugawara/storage/table.h>
@@ -579,5 +581,132 @@ TEST_F(storage_metadata_serializer_test, already_exists_error) {
     auto i = deserialized->find_index("TT");
 }
 
+
+TEST_F(storage_metadata_serializer_test, partitioned_table) {
+    std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+        "TT",
+        {
+            { "C0", type::int8(), nullity{false} },
+            { "C1", type::character(type::varying), nullity{false} },
+            { "C2", type::int4(), nullity{false} },
+            { "C3", type::int8(), nullity{true} },
+        },
+    });
+    auto primary = provider_.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+            t->columns()[1],
+            t->columns()[2],
+        },
+        {
+            t->columns()[3],
+        },
+        index_features_
+    });
+    primary->partition_key_columns() = {
+        storage::partition_key_element{t->columns()[0]},
+        storage::partition_key_element{t->columns()[1]},
+    };
+    auto deserialized = std::make_shared<storage::configurable_provider>();
+    test_index(*primary, provider_, *deserialized);
+    auto i = deserialized->find_index("TT");
+    ASSERT_TRUE(i);
+    auto const& pk = i->partition_key_columns();
+    ASSERT_EQ(2, pk.size());
+    EXPECT_EQ("C0", pk[0].column().simple_name());
+    EXPECT_EQ("C0", pk[0].column_name());
+    EXPECT_FALSE(pk[0].prefix_extractor());
+    EXPECT_EQ("C1", pk[1].column().simple_name());
+    EXPECT_EQ("C1", pk[1].column_name());
+    EXPECT_FALSE(pk[1].prefix_extractor());
+}
+
+TEST_F(storage_metadata_serializer_test, non_partitioned_table) {
+    std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+        "TT",
+        {
+            { "C0", type::int8(), nullity{false} },
+        },
+    });
+    auto primary = provider_.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+        },
+        {},
+        index_features_
+    });
+    storage_metadata_serializer ser{};
+    proto::metadata::storage::IndexDefinition idef{};
+    ASSERT_NO_THROW(ser.serialize(*primary, idef));
+    EXPECT_FALSE(idef.has_partition());
+    auto deserialized = std::make_shared<storage::configurable_provider>();
+    test_index(*primary, provider_, *deserialized);
+    auto i = deserialized->find_index("TT");
+    ASSERT_TRUE(i);
+    EXPECT_TRUE(i->partition_key_columns().empty());
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_prefix_extractors) {
+    namespace partition = storage::partition;
+    std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+        "TT",
+        {
+            { "C0", type::character(type::varying), nullity{false} },
+            { "C1", type::octet(type::varying), nullity{false} },
+            { "C2", type::int8(), nullity{false} },
+            { "C3", type::decimal(10, 2), nullity{false} },
+            { "C4", type::date(), nullity{false} },
+            { "C5", type::time_point(), nullity{false} },
+            { "C6", type::time_point(), nullity{false} },
+        },
+    });
+    auto primary = provider_.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+            t->columns()[1],
+            t->columns()[2],
+            t->columns()[3],
+            t->columns()[4],
+            t->columns()[5],
+            t->columns()[6],
+        },
+        {},
+        index_features_
+    });
+    std::vector<partition::prefix_extractor> extractors{
+        partition::character_prefix{3},
+        partition::binary_prefix{4},
+        partition::floor_division{100},
+        partition::floor_fractional{1},
+        partition::date_truncate{partition::date_unit::month},
+        partition::timestamp_truncate{partition::timestamp_unit::day},
+        partition::timestamp_truncate{partition::timestamp_unit::second, 3},
+    };
+    for(std::size_t n = 0; n < extractors.size(); ++n) {
+        primary->partition_key_columns().emplace_back(
+            t->columns()[n],
+            "V" + std::to_string(n),
+            extractors[n]
+        );
+    }
+    auto deserialized = std::make_shared<storage::configurable_provider>();
+    test_index(*primary, provider_, *deserialized);
+    auto i = deserialized->find_index("TT");
+    ASSERT_TRUE(i);
+    auto const& pk = i->partition_key_columns();
+    ASSERT_EQ(extractors.size(), pk.size());
+    for(std::size_t n = 0; n < extractors.size(); ++n) {
+        SCOPED_TRACE(n);
+        EXPECT_EQ(t->columns()[n].simple_name(), pk[n].column().simple_name());
+        EXPECT_EQ("V" + std::to_string(n), pk[n].column_name());
+        EXPECT_EQ(extractors[n], pk[n].prefix_extractor());
+    }
+}
 
 }

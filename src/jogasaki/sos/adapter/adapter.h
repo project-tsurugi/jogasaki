@@ -31,7 +31,7 @@ class request_context;
 /**
  * @brief the SoS (storage of storages) adapter
  * @details the entry point for the SQL execution engine to access the storages of tables and indices.
- * Currently all storages are delegated to `kvs::storage`.
+ * The storages of partitioned tables are delegated to the SoS driver, and others to `kvs::storage`.
  */
 namespace jogasaki::sos::adapter {
 
@@ -63,5 +63,26 @@ std::unique_ptr<storage> create_storage(std::string_view storage_key, sharksfin:
  * @return any other error
  */
 status begin_statement(request_context& rctx, ::jogasaki::storage::storage_list_view storages);
+
+struct partition_spec;
+
+/**
+ * @brief create the storage for a partitioned table and register it
+ * @param storage_key the storage key of the partitioned table (the management table)
+ * @param options the storage options
+ * @param spec the partition spec of the table
+ * @return the storage handle of the newly created storage
+ * @return nullptr if the storage already exists
+ */
+std::unique_ptr<storage> create_partitioned_storage(
+    std::string_view storage_key,
+    sharksfin::StorageOptions const& options,
+    partition_spec const& spec
+);
+
+/**
+ * @brief clear the registry of partitioned tables (on database start)
+ */
+void reset_registry();
 
 }  // namespace jogasaki::sos::adapter

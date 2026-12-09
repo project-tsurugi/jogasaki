@@ -29,6 +29,9 @@
 namespace jogasaki::sos::adapter {
 
 std::unique_ptr<storage> get_storage(std::string_view storage_key) {
+    if(auto e = global_registry().find(storage_key); e.has_value()) {
+        return std::make_unique<partitioned_storage>(std::string{storage_key}, std::move(*e));
+    }
     auto stg = global::db()->get_storage(storage_key);
     if(! stg) {
         return nullptr;
@@ -67,6 +70,26 @@ status begin_statement(request_context& rctx, ::jogasaki::storage::storage_list_
     auto& txs = tx->sos_tx_scope();
     rctx.sos_request_scope(txs.create_request_scope());
     return status::ok;
+}
+
+std::unique_ptr<storage> create_partitioned_storage(
+    std::string_view storage_key,
+    sharksfin::StorageOptions const& options,
+    partition_spec const& spec
+) {
+    std::shared_ptr<driver::instance> inst{};
+    if(auto res = driver::create_instance(storage_key, options, inst); res != status::ok) {
+        return nullptr;
+    }
+    registry_entry entry{std::move(inst), std::make_shared<partition_key_mapper const>(spec)};
+    if(! global_registry().add(storage_key, entry)) {
+        return nullptr;
+    }
+    return std::make_unique<partitioned_storage>(std::string{storage_key}, std::move(entry));
+}
+
+void reset_registry() {
+    global_registry().clear();
 }
 
 }  // namespace jogasaki::sos::adapter

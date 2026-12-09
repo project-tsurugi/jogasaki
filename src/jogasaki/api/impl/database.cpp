@@ -93,6 +93,7 @@
 #include <jogasaki/executor/tables.h>
 #include <jogasaki/external_log/event_logging.h>
 #include <jogasaki/kvs/database.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/storage_dump.h>
 #include <jogasaki/kvs/system_storage.h>
@@ -460,6 +461,7 @@ database::database() : database(std::make_shared<class configuration>()) {}
 
 bool database::init() {
     global::storage_manager()->clear(); // clean up global objects first
+    sos::adapter::reset_registry(); // partitioned tables are registered again on recovery
     global::config_pool(cfg_);
     if(initialized_) {
         return true;

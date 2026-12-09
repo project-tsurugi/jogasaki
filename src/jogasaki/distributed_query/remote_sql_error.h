@@ -28,13 +28,14 @@
 #include <jogasaki/api/impl/map_error_code.h>
 #include <jogasaki/error/error_info.h>
 #include <jogasaki/proto/sql/response.pb.h>
+#include <jogasaki/utils/sanitize_utf8.h>
 
 namespace jogasaki::distributed_query {
 inline std::string serialize_remote_sql_error(error::error_info const& info) {
     proto::sql::response::Error out{};
     out.set_code(api::impl::map_error(info.code()));
-    out.set_detail(std::string{info.message()});
-    out.set_supplemental_text(std::string{info.supplemental_text()});
+    out.set_detail(utils::sanitize_utf8(info.message()));
+    out.set_supplemental_text(utils::sanitize_utf8(info.supplemental_text()));
     return out.SerializeAsString();
 }
 // The SQL wire contract carries a public error code, not the worker's internal status.

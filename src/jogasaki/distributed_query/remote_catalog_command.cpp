@@ -31,13 +31,21 @@ error_code execute_create_foreign_catalog(
         diagnostic = "remote catalog manager is not available";
         return error_code::sql_execution_exception;
     }
-    if (reference.remote_server_name == "local") {
-        diagnostic = "remote server name 'local' is reserved";
-        return error_code::sql_execution_exception;
-    }
     if (!valid_remote_catalog_identifier(reference.catalog_name) ||
         !valid_remote_catalog_identifier(reference.remote_server_name)) {
         diagnostic = "invalid remote catalog or server name";
+        return error_code::sql_execution_exception;
+    }
+    // As with CREATE TABLE / CREATE INDEX, the existence of the object being created is checked first.
+    if (catalogs.find_catalog(reference.catalog_name)) {
+        if (command.if_catalog_not_exists) {
+            return error_code::none;
+        }
+        diagnostic = "remote catalog already exists: " + reference.catalog_name;
+        return error_code::target_already_exists_exception;
+    }
+    if (reference.remote_server_name == "local") {
+        diagnostic = "remote server name 'local' is reserved";
         return error_code::sql_execution_exception;
     }
     if (!channels.find_channel(reference.remote_server_name)) {
@@ -47,28 +55,17 @@ error_code execute_create_foreign_catalog(
         diagnostic = "remote server not found: " + reference.remote_server_name;
         return error_code::target_not_found_exception;
     }
-    if (catalogs.find_catalog(reference.catalog_name)) {
-        if (command.if_catalog_not_exists) {
-            return error_code::none;
-        }
-        diagnostic = "remote catalog already exists: " + reference.catalog_name;
-        return error_code::target_already_exists_exception;
-    }
     std::shared_ptr<error::error_info> local_failure{};
     auto* failure_out = failure ? failure : &local_failure;
     auto code = catalogs.create(reference, channels, diagnostic, failure_out);
-    if (code == error_code::target_already_exists_exception && !*failure_out) {
-        // A reservation is not a published catalog: do not report a conditional success
-        // while another fetch could still fail.
-        if (!catalogs.find_catalog(reference.catalog_name)) {
-            diagnostic = "remote catalog creation is in progress: " + reference.catalog_name;
-            return error_code::cc_exception;
-        }
-        if (command.if_catalog_not_exists) {
-            diagnostic.clear();
-            return error_code::none;
-        }
+    if (code == error_code::target_already_exists_exception && !*failure_out &&
+        catalogs.find_catalog(reference.catalog_name) && command.if_catalog_not_exists) {
+        // published by another create() after the check above
+        diagnostic.clear();
+        return error_code::none;
     }
+    // A catalog whose creation is still in progress is reported as already existing even with IF NOT EXISTS,
+    // as a concurrent CREATE TABLE of the same name is.
     return code;
 }
 

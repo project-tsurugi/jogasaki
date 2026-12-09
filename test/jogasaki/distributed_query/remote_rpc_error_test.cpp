@@ -52,7 +52,7 @@ TEST(remote_rpc_error_test, classifies_success_and_internal_failures) {
 
     for (auto code : {grpc::StatusCode::DATA_LOSS, grpc::StatusCode::INTERNAL}) {
         auto internal = distributed_query::classify_remote_rpc_error(code);
-        EXPECT_EQ(error_code::internal_exception, internal.code);
+        EXPECT_EQ(error_code::sql_execution_exception, internal.code);
     }
 }
 

@@ -195,4 +195,49 @@ TEST(remote_sql_error_test, uses_sql_detail_only_for_matching_unknown_status) {
 
 
 
+TEST(remote_sql_error_test, mismatch_takes_precedence_over_invalid_sql_details) {
+    proto::sql::response::Error detail{};
+    detail.set_code(proto::sql::error::VALUE_EVALUATION_EXCEPTION);
+    auto duplicate = status_envelope(2, "inner", &detail);
+    append_sql_detail(duplicate, detail);
+    auto invalid = status_envelope(2, "inner");
+    append_any_detail(invalid, "type.googleapis.com/jogasaki.proto.sql.response.Error", "not-protobuf");
+    proto::sql::response::Error unspecified{};
+    for (auto const& bytes : {duplicate, invalid, status_envelope(2, "inner", &unspecified)}) {
+        bool protocol_error{};
+        EXPECT_FALSE(distributed_query::deserialize_remote_sql_error(bytes, 2, "outer", protocol_error));
+        EXPECT_TRUE(protocol_error);
+    }
+}
+
+TEST(remote_sql_error_test, omitted_message_is_empty_and_duplicate_message_is_rejected) {
+    proto::sql::response::Error detail{};
+    detail.set_code(proto::sql::error::VALUE_EVALUATION_EXCEPTION);
+    std::string bytes{};
+    append_varint_field(bytes, 1, 2);
+    append_sql_detail(bytes, detail);
+    bool protocol_error{};
+    EXPECT_TRUE(distributed_query::deserialize_remote_sql_error(bytes, 2, "", protocol_error));
+    EXPECT_FALSE(protocol_error);
+    EXPECT_FALSE(distributed_query::deserialize_remote_sql_error(bytes, 2, "outer", protocol_error));
+    EXPECT_TRUE(protocol_error);
+    append_bytes_field(bytes, 2, "");
+    append_bytes_field(bytes, 2, "");
+    EXPECT_FALSE(distributed_query::deserialize_remote_sql_error(bytes, 2, "", protocol_error));
+    EXPECT_FALSE(protocol_error);
+}
+
+TEST(remote_sql_error_test, malformed_envelope_does_not_become_protocol_error) {
+    std::string wrong_wire{};
+    append_bytes_field(wrong_wire, 1, "wrong wire type");
+    append_bytes_field(wrong_wire, 2, "inner");
+    auto invalid_any = status_envelope(2, "inner");
+    append_bytes_field(invalid_any, 3, std::string{"\x80", 1});
+    for (auto const& bytes : {wrong_wire, invalid_any}) {
+        bool protocol_error{};
+        EXPECT_FALSE(distributed_query::deserialize_remote_sql_error(bytes, 2, "outer", protocol_error));
+        EXPECT_FALSE(protocol_error);
+    }
+}
+
 } // namespace jogasaki::testing

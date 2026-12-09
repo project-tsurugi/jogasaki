@@ -46,7 +46,7 @@ struct remote_rpc_error {
         case grpc::StatusCode::INVALID_ARGUMENT:
             return {status::err_invalid_argument, error_code::sql_execution_exception, "failed: invalid RPC request"};
         case grpc::StatusCode::DATA_LOSS:
-            return {status::err_invalid_state, error_code::internal_exception, "failed: RPC reported data loss"};
+            return {status::err_invalid_state, error_code::sql_execution_exception, "failed: RPC reported data loss"};
         case grpc::StatusCode::UNIMPLEMENTED:
             return {status::err_unsupported, error_code::unsupported_runtime_feature_exception, "failed: unsupported feature"};
         case grpc::StatusCode::NOT_FOUND:
@@ -62,7 +62,7 @@ struct remote_rpc_error {
         case grpc::StatusCode::OUT_OF_RANGE:
             return {status::err_unknown, error_code::sql_execution_exception, "failed: RPC reported an out-of-range error"};
         case grpc::StatusCode::INTERNAL:
-            return {status::err_unknown, error_code::internal_exception, "failed: RPC internal error"};
+            return {status::err_unknown, error_code::sql_execution_exception, "failed: RPC internal error"};
         case grpc::StatusCode::UNAUTHENTICATED:
             return {status::err_unknown, error_code::sql_execution_exception, "failed: remote RPC authentication failed"};
         default:

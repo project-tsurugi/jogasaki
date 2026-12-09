@@ -91,6 +91,14 @@ std::unique_ptr<storage> create_partitioned_storage(
 status register_partitioned_table(std::string_view storage_key, partition_spec const& spec);
 
 /**
+ * @brief recover the state of the registered partitioned tables (on recovery)
+ * @details this is called after all partitioned tables are registered by register_partitioned_table().
+ * @return status::ok if successful
+ * @return any other error
+ */
+status recover();
+
+/**
  * @brief clear the registry of partitioned tables (on database start)
  */
 void reset_registry();

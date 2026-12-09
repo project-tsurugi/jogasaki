@@ -16,6 +16,7 @@
 #include "adapter.h"
 
 #include <utility>
+#include <vector>
 
 #include <jogasaki/executor/global.h>
 #include <jogasaki/kvs/database.h>
@@ -98,6 +99,14 @@ status register_partitioned_table(std::string_view storage_key, partition_spec c
         return status::err_already_exists;
     }
     return status::ok;
+}
+
+status recover() {
+    std::vector<std::shared_ptr<driver::instance>> instances{};
+    for(auto&& e : global_registry().entries()) {
+        instances.emplace_back(e.instance_);
+    }
+    return driver::recover(instances);
 }
 
 void reset_registry() {

@@ -237,6 +237,24 @@ TEST_F(sql_partitioned_table_test, unsupported_management_table_value) {
     test_stmt_err("SELECT * FROM p WHERE d = 20 AND s = 0", error_code::data_corruption_exception);
 }
 
+TEST_F(sql_partitioned_table_test, new_partition_after_recovery) {
+    if (kvs::implementation_id() == "memory") {
+        GTEST_SKIP() << "jogasaki-memory doesn't support recovery";
+    }
+    fill_basic();
+    restart();
+    // the partition ids of the new partitions must not collide with the existing ones
+    exec_both("INSERT INTO {} VALUES (50, 0, 500), (60, 0, 600)");
+    EXPECT_EQ(7, child_storages());
+    verify_basic_queries();
+    verify("SELECT * FROM {} WHERE d >= 50");
+    restart();
+    exec_both("INSERT INTO {} VALUES (70, 0, 700)");
+    EXPECT_EQ(8, child_storages());
+    verify_basic_queries();
+    verify("SELECT * FROM {} WHERE d >= 50");
+}
+
 TEST_F(sql_partitioned_table_test, backward_scan) {
     cfg_->enable_backward_scan(true);
     fill_basic();

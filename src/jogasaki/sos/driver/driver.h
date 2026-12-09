@@ -296,6 +296,16 @@ private:
 };
 
 /**
+ * @brief recover the state of the SoS instances from the existing storages
+ * @details this initializes the partition id to be assigned next for each instance to the maximum partition id of
+ * the existing child storages plus one, so that the new partitions do not collide with the existing ones.
+ * @param instances the instances to recover
+ * @return status::ok if successful
+ * @return any other error
+ */
+[[nodiscard]] status recover(std::vector<std::shared_ptr<instance>> const& instances);
+
+/**
  * @brief open the existing SoS instance (on recovery)
  * @param storage_key the storage key of the management table, which is the surrogate id of the partitioned table
  * @param out [out] the opened instance, available only when status::ok is returned
@@ -430,6 +440,12 @@ public:
         std::size_t limit,
         kvs::scan_options const& options
     );
+
+    /**
+     * @brief initialize the partition id to be assigned next (on recovery)
+     * @param partition_id the next partition id
+     */
+    void init_next_partition_id(std::uint64_t partition_id) noexcept;
 
     /**
      * @brief get the storage key of the child storage

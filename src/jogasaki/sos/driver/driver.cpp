@@ -493,6 +493,10 @@ status instance::content_scan(
     return status::ok;
 }
 
+void instance::init_next_partition_id(std::uint64_t partition_id) noexcept {
+    next_partition_id_.store(partition_id);
+}
+
 // ---------------------------------------------------------------- free functions
 
 status create_instance(
@@ -508,6 +512,38 @@ status create_instance(
         return status::err_already_exists;
     }
     out = std::make_shared<instance>(utils::from_big_endian(storage_key), std::move(stg));
+    return status::ok;
+}
+
+status recover(std::vector<std::shared_ptr<instance>> const& instances) {
+    if(instances.empty()) {
+        // avoid listing all storages on every startup when there is no partitioned table
+        return status::ok;
+    }
+    std::vector<std::string> names{};
+    if(auto res = global::db()->list_storages(names); res != status::ok) {
+        return res;
+    }
+    // child storage key is the storage key of the management table followed by the partition id
+    std::unordered_map<std::string_view, std::uint64_t> max_ids{};
+    for(auto&& inst : instances) {
+        max_ids.emplace(inst->storage_key(), 0);
+    }
+    for(auto&& n : names) {
+        if(n.size() <= sizeof(std::uint64_t)) {
+            continue;
+        }
+        std::string_view name{n};
+        auto prefix = name.substr(0, name.size() - sizeof(std::uint64_t));
+        auto it = max_ids.find(prefix);
+        if(it == max_ids.end()) {
+            continue;
+        }
+        it->second = std::max(it->second, utils::from_big_endian(name.substr(prefix.size())));
+    }
+    for(auto&& inst : instances) {
+        inst->init_next_partition_id(max_ids[inst->storage_key()] + 1);
+    }
     return status::ok;
 }
 

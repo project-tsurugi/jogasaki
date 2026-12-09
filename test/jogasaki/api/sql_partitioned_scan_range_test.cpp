@@ -161,6 +161,77 @@ public:
         EXPECT_EQ(status::ok, c.tx_->commit());
     }
 
+    static scan_result scan(
+        scan_context& c,
+        sos::adapter::storage& stg,
+        std::string_view bk,
+        kind bkind,
+        std::string_view ek,
+        kind ekind,
+        std::size_t limit,
+        bool reverse
+    ) {
+        scan_result ret{};
+        std::unique_ptr<sos::adapter::iterator> it{};
+        ret.st_ = stg.content_scan(*c.rctx_, *c.tctx_->object(), bk, bkind, ek, ekind, it, limit, reverse);
+        if(ret.st_ != status::ok) {
+            if(ret.st_ == status::not_found) {
+                ret.st_ = status::ok;  // treat as empty
+            }
+            return ret;
+        }
+        while(true) {
+            auto res = it->next();
+            if(res == status::not_found) {
+                break;
+            }
+            if(res != status::ok) {
+                ret.st_ = res;
+                return ret;
+            }
+            std::string_view k{};
+            if(auto r = it->read_key(k); r != status::ok) {
+                if(r == status::not_found) {
+                    continue;
+                }
+                ret.st_ = r;
+                return ret;
+            }
+            ret.keys_.emplace_back(k);
+        }
+        return ret;
+    }
+
+    // endpoints: all prefixes of the keys of x, those with the last byte incremented/decremented,
+    // and those followed by 0x00/0xff
+    std::vector<std::string> endpoints(scan_context& c) {
+        auto x = utils::get_existing_storage_by_index_name("x");
+        auto r = scan(c, *x, "", kind::unbound, "", kind::unbound, 0, false);
+        EXPECT_EQ(status::ok, r.st_);
+        std::set<std::string> ret{};
+        for(auto&& k : r.keys_) {
+            for(std::size_t len = 0; len <= k.size(); ++len) {
+                std::string p = k.substr(0, len);
+                ret.emplace(p);
+                ret.emplace(p + '\0');
+                ret.emplace(p + '\xff');
+                if(! p.empty()) {
+                    auto q = p;
+                    if(static_cast<unsigned char>(q.back()) != 0xffU) {
+                        q.back() = static_cast<char>(static_cast<unsigned char>(q.back()) + 1);
+                        ret.emplace(q);
+                    }
+                    q = p;
+                    if(static_cast<unsigned char>(q.back()) != 0U) {
+                        q.back() = static_cast<char>(static_cast<unsigned char>(q.back()) - 1);
+                        ret.emplace(q);
+                    }
+                }
+            }
+        }
+        return {ret.begin(), ret.end()};
+    }
+
 
     std::shared_ptr<configuration> cfg_{};  //NOLINT
 };

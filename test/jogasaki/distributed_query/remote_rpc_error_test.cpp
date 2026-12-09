@@ -23,15 +23,12 @@ namespace jogasaki::testing {
 
 TEST(remote_rpc_error_test, classifies_transport_statuses) {
     auto timeout = distributed_query::classify_remote_rpc_error(grpc::StatusCode::DEADLINE_EXCEEDED);
-    EXPECT_NE(status::ok, timeout.result);
     EXPECT_EQ(error_code::sql_request_timeout_exception, timeout.code);
 
     auto unavailable = distributed_query::classify_remote_rpc_error(grpc::StatusCode::UNAVAILABLE);
-    EXPECT_NE(status::ok, unavailable.result);
     EXPECT_EQ(error_code::sql_execution_exception, unavailable.code);
 
     auto unsupported = distributed_query::classify_remote_rpc_error(grpc::StatusCode::UNIMPLEMENTED);
-    EXPECT_NE(status::ok, unsupported.result);
     EXPECT_EQ(error_code::unsupported_runtime_feature_exception, unsupported.code);
 
     EXPECT_EQ("[distributed-query] GetRemoteCatalog timed out",
@@ -40,14 +37,12 @@ TEST(remote_rpc_error_test, classifies_transport_statuses) {
 
 TEST(remote_rpc_error_test, classifies_unknown_status_as_unclassified_error) {
     auto unknown = distributed_query::classify_remote_rpc_error(grpc::StatusCode::UNKNOWN);
-    EXPECT_NE(status::ok, unknown.result);
     EXPECT_EQ(error_code::sql_execution_exception, unknown.code);
     EXPECT_EQ("failed: unclassified RPC error", unknown.reason);
 }
 
 TEST(remote_rpc_error_test, classifies_success_and_other_rpc_failures) {
     auto ok = distributed_query::classify_remote_rpc_error(grpc::StatusCode::OK);
-    EXPECT_EQ(status::ok, ok.result);
     EXPECT_EQ(error_code::none, ok.code);
 
     for (auto code : {grpc::StatusCode::CANCELLED, grpc::StatusCode::RESOURCE_EXHAUSTED,
@@ -59,7 +54,6 @@ TEST(remote_rpc_error_test, classifies_success_and_other_rpc_failures) {
         SCOPED_TRACE(static_cast<int>(code));
         auto failure = distributed_query::classify_remote_rpc_error(code);
         EXPECT_EQ(error_code::sql_execution_exception, failure.code);
-        EXPECT_NE(status::ok, failure.result);
     }
 }
 

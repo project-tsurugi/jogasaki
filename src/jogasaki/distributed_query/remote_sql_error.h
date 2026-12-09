@@ -41,54 +41,8 @@ inline std::string serialize_remote_sql_error(error::error_info const& info) {
 inline std::shared_ptr<error::error_info> restore_remote_sql_error(proto::sql::response::Error const& remote) {
     auto code = proto::sql::error::Code_IsValid(remote.code())
                     ? api::impl::map_error(remote.code()) : error_code::sql_execution_exception;
-    // Derive the legacy status for compatibility; error classification is determined by code.
-    auto st = status::err_unknown;
-    switch (code) {
-        case error_code::evaluation_exception:
-        case error_code::value_evaluation_exception:
-        case error_code::scalar_subquery_evaluation_exception:
-            st = status::err_expression_evaluation_failure;
-            break;
-        case error_code::value_out_of_range_exception:
-        case error_code::value_too_long_exception:
-        case error_code::invalid_decimal_value_exception:
-        case error_code::invalid_runtime_value_exception:
-            st = status::err_invalid_runtime_value;
-            break;
-        case error_code::target_not_found_exception:
-            st = status::err_not_found;
-            break;
-        case error_code::unsupported_runtime_feature_exception:
-            st = status::err_unsupported;
-            break;
-        case error_code::sql_limit_reached_exception:
-        case error_code::transaction_exceeded_limit_exception:
-            st = status::err_resource_limit_reached;
-            break;
-        case error_code::sql_request_timeout_exception:
-            st = status::err_time_out;
-            break;
-        case error_code::data_corruption_exception:
-        case error_code::secondary_index_corruption_exception:
-            st = status::err_data_corruption;
-            break;
-        case error_code::inactive_transaction_exception:
-            st = status::err_inactive_transaction;
-            break;
-        case error_code::cc_exception:
-        case error_code::occ_exception:
-        case error_code::occ_read_exception:
-        case error_code::occ_write_exception:
-        case error_code::ltx_exception:
-        case error_code::ltx_read_exception:
-        case error_code::ltx_write_exception:
-        case error_code::rtx_exception:
-            st = status::err_serialization_failure;
-            break;
-        default:
-            break;
-    }
-    return std::make_shared<error::error_info>(code, remote.detail(), st, remote.supplemental_text());
+    if (code == error_code::none) code = error_code::sql_execution_exception;
+    return std::make_shared<error::error_info>(code, remote.detail(), remote.supplemental_text());
 }
 namespace detail {
 // Preserve field occurrences so duplicate envelope fields are not silently merged.

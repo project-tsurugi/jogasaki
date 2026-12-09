@@ -41,6 +41,7 @@ inline std::string serialize_remote_sql_error(error::error_info const& info) {
 inline std::shared_ptr<error::error_info> restore_remote_sql_error(proto::sql::response::Error const& remote) {
     auto code = proto::sql::error::Code_IsValid(remote.code())
                     ? api::impl::map_error(remote.code()) : error_code::sql_execution_exception;
+    // Derive the legacy status for compatibility; error classification is determined by code.
     auto st = status::err_unknown;
     switch (code) {
         case error_code::evaluation_exception:
@@ -132,6 +133,12 @@ public:
         }
         constexpr int grpc_status_unknown = 2;
         if (*code != grpc_status_unknown) return {};
+        return decode_sql_detail(details);
+    }
+
+private:
+    static std::optional<proto::sql::response::Error> decode_sql_detail(
+        std::vector<google::protobuf::Any> const& details) {
         std::optional<proto::sql::response::Error> result{};
         for (auto const& detail : details) {
             if (detail.type_url() != "type.googleapis.com/jogasaki.proto.sql.response.Error") continue;

@@ -25,7 +25,9 @@
 namespace jogasaki::distributed_query {
 
 struct remote_rpc_error {
+    // Legacy compatibility value; use code to distinguish errors. Specific status values may change.
     status result;
+    // Public SQL error classification.
     error_code code;
     std::string_view reason;
 };

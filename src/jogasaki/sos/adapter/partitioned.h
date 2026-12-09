@@ -90,6 +90,23 @@ public:
      */
     [[nodiscard]] bool split(std::string_view index_key, std::string_view& blockid, std::string_view& subkey) const;
 
+    /**
+     * @brief convert the range of the index keys into the scan range of the SoS driver
+     * @param begin_key the begin key of the range
+     * @param begin_kind the end point kind of the begin key
+     * @param end_key the end key of the range
+     * @param end_kind the end point kind of the end key
+     * @param out [out] the converted scan range, available only when status::ok is returned
+     * @return status::ok if successful
+     */
+    [[nodiscard]] status to_scan_range(
+        std::string_view begin_key,
+        kvs::end_point_kind begin_kind,
+        std::string_view end_key,
+        kvs::end_point_kind end_kind,
+        driver::scan_range& out
+    ) const;
+
 private:
     partition_spec spec_{};
 };

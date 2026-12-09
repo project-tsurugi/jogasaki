@@ -70,4 +70,56 @@ bool partition_key_mapper::split(std::string_view index_key, std::string_view& b
     return true;
 }
 
+status partition_key_mapper::to_scan_range(
+    std::string_view begin_key,
+    kvs::end_point_kind begin_kind,
+    std::string_view end_key,
+    kvs::end_point_kind end_kind,
+    driver::scan_range& out
+) const {
+    using kind = kvs::end_point_kind;
+    driver::scan_range ret{};
+    if(begin_kind != kind::unbound) {
+        std::string_view b{};
+        std::string_view s{};
+        if(split(begin_key, b, s)) {
+            if(begin_kind == kind::prefixed_exclusive && s.empty()) {
+                ret.blocks_.begin_blockid_ = b;
+                ret.blocks_.begin_kind_ = kind::exclusive;
+            } else {
+                ret.blocks_.begin_blockid_ = b;
+                ret.blocks_.begin_kind_ = kind::inclusive;
+                ret.begin_subkey_ = s;
+                ret.begin_kind_ = begin_kind;
+            }
+        } else {
+            ret.blocks_.begin_blockid_ = begin_key;
+            ret.blocks_.begin_kind_ = begin_kind;
+        }
+    }
+    if(end_kind != kind::unbound) {
+        std::string_view b{};
+        std::string_view s{};
+        if(split(end_key, b, s)) {
+            if(end_kind == kind::prefixed_exclusive && s.empty()) {
+                ret.blocks_.end_blockid_ = b;
+                ret.blocks_.end_kind_ = kind::exclusive;
+            } else if(end_kind == kind::prefixed_inclusive && s.empty()) {
+                ret.blocks_.end_blockid_ = b;
+                ret.blocks_.end_kind_ = kind::inclusive;
+            } else {
+                ret.blocks_.end_blockid_ = b;
+                ret.blocks_.end_kind_ = kind::inclusive;
+                ret.end_subkey_ = s;
+                ret.end_kind_ = end_kind;
+            }
+        } else {
+            ret.blocks_.end_blockid_ = end_key;
+            ret.blocks_.end_kind_ = end_kind;
+        }
+    }
+    out = std::move(ret);
+    return status::ok;
+}
+
 }  // namespace jogasaki::sos::adapter

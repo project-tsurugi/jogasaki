@@ -47,14 +47,14 @@ constexpr int max_message_size = 64 * 1024 * 1024;
 
 } // namespace
 
-status remote_server_channel_manager::start(std::vector<remote_server_configuration> const& configurations) {
+error_code remote_server_channel_manager::start(std::vector<remote_server_configuration> const& configurations) {
     std::unordered_set<std::string> names{};
     for (auto const& configuration : configurations) {
         if (configuration.name.empty() || configuration.name == "local" ||
             !names.emplace(configuration.name).second ||
             !valid_remote_server_uri(configuration.uri, configuration.secure) ||
             !valid_remote_server_credentials(configuration)) {
-            return status::err_invalid_argument;
+            return error_code::sql_execution_exception;
         }
     }
 
@@ -70,7 +70,7 @@ status remote_server_channel_manager::start(std::vector<remote_server_configurat
     }
 
     channels_ = std::move(channels);
-    return status::ok;
+    return error_code::none;
 }
 
 std::shared_ptr<grpc::ChannelInterface> remote_server_channel_manager::find_channel(

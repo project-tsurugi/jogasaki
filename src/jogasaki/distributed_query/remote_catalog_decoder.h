@@ -20,7 +20,7 @@
 #include <tateyama/proto/distributed_query/remote_catalog.pb.h>
 
 #include <jogasaki/distributed_query/remote_catalog_information.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -33,13 +33,14 @@ namespace jogasaki::distributed_query {
 class remote_catalog_decoder {
 public:
     /**
-     * @return status::ok,
-     * status::err_unsupported for an unknown oneof case or enum value, or a remote execution excluded type (BIT, INTERVAL),
-     * status::err_data_corruption for a missing oneof value or required message, an unspecified or duplicate enum
+     * @return error_code::none,
+     * error_code::unsupported_runtime_feature_exception for an unknown oneof case or enum value, or a remote execution
+     * excluded type (BIT, INTERVAL),
+     * error_code::internal_exception for a missing oneof value or required message, an unspecified or duplicate enum
      * value, an invalid type parameter, or an index out of range;
      * destination is unchanged on failure
      */
-    [[nodiscard]] status decode(
+    [[nodiscard]] error_code decode(
         ::tateyama::grpc::proto::RemoteCatalog const& source,
         remote_catalog_information& destination,
         std::string& diagnostic) const;

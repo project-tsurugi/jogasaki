@@ -46,28 +46,28 @@ process_locations_result capture_process_locations(
         auto const& process = takatori::util::unsafe_downcast<takatori::plan::process>(step);
         auto ids = query.find(process);
         if (ids.empty()) {
-            return {{}, "no executable location for a compiled process", status::err_compiler_error};
+            return {{}, "no executable location for a compiled process", error_code::compile_exception};
         }
         if (ids.find(operation_locations::local_location_id) != ids.end()) {
             entity.emplace(&process, process_location{});
             continue;
         }
         if (ids.size() != 1) {
-            return {{}, "a process has multiple remote executable locations", status::err_compiler_error};
+            return {{}, "a process has multiple remote executable locations", error_code::compile_exception};
         }
         auto id = *ids.begin();
         std::string server{};
         try {
             server = query.location_name(id);
         } catch (std::out_of_range const&) {
-            return {{}, "unknown location ID " + std::to_string(id), status::err_compiler_error};
+            return {{}, "unknown location ID " + std::to_string(id), error_code::compile_exception};
         }
         if (server.empty()) {
-            return {{}, "remote location ID " + std::to_string(id) + " has no server name", status::err_compiler_error};
+            return {{}, "remote location ID " + std::to_string(id) + " has no server name", error_code::compile_exception};
         }
         entity.emplace(&process, process_location{std::move(server), id});
     }
-    return {std::make_shared<process_locations const>(std::move(entity)), {}, status::ok};
+    return {std::make_shared<process_locations const>(std::move(entity)), {}, error_code::none};
 }
 
 }  // namespace jogasaki::distributed_query

@@ -22,7 +22,7 @@
 #include <vector>
 
 #include <jogasaki/distributed_query/remote_server_configuration.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace grpc {
 class ChannelInterface;
@@ -40,7 +40,7 @@ public:
     remote_server_channel_manager(remote_server_channel_manager&&) = delete;
     remote_server_channel_manager& operator=(remote_server_channel_manager&&) = delete;
 
-    [[nodiscard]] status start(std::vector<remote_server_configuration> const& configurations);
+    [[nodiscard]] error_code start(std::vector<remote_server_configuration> const& configurations);
 
     /**
      * @brief returns the channel registered for the remote server

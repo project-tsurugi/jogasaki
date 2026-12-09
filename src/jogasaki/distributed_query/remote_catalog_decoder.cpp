@@ -57,10 +57,10 @@ public:
             decode_aggregate_functions(source, out);
     }
 
-    [[nodiscard]] status result() const noexcept { return result_; }
+    [[nodiscard]] error_code result() const noexcept { return result_; }
     [[nodiscard]] std::string const& error() const noexcept { return error_; }
 
-    bool fail(status rc, std::string message) {
+    bool fail(error_code rc, std::string message) {
         result_ = rc;
         error_ = std::move(message);
         return false;
@@ -159,11 +159,11 @@ private:
         return true;
     }
 
-    status result_{status::ok};
+    error_code result_{error_code::none};
     std::string error_{};
 
-    bool corrupt(std::string message) { return fail(status::err_data_corruption, std::move(message)); }
-    bool unsupported(std::string message) { return fail(status::err_unsupported, std::move(message)); }
+    bool corrupt(std::string message) { return fail(error_code::internal_exception, std::move(message)); }
+    bool unsupported(std::string message) { return fail(error_code::unsupported_runtime_feature_exception, std::move(message)); }
     bool context(std::string const& where) {
         error_ += " in " + where;
         return false;
@@ -328,7 +328,7 @@ private:
 
 }  // namespace
 
-status remote_catalog_decoder::decode(
+error_code remote_catalog_decoder::decode(
     wire::RemoteCatalog const& source,
     remote_catalog_information& destination,
     std::string& diagnostic
@@ -343,10 +343,10 @@ status remote_catalog_decoder::decode(
     } catch (std::exception const& e) {
         // Takatori rejects invalid type parameters by throwing
         diagnostic = std::string{"invalid RemoteCatalog: "} + e.what();
-        return status::err_data_corruption;
+        return error_code::internal_exception;
     }
     destination = std::move(result);
-    return status::ok;
+    return error_code::none;
 }
 
 }  // namespace jogasaki::distributed_query

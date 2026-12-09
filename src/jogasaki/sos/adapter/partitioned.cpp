@@ -210,6 +210,26 @@ status partitioned_storage::content_get(
     return report_cc_error(rctx, entry_.instance_->content_get(*scope, tx, b, s, value));
 }
 
+status partitioned_storage::do_content_put(
+    request_context& rctx,
+    kvs::transaction& tx,
+    std::string_view key,
+    std::string_view value,
+    kvs::put_option option,
+    std::vector<lob::lob_id_type> const& lobs
+) {
+    auto* scope = scope_of(rctx);
+    if(scope == nullptr) {
+        return status::err_illegal_operation;
+    }
+    std::string_view b{};
+    std::string_view s{};
+    if(! entry_.mapper_->split(key, b, s)) {
+        return status::err_invalid_key_length;
+    }
+    return report_cc_error(rctx, entry_.instance_->content_put(*scope, tx, b, s, value, option, lobs));
+}
+
 status partitioned_storage::content_delete(
     request_context& rctx,
     kvs::transaction& tx,

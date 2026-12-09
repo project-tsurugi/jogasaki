@@ -201,6 +201,16 @@ public:
 
     [[nodiscard]] status delete_storage() override;
 
+protected:
+    [[nodiscard]] status do_content_put(
+        request_context& rctx,
+        kvs::transaction& tx,
+        std::string_view key,
+        std::string_view value,
+        kvs::put_option option,
+        std::vector<lob::lob_id_type> const& lobs
+    ) override;
+
 private:
     std::string storage_key_{};
     registry_entry entry_{};

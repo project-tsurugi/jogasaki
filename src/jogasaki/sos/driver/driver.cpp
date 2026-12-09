@@ -103,6 +103,28 @@ status iterator::next() {
     }
 }
 
+status iterator::read_blockid(std::string_view& blockid) const {
+    if(! it_) {
+        return status::err_illegal_operation;
+    }
+    blockid = blocks_[index_].blockid_;
+    return status::ok;
+}
+
+status iterator::read_subkey(std::string_view& subkey) const {
+    if(! it_) {
+        return status::err_illegal_operation;
+    }
+    return it_->read_key(subkey);
+}
+
+status iterator::read_value(std::string_view& value) const {
+    if(! it_) {
+        return status::err_illegal_operation;
+    }
+    return it_->read_value(value);
+}
+
 // ---------------------------------------------------------------- request_scope
 
 request_scope::request_scope(tx_scope& parent) noexcept :

@@ -121,6 +121,32 @@ public:
      */
     [[nodiscard]] status next();
 
+    /**
+     * @brief read the blockid of the current entry
+     * @param blockid [out] the blockid, valid until the iterator proceeds
+     * @return status::ok if successful
+     * @return status::err_illegal_operation if the iterator is not on an entry
+     */
+    [[nodiscard]] status read_blockid(std::string_view& blockid) const;
+
+    /**
+     * @brief read the subkey of the current entry
+     * @param subkey [out] the subkey, valid until the iterator proceeds
+     * @return status::ok if successful
+     * @return status::err_illegal_operation if the iterator is not on an entry
+     * @return any other error returned from the child storage
+     */
+    [[nodiscard]] status read_subkey(std::string_view& subkey) const;
+
+    /**
+     * @brief read the value of the current entry
+     * @param value [out] the value, valid until the iterator proceeds
+     * @return status::ok if successful
+     * @return status::err_illegal_operation if the iterator is not on an entry
+     * @return any other error returned from the child storage
+     */
+    [[nodiscard]] status read_value(std::string_view& value) const;
+
 private:
     std::shared_ptr<instance> inst_{};
     kvs::transaction* tx_{};

@@ -349,6 +349,80 @@ message IndexDefinition {
     bool delete_reserved = 60;
 }
 
+// the unit to truncate date or time point values.
+enum TruncateUnit {
+
+    // unspecified.
+    TRUNCATE_UNIT_UNSPECIFIED = 0;
+
+    // truncates to the year.
+    YEAR = 1;
+
+    // truncates to the month.
+    MONTH = 2;
+
+    // truncates to the day.
+    DAY = 3;
+
+    // truncates to the hour. (only for time points)
+    HOUR = 4;
+
+    // truncates to the minute. (only for time points)
+    MINUTE = 5;
+
+    // truncates to the second. (only for time points)
+    SECOND = 6;
+}
+
+// extracts the prefix of a character string.
+message CharacterPrefix {
+
+    // the number of characters to extract.
+    uint64 length = 1;
+}
+
+// extracts the prefix of an octet string.
+message BinaryPrefix {
+
+    // the number of octets to extract.
+    uint64 length = 1;
+}
+
+// extracts the quotient of the division.
+message FloorDivision {
+
+    // the divisor of the division as an integer, must be positive.
+    int64 integer_divisor = 1;
+}
+
+// truncates the fractional part of a decimal number.
+message FloorFractional {
+
+    // the number of digits to keep after the decimal point.
+    int32 scale = 1;
+}
+
+// truncates a time point.
+message TimestampTruncate {
+
+    // the truncation unit.
+    TruncateUnit unit = 1;
+
+    // the optional sub-second scale.
+    oneof scale_optional {
+
+        // the number of digits to keep after the decimal point of the seconds, only if the unit is SECOND.
+        int32 scale = 2;
+    }
+}
+
+// truncates a date.
+message DateTruncate {
+
+    // the truncation unit. only YEAR, MONTH and DAY are available.
+    TruncateUnit unit = 1;
+}
+
 /* For text-based table definition (deprecated). */
 message TexualDefinition {
     string ddl_statement = 1;

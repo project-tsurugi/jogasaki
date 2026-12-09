@@ -207,6 +207,53 @@ TEST_F(sql_partitioned_table_test, unsupported_management_table_value) {
     test_stmt_err("SELECT * FROM p WHERE d = 20 AND s = 0", error_code::data_corruption_exception);
 }
 
+TEST_F(sql_partitioned_table_test, backward_scan) {
+    cfg_->enable_backward_scan(true);
+    fill_basic();
+    verify_basic_queries();
+}
+
+TEST_F(sql_partitioned_table_test, parallel_scan_simple) {
+    cfg_->scan_default_parallel(4);
+    cfg_->key_distribution(key_distribution_kind::simple);
+    fill_basic();
+    // RTX uses parallel scan
+    for(auto sql : {"SELECT * FROM {}"s, "SELECT * FROM {} WHERE d >= 10"s, "SELECT COUNT(*) FROM {}"s}) {
+        SCOPED_TRACE(sql);
+        std::vector<basic_record> expected{};
+        std::vector<basic_record> actual{};
+        auto tx0 = utils::create_transaction(*db_, true, false);
+        execute_query(std::string{sql}.replace(sql.find("{}"), 2, "n"), *tx0, expected);
+        ASSERT_EQ(status::ok, tx0->commit());
+        auto tx1 = utils::create_transaction(*db_, true, false);
+        execute_query(std::string{sql}.replace(sql.find("{}"), 2, "p"), *tx1, actual);
+        ASSERT_EQ(status::ok, tx1->commit());
+        std::sort(expected.begin(), expected.end());
+        std::sort(actual.begin(), actual.end());
+        EXPECT_EQ(expected, actual) << "expected:\n" << to_string(expected) << "actual:\n" << to_string(actual);
+    }
+}
+
+TEST_F(sql_partitioned_table_test, parallel_scan_uniform) {
+    cfg_->scan_default_parallel(4);
+    cfg_->key_distribution(key_distribution_kind::uniform);
+    fill_basic();
+    for(auto sql : {"SELECT * FROM {}"s, "SELECT * FROM {} WHERE d >= 10"s, "SELECT COUNT(*) FROM {}"s}) {
+        SCOPED_TRACE(sql);
+        std::vector<basic_record> expected{};
+        std::vector<basic_record> actual{};
+        auto tx0 = utils::create_transaction(*db_, true, false);
+        execute_query(std::string{sql}.replace(sql.find("{}"), 2, "n"), *tx0, expected);
+        ASSERT_EQ(status::ok, tx0->commit());
+        auto tx1 = utils::create_transaction(*db_, true, false);
+        execute_query(std::string{sql}.replace(sql.find("{}"), 2, "p"), *tx1, actual);
+        ASSERT_EQ(status::ok, tx1->commit());
+        std::sort(expected.begin(), expected.end());
+        std::sort(actual.begin(), actual.end());
+        EXPECT_EQ(expected, actual) << "expected:\n" << to_string(expected) << "actual:\n" << to_string(actual);
+    }
+}
+
 TEST_F(sql_partitioned_table_test, update_delete) {
     fill_basic();
     exec_both("UPDATE {} SET v = v + 1 WHERE d = 20");

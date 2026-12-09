@@ -221,6 +221,62 @@ partitioned_storage::partitioned_storage(std::string storage_key, registry_entry
     entry_(std::move(entry))
 {}
 
+status partitioned_storage::scan(
+    request_context& rctx,
+    kvs::transaction& tx,
+    std::string_view begin_key,
+    kvs::end_point_kind begin_kind,
+    std::string_view end_key,
+    kvs::end_point_kind end_kind,
+    std::size_t limit,
+    kvs::scan_options const& options,
+    std::unique_ptr<iterator>& it
+) {
+    auto* scope = scope_of(rctx);
+    if(scope == nullptr) {
+        return status::err_illegal_operation;
+    }
+    driver::scan_range range{};
+    if(auto res = entry_.mapper_->to_scan_range(begin_key, begin_kind, end_key, end_kind, range); res != status::ok) {
+        return res;
+    }
+    std::unique_ptr<driver::iterator> dit{};
+    if(auto res = entry_.instance_->content_scan(*scope, tx, range, dit, limit, options); res != status::ok) {
+        return report_cc_error(rctx, res);
+    }
+    it = std::make_unique<partitioned_iterator>(std::move(dit));
+    return status::ok;
+}
+
+status partitioned_storage::do_content_scan(
+    request_context& rctx,
+    kvs::transaction& tx,
+    std::string_view begin_key,
+    kvs::end_point_kind begin_kind,
+    std::string_view end_key,
+    kvs::end_point_kind end_kind,
+    std::unique_ptr<iterator>& it,
+    std::size_t limit,
+    bool reverse
+) {
+    kvs::scan_options opts{};
+    opts.reverse_ = reverse;
+    return scan(rctx, tx, begin_key, begin_kind, end_key, end_kind, limit, opts, it);
+}
+
+status partitioned_storage::do_content_scan(
+    request_context& rctx,
+    kvs::transaction& tx,
+    std::string_view begin_key,
+    kvs::end_point_kind begin_kind,
+    std::string_view end_key,
+    kvs::end_point_kind end_kind,
+    kvs::scan_options const& options,
+    std::unique_ptr<iterator>& it
+) {
+    return scan(rctx, tx, begin_key, begin_kind, end_key, end_kind, 0, options, it);
+}
+
 status partitioned_storage::content_get(
     request_context& rctx,
     kvs::transaction& tx,

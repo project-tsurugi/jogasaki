@@ -222,6 +222,29 @@ public:
     [[nodiscard]] status delete_storage() override;
 
 protected:
+    [[nodiscard]] status do_content_scan(
+        request_context& rctx,
+        kvs::transaction& tx,
+        std::string_view begin_key,
+        kvs::end_point_kind begin_kind,
+        std::string_view end_key,
+        kvs::end_point_kind end_kind,
+        std::unique_ptr<iterator>& it,
+        std::size_t limit,
+        bool reverse
+    ) override;
+
+    [[nodiscard]] status do_content_scan(
+        request_context& rctx,
+        kvs::transaction& tx,
+        std::string_view begin_key,
+        kvs::end_point_kind begin_kind,
+        std::string_view end_key,
+        kvs::end_point_kind end_kind,
+        kvs::scan_options const& options,
+        std::unique_ptr<iterator>& it
+    ) override;
+
     [[nodiscard]] status do_content_put(
         request_context& rctx,
         kvs::transaction& tx,
@@ -234,6 +257,18 @@ protected:
 private:
     std::string storage_key_{};
     registry_entry entry_{};
+
+    [[nodiscard]] status scan(
+        request_context& rctx,
+        kvs::transaction& tx,
+        std::string_view begin_key,
+        kvs::end_point_kind begin_kind,
+        std::string_view end_key,
+        kvs::end_point_kind end_kind,
+        std::size_t limit,
+        kvs::scan_options const& options,
+        std::unique_ptr<iterator>& it
+    );
 };
 
 }  // namespace jogasaki::sos::adapter

@@ -69,4 +69,29 @@ struct partition_spec {
  */
 [[nodiscard]] status make_partition_spec(yugawara::storage::index const& index, partition_spec& out);
 
+/**
+ * @brief splits index keys into (blockid, subkey) and converts the ranges
+ */
+class partition_key_mapper {
+public:
+    /**
+     * @brief create new object
+     * @param spec the partition spec
+     */
+    explicit partition_key_mapper(partition_spec spec) noexcept;
+
+    /**
+     * @brief split the index key
+     * @param index_key the encoded index key
+     * @param blockid [out] the leading part of the key holding the partition key
+     * @param subkey [out] the rest of the key
+     * @return true if the key contains the whole partition key
+     * @return false if the key ends (or becomes invalid) before the partition key ends
+     */
+    [[nodiscard]] bool split(std::string_view index_key, std::string_view& blockid, std::string_view& subkey) const;
+
+private:
+    partition_spec spec_{};
+};
+
 }  // namespace jogasaki::sos::adapter

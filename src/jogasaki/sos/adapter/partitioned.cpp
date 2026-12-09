@@ -49,4 +49,25 @@ status make_partition_spec(yugawara::storage::index const& index, partition_spec
     return status::ok;
 }
 
+// ---------------------------------------------------------------- partition_key_mapper
+
+partition_key_mapper::partition_key_mapper(partition_spec spec) noexcept :
+    spec_(std::move(spec))
+{}
+
+bool partition_key_mapper::split(std::string_view index_key, std::string_view& blockid, std::string_view& subkey) const {
+    // the index key is not always aligned to the field boundaries (e.g. pivots of the parallel scan)
+    kvs::readable_stream s{index_key.data(), index_key.size()};
+    kvs::coding_context ctx{};
+    for(std::size_t i = 0; i < spec_.partition_key_count_; ++i) {
+        auto const& f = spec_.key_fields_[i];
+        if(! kvs::try_consume_stream(s, f.type_, f.spec_, f.nullable_, ctx)) {
+            return false;
+        }
+    }
+    blockid = index_key.substr(0, s.size());
+    subkey = index_key.substr(s.size());
+    return true;
+}
+
 }  // namespace jogasaki::sos::adapter

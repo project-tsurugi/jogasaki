@@ -66,6 +66,8 @@
 #include <yugawara/storage/column_value.h>
 #include <yugawara/storage/column_value_kind.h>
 #include <yugawara/storage/index_feature.h>
+#include <yugawara/storage/partition/prefix_extractor.h>
+#include <yugawara/storage/partition_key_element.h>
 #include <yugawara/storage/sequence.h>
 #include <yugawara/storage/table.h>
 #include <yugawara/variable/criteria.h>
@@ -331,6 +333,81 @@ static std::optional<::jogasaki::proto::metadata::storage::IndexFeature> from(yu
     }
 }
 
+static proto::metadata::storage::TruncateUnit from(yugawara::storage::partition::date_unit unit) {
+    using kind = yugawara::storage::partition::date_unit;
+    switch(unit) {
+        case kind::year: return proto::metadata::storage::TruncateUnit::YEAR;
+        case kind::month: return proto::metadata::storage::TruncateUnit::MONTH;
+        case kind::day: return proto::metadata::storage::TruncateUnit::DAY;
+    }
+    std::abort();
+}
+
+static proto::metadata::storage::TruncateUnit from(yugawara::storage::partition::timestamp_unit unit) {
+    using kind = yugawara::storage::partition::timestamp_unit;
+    switch(unit) {
+        case kind::year: return proto::metadata::storage::TruncateUnit::YEAR;
+        case kind::month: return proto::metadata::storage::TruncateUnit::MONTH;
+        case kind::day: return proto::metadata::storage::TruncateUnit::DAY;
+        case kind::hour: return proto::metadata::storage::TruncateUnit::HOUR;
+        case kind::minute: return proto::metadata::storage::TruncateUnit::MINUTE;
+        case kind::second: return proto::metadata::storage::TruncateUnit::SECOND;
+    }
+    std::abort();
+}
+
+static void serialize_prefix_extractor(
+    yugawara::storage::partition::prefix_extractor const& extractor,
+    proto::metadata::storage::PartitionKeyElement& out
+) {
+    using kind = yugawara::storage::partition::prefix_extractor_kind;
+    switch(extractor.kind()) {
+        case kind::nothing: break;
+        case kind::character_prefix:
+            out.mutable_character_prefix()->set_length(extractor.element<kind::character_prefix>().length());
+            break;
+        case kind::binary_prefix:
+            out.mutable_binary_prefix()->set_length(extractor.element<kind::binary_prefix>().length());
+            break;
+        case kind::floor_division:
+            out.mutable_floor_division()->set_integer_divisor(extractor.element<kind::floor_division>().divisor());
+            break;
+        case kind::floor_fractional:
+            out.mutable_floor_fractional()->set_scale(
+                static_cast<std::int32_t>(extractor.element<kind::floor_fractional>().scale())
+            );
+            break;
+        case kind::date_truncate:
+            out.mutable_date_truncate()->set_unit(from(extractor.element<kind::date_truncate>().unit()));
+            break;
+        case kind::timestamp_truncate: {
+            auto const& e = extractor.element<kind::timestamp_truncate>();
+            auto* t = out.mutable_timestamp_truncate();
+            t->set_unit(from(e.unit()));
+            if(e.unit() == yugawara::storage::partition::timestamp_unit::second) {
+                t->set_scale(static_cast<std::int32_t>(e.second_scale()));
+            }
+            break;
+        }
+    }
+}
+
+static void serialize_partition(
+    std::vector<yugawara::storage::partition_key_element> const& elements,
+    proto::metadata::storage::PartitionDefinition& out
+) {
+    auto* columns = out.mutable_partition_key_columns();
+    for(auto&& e : elements) {
+        auto* pe = columns->Add();
+        auto source = e.column().simple_name();
+        pe->set_column(std::string{source});
+        if(e.column_name() != source) {
+            pe->set_name(std::string{e.column_name()});
+        }
+        serialize_prefix_extractor(e.prefix_extractor(), *pe);
+    }
+}
+
 static void serialize_index(
     yugawara::storage::index const& idx,
     proto::metadata::storage::IndexDefinition& idef,
@@ -370,6 +447,10 @@ static void serialize_index(
         if(auto feature = from(f)) {
             features->Add(*feature);
         }
+    }
+
+    if(! idx.partition_key_columns().empty()) {
+        serialize_partition(idx.partition_key_columns(), *idef.mutable_partition());
     }
 }
 

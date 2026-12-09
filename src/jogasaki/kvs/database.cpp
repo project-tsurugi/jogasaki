@@ -105,6 +105,21 @@ std::unique_ptr<storage> database::create_storage(std::string_view name, Storage
     return std::make_unique<storage>(stg);
 }
 
+status database::create_storage(
+    transaction& tx,
+    std::string_view name,
+    StorageOptions const& options,
+    std::unique_ptr<storage>& out
+) {
+    sharksfin::StorageHandle stg{};
+    auto res = sharksfin::storage_create(tx.handle(), sharksfin::Slice(name), options, &stg);
+    if(res != sharksfin::StatusCode::OK) {
+        return resolve(res);
+    }
+    out = std::make_unique<storage>(stg);
+    return status::ok;
+}
+
 std::unique_ptr<storage> database::get_storage(std::string_view name) {
     sharksfin::StorageHandle stg{};
     if (auto res = sharksfin::storage_get(handle_, sharksfin::Slice(name), &stg);

@@ -129,6 +129,25 @@ public:
     std::unique_ptr<storage> create_storage(std::string_view name, sharksfin::StorageOptions const& options = {});
 
     /**
+     * @brief create new storage on the database within the transaction
+     * @details the storage is created as a part of the transaction, and discarded if the transaction aborts.
+     * @param tx the transaction to create the storage. This must not be a strand.
+     * @param name name of the newly created storage
+     * @param options the options for the newly created storage
+     * @param out [out] storage object for the newly created one, available only when status::ok is returned
+     * @return status::ok if the storage is successfully created
+     * @return status::already_exists if the storage with given name already exists
+     * @return status::err_inactive_transaction if the transaction is inactive
+     * @return other error status if any error occurs
+     */
+    [[nodiscard]] status create_storage(
+        transaction& tx,
+        std::string_view name,
+        sharksfin::StorageOptions const& options,
+        std::unique_ptr<storage>& out
+    );
+
+    /**
      * @brief retrieve the storage on the database
      * @param name name of the storage
      * @return storage object for the given name

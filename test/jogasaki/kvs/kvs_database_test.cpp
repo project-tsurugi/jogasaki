@@ -130,5 +130,26 @@ TEST_F(kvs_database_test, create_storage_with_options) {
     EXPECT_EQ("updated", opt.payload());
 }
 
+TEST_F(kvs_database_test, create_storage_in_transaction) {
+    auto tx = db_->create_transaction();
+    ASSERT_TRUE(tx);
+    std::unique_ptr<storage> t1{};
+    ASSERT_EQ(status::ok, db_->create_storage(*tx, "T", {}, t1));
+    ASSERT_TRUE(t1);
+    std::unique_ptr<storage> dup{};
+    ASSERT_EQ(status::already_exists, db_->create_storage(*tx, "T", {}, dup));
+    ASSERT_FALSE(dup);
+    ASSERT_EQ(status::ok, t1->content_put(*tx, "k", "v"));
+    ASSERT_EQ(status::ok, tx->commit());
+
+    auto t2 = db_->get_storage("T");
+    ASSERT_TRUE(t2);
+    auto tx2 = db_->create_transaction();
+    std::string_view v{};
+    ASSERT_EQ(status::ok, t2->content_get(*tx2, "k", v));
+    EXPECT_EQ("v", v);
+    ASSERT_EQ(status::ok, tx2->commit());
+}
+
 }
 

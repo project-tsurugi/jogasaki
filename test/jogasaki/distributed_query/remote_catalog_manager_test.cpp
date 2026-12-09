@@ -382,14 +382,14 @@ TEST_F(remote_catalog_manager_test, conditional_commands_skip_only_existing_obje
     EXPECT_EQ(error_code::none, execute_create_foreign_catalog({{"skip", "missing"}, false, true}, manager, channels, diagnostic));
     EXPECT_FALSE(manager.find_catalog("skip"));
 }
-TEST_F(remote_catalog_manager_test, conditional_create_does_not_report_success_for_unpublished_reservation) {
+TEST_F(remote_catalog_manager_test, conditional_create_reports_unpublished_reservation_as_existing) {
     std::promise<void> entered{}, resume{};
     auto wait = resume.get_future().share();
     fetcher->before_fetch = [&] { entered.set_value(); wait.wait(); };
     fetcher->result = error_code::sql_execution_exception;
     auto create = std::async(std::launch::async, [&] { return manager.create({"remote", "worker"}, channels); });
     EXPECT_EQ(std::future_status::ready, entered.get_future().wait_for(std::chrono::seconds(5)));
-    EXPECT_EQ(error_code::cc_exception,
+    EXPECT_EQ(error_code::target_already_exists_exception,
         execute_create_foreign_catalog({{"remote", "worker"}, true, false}, manager, channels, diagnostic));
     resume.set_value();
     EXPECT_NE(error_code::none, create.get());
@@ -676,7 +676,7 @@ TEST_F(remote_catalog_manager_test, zero_storage_ids_and_all_index_feature_combi
     }
 }
 
-TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_server_before_catalog) {
+TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_catalog_before_server) {
     for (bool existing : {false, true}) {
         for (bool server : {false, true}) {
             for (bool if_catalog_not_exists : {false, true}) {
@@ -688,9 +688,9 @@ TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_serve
                     if (existing) ASSERT_EQ(error_code::none, catalogs.create({"remote", "worker"}, channels));
                     auto before = catalogs.snapshot();
                     auto calls = fetcher->calls.load();
-                    auto expected = !server
-                        ? (if_server_exists ? error_code::none : error_code::target_not_found_exception)
-                        : existing ? (if_catalog_not_exists ? error_code::none : error_code::target_already_exists_exception)
+                    auto expected = existing
+                        ? (if_catalog_not_exists ? error_code::none : error_code::target_already_exists_exception)
+                        : !server ? (if_server_exists ? error_code::none : error_code::target_not_found_exception)
                         : error_code::none;
                     EXPECT_EQ(expected, execute_create_foreign_catalog(
                         {{"remote", server ? "worker" : "missing"}, if_catalog_not_exists, if_server_exists},

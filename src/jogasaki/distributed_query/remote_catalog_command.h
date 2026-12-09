@@ -46,14 +46,14 @@ struct drop_foreign_catalog_command {
 /**
  * @brief executes CREATE FOREIGN CATALOG against the runtime registry.
  * @details Evaluates the conditional clauses, which the compiler leaves to the engine, then calls
- * remote_catalog_manager::create(). Checks the server before the published catalog.
+ * remote_catalog_manager::create(). As with CREATE TABLE / CREATE INDEX, checks the catalog before the server.
  * When both clauses are given the catalog is created only if both conditions hold.
  * @return error_code::none if created or skipped by a clause,
  * error_code::sql_execution_exception if a catalog or server name is invalid or reserved,
  * or if the manager is not available,
  * error_code::target_not_found_exception if the server is not configured,
- * error_code::target_already_exists_exception if the catalog exists,
- * error_code::cc_exception if another creation of the same catalog is in progress,
+ * error_code::target_already_exists_exception if the catalog exists, or if another creation of the same catalog
+ * is in progress (even with IF NOT EXISTS),
  * otherwise the error code of remote_catalog_manager::create()
  */
 [[nodiscard]] error_code execute_create_foreign_catalog(

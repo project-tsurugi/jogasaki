@@ -41,6 +41,8 @@
 #include <yugawara/storage/column_value.h>
 #include <yugawara/storage/configurable_provider.h>
 #include <yugawara/storage/index_feature.h>
+#include <yugawara/storage/partition/prefix_extractor.h>
+#include <yugawara/storage/partition_key_element.h>
 #include <yugawara/storage/relation_kind.h>
 #include <yugawara/storage/sequence.h>
 #include <yugawara/storage/table.h>
@@ -579,5 +581,311 @@ TEST_F(storage_metadata_serializer_test, already_exists_error) {
     auto i = deserialized->find_index("TT");
 }
 
+
+TEST_F(storage_metadata_serializer_test, partitioned_table) {
+    std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+        "TT",
+        {
+            { "C0", type::int8(), nullity{false} },
+            { "C1", type::character(type::varying), nullity{false} },
+            { "C2", type::int4(), nullity{false} },
+            { "C3", type::int8(), nullity{true} },
+        },
+    });
+    auto primary = provider_.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+            t->columns()[1],
+            t->columns()[2],
+        },
+        {
+            t->columns()[3],
+        },
+        index_features_
+    });
+    primary->partition_key_columns() = {
+        storage::partition_key_element{t->columns()[0]},
+        storage::partition_key_element{t->columns()[1]},
+    };
+    auto deserialized = std::make_shared<storage::configurable_provider>();
+    test_index(*primary, provider_, *deserialized);
+    auto i = deserialized->find_index("TT");
+    ASSERT_TRUE(i);
+    auto const& pk = i->partition_key_columns();
+    ASSERT_EQ(2, pk.size());
+    EXPECT_EQ("C0", pk[0].column().simple_name());
+    EXPECT_EQ("C0", pk[0].column_name());
+    EXPECT_FALSE(pk[0].prefix_extractor());
+    EXPECT_EQ("C1", pk[1].column().simple_name());
+    EXPECT_EQ("C1", pk[1].column_name());
+    EXPECT_FALSE(pk[1].prefix_extractor());
+}
+
+TEST_F(storage_metadata_serializer_test, non_partitioned_table) {
+    std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+        "TT",
+        {
+            { "C0", type::int8(), nullity{false} },
+        },
+    });
+    auto primary = provider_.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+        },
+        {},
+        index_features_
+    });
+    storage_metadata_serializer ser{};
+    proto::metadata::storage::IndexDefinition idef{};
+    ASSERT_NO_THROW(ser.serialize(*primary, idef));
+    EXPECT_FALSE(idef.has_partition());
+    auto deserialized = std::make_shared<storage::configurable_provider>();
+    test_index(*primary, provider_, *deserialized);
+    auto i = deserialized->find_index("TT");
+    ASSERT_TRUE(i);
+    EXPECT_TRUE(i->partition_key_columns().empty());
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_prefix_extractors) {
+    namespace partition = storage::partition;
+    struct test_case {
+        std::shared_ptr<takatori::type::data const> type;
+        partition::prefix_extractor extractor;
+    };
+    std::vector<test_case> cases{
+        {std::make_shared<type::character>(type::varying), partition::character_prefix{3}},
+        {std::make_shared<type::octet>(type::varying), partition::binary_prefix{4}},
+        {std::make_shared<type::int8>(), partition::floor_division{100}},
+        {std::make_shared<type::decimal>(10, 2), partition::floor_fractional{1}},
+        {std::make_shared<type::date>(), partition::date_truncate{partition::date_unit::month}},
+        {std::make_shared<type::time_point>(), partition::timestamp_truncate{partition::timestamp_unit::day}},
+        {std::make_shared<type::time_point>(), partition::timestamp_truncate{partition::timestamp_unit::second, 3}},
+    };
+    for(std::size_t n = 0; n < cases.size(); ++n) {
+        SCOPED_TRACE(n);
+        auto name = "T" + std::to_string(n);
+        std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+            std::string_view{name},
+            {
+                { "C0", type::int4(), nullity{false} },
+                storage::column{ "C1", cases[n].type, nullity{false}, {}, {} },
+            },
+        });
+        auto primary = provider_.add_index({
+            t,
+            t->simple_name(),
+            {
+                t->columns()[0],
+                t->columns()[1],
+            },
+            {},
+            index_features_
+        });
+        // the prefix extractor is available only on the last element
+        primary->partition_key_columns().emplace_back(t->columns()[0]);
+        primary->partition_key_columns().emplace_back(t->columns()[1], "V1", cases[n].extractor);
+        auto deserialized = std::make_shared<storage::configurable_provider>();
+        test_index(*primary, provider_, *deserialized);
+        auto i = deserialized->find_index(name);
+        ASSERT_TRUE(i);
+        auto const& pk = i->partition_key_columns();
+        ASSERT_EQ(2, pk.size());
+        EXPECT_EQ("C0", pk[0].column().simple_name());
+        EXPECT_EQ("C0", pk[0].column_name());
+        EXPECT_FALSE(pk[0].prefix_extractor());
+        EXPECT_EQ("C1", pk[1].column().simple_name());
+        EXPECT_EQ("V1", pk[1].column_name());
+        EXPECT_EQ(cases[n].extractor, pk[1].prefix_extractor());
+    }
+}
+
+namespace {
+
+// serializes the table TT with the index keys C0, C1 and C2 (TIMESTAMP), and the value C3, partitioned by C0 and C1
+proto::metadata::storage::IndexDefinition serialize_partitioned_table(storage::configurable_provider& provider) {
+    std::shared_ptr<::yugawara::storage::table> t = provider.add_table({
+        "TT",
+        {
+            { "C0", type::int8(), nullity{false} },
+            { "C1", type::int8(), nullity{false} },
+            { "C2", type::time_point(), nullity{false} },
+            { "C3", type::int8(), nullity{true} },
+        },
+    });
+    auto primary = provider.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+            t->columns()[1],
+            t->columns()[2],
+        },
+        {
+            t->columns()[3],
+        },
+        {
+            ::yugawara::storage::index_feature::find,
+            ::yugawara::storage::index_feature::scan,
+            ::yugawara::storage::index_feature::unique,
+            ::yugawara::storage::index_feature::primary,
+        }
+    });
+    primary->partition_key_columns() = {
+        storage::partition_key_element{t->columns()[0]},
+        storage::partition_key_element{t->columns()[1]},
+    };
+    storage_metadata_serializer ser{};
+    proto::metadata::storage::IndexDefinition idef{};
+    ser.serialize(*primary, idef);
+    return idef;
+}
+
+void expect_invalid_partition(
+    proto::metadata::storage::IndexDefinition const& idef,
+    storage::configurable_provider const& provider,
+    std::string_view message
+) {
+    storage_metadata_serializer ser{};
+    auto deserialized = std::make_shared<storage::configurable_provider>();
+    bool caught = false;
+    try {
+        ser.deserialize(idef, provider, *deserialized);
+    } catch (storage_metadata_exception const& e) {
+        caught = true;
+        EXPECT_EQ(error_code::sql_execution_exception, e.get_code());
+        EXPECT_EQ("invalid partition definition: " + std::string{message}, std::string{e.what()});
+    }
+    EXPECT_TRUE(caught);
+}
+
+proto::metadata::storage::PartitionKeyElement& element(proto::metadata::storage::IndexDefinition& idef, int index) {
+    return *idef.mutable_partition()->mutable_partition_key_columns(index);
+}
+
+}  // namespace
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_without_elements) {
+    auto idef = serialize_partitioned_table(provider_);
+    idef.mutable_partition()->clear_partition_key_columns();
+    ASSERT_TRUE(idef.has_partition());
+    expect_invalid_partition(idef, provider_, "no partition key elements");
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_more_elements_than_keys) {
+    auto idef = serialize_partitioned_table(provider_);
+    idef.mutable_partition()->add_partition_key_columns()->set_column("C2");
+    idef.mutable_partition()->add_partition_key_columns()->set_column("C3");
+    expect_invalid_partition(idef, provider_, "more partition key elements than the index keys");
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_non_key_column) {
+    auto idef = serialize_partitioned_table(provider_);
+    element(idef, 1).set_column("C3");
+    expect_invalid_partition(idef, provider_, "partition key column 'C3' is not the index key at position 1");
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_unknown_column) {
+    auto idef = serialize_partitioned_table(provider_);
+    element(idef, 1).set_column("XX");
+    expect_invalid_partition(idef, provider_, "partition key column 'XX' is not the index key at position 1");
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_columns_out_of_key_order) {
+    auto idef = serialize_partitioned_table(provider_);
+    element(idef, 0).set_column("C1");
+    element(idef, 1).set_column("C0");
+    expect_invalid_partition(idef, provider_, "partition key column 'C1' is not the index key at position 0");
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_prefix_extractor_not_on_last) {
+    auto idef = serialize_partitioned_table(provider_);
+    element(idef, 0).mutable_floor_division()->set_integer_divisor(10);
+    expect_invalid_partition(
+        idef,
+        provider_,
+        "prefix extractor on the partition key column 'C0' that is not the last element"
+    );
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_inapplicable_prefix_extractor) {
+    auto idef = serialize_partitioned_table(provider_);
+    element(idef, 1).mutable_date_truncate()->set_unit(proto::metadata::storage::TruncateUnit::DAY);
+    expect_invalid_partition(
+        idef,
+        provider_,
+        "prefix extractor date_truncate is not applicable to the partition key column 'C1'"
+    );
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_zero_prefix_length) {
+    auto base = serialize_partitioned_table(provider_);
+    {
+        SCOPED_TRACE("character prefix");
+        auto idef = base;
+        element(idef, 1).mutable_character_prefix()->set_length(0);
+        expect_invalid_partition(idef, provider_, "zero length of character prefix");
+    }
+    {
+        SCOPED_TRACE("binary prefix");
+        auto idef = base;
+        element(idef, 1).mutable_binary_prefix()->set_length(0);
+        expect_invalid_partition(idef, provider_, "zero length of binary prefix");
+    }
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_non_positive_divisor) {
+    auto base = serialize_partitioned_table(provider_);
+    for(std::int64_t divisor : {0L, -1L}) {
+        SCOPED_TRACE(divisor);
+        auto idef = base;
+        element(idef, 1).mutable_floor_division()->set_integer_divisor(divisor);
+        expect_invalid_partition(idef, provider_, "non-positive divisor of floor division");
+    }
+}
+
+TEST_F(storage_metadata_serializer_test, partitioned_table_with_scale_of_non_second_unit) {
+    // the scale is not serialized for the unit other than second
+    std::shared_ptr<::yugawara::storage::table> t = provider_.add_table({
+        "T0",
+        {
+            { "C0", type::time_point(), nullity{false} },
+        },
+    });
+    auto primary = provider_.add_index({
+        t,
+        t->simple_name(),
+        {
+            t->columns()[0],
+        },
+        {},
+        index_features_
+    });
+    primary->partition_key_columns().emplace_back(
+        t->columns()[0],
+        "V0",
+        storage::partition::timestamp_truncate{storage::partition::timestamp_unit::day}
+    );
+    storage_metadata_serializer ser{};
+    proto::metadata::storage::IndexDefinition t0{};
+    ASSERT_NO_THROW(ser.serialize(*primary, t0));
+    ASSERT_EQ(
+        proto::metadata::storage::TimestampTruncate::SCALE_OPTIONAL_NOT_SET,
+        t0.partition().partition_key_columns(0).timestamp_truncate().scale_optional_case()
+    );
+
+    // the scale is invalid for the unit other than second, even if it is zero
+    auto idef = serialize_partitioned_table(provider_);
+    element(idef, 0).set_column("C0");
+    element(idef, 1).set_column("C1");
+    idef.mutable_partition()->add_partition_key_columns()->set_column("C2");
+    auto* tt = element(idef, 2).mutable_timestamp_truncate();
+    tt->set_unit(proto::metadata::storage::TruncateUnit::DAY);
+    tt->set_scale(0);
+    expect_invalid_partition(idef, provider_, "scale of timestamp truncate with the unit other than second");
+}
 
 }

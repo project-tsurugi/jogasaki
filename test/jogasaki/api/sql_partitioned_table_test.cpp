@@ -475,6 +475,37 @@ TEST_F(sql_partitioned_table_test, ltx_and_rtx) {
     }
 }
 
+TEST_F(sql_partitioned_table_test, drop_table) {
+    fill_basic();
+    execute_statement("DROP TABLE p");
+    execute_statement("CREATE TABLE p (d INT, s INT, v INT, PRIMARY KEY(d, s)) PARTITION BY RANGE (d)");
+    execute_statement("INSERT INTO p VALUES (1, 1, 1)");
+    auto result = query("SELECT * FROM p");
+    EXPECT_EQ(1, result.size());
+}
+
+TEST_F(sql_partitioned_table_test, truncate_and_drop_cleanup) {
+    fill_basic();
+    EXPECT_EQ(5, child_storages());
+    execute_statement("TRUNCATE TABLE p");
+    auto result = query("SELECT * FROM p");
+    EXPECT_EQ(0, result.size());
+    execute_statement("INSERT INTO p VALUES (1, 1, 1)");
+    result = query("SELECT * FROM p");
+    EXPECT_EQ(1, result.size());
+    execute_statement("DROP TABLE p");
+    // wait for the maintenance thread to delete the storages
+    std::size_t cnt{};
+    for(int i = 0; i < 100; ++i) {
+        cnt = child_storages();
+        if(cnt == 0) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    }
+    EXPECT_EQ(0, cnt);
+}
+
 TEST_F(sql_partitioned_table_test, prepared_statement_with_parameters) {
     fill_basic();
     std::unordered_map<std::string, api::field_type_kind> variables{

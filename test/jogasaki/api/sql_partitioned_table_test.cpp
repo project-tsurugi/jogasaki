@@ -1,0 +1,178 @@
+/*
+ * Copyright 2018-2026 Project Tsurugi.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// DML on partitioned tables, compared with the normal table having the same rows
+
+#include <algorithm>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <chrono>
+#include <thread>
+#include <gtest/gtest.h>
+
+#include <jogasaki/api/impl/database.h>
+#include <jogasaki/api/transaction_handle.h>
+#include <jogasaki/configuration.h>
+#include <jogasaki/executor/global.h>
+#include <jogasaki/kvs/database.h>
+#include <jogasaki/kvs/id.h>
+#include <jogasaki/kvs/storage.h>
+#include <jogasaki/kvs/iterator.h>
+#include <jogasaki/storage/storage_manager.h>
+#include <jogasaki/mock/basic_record.h>
+#include <jogasaki/status.h>
+#include <jogasaki/utils/create_tx.h>
+#include <jogasaki/utils/runner.h>
+#include <jogasaki/error/error_info.h>
+
+#include "api_test_base.h"
+
+namespace jogasaki::testing {
+
+using namespace std::literals::string_literals;
+using namespace jogasaki;
+using namespace jogasaki::mock;
+
+class sql_partitioned_table_test :
+    public ::testing::Test,
+    public api_test_base {
+
+public:
+    bool to_explain() override {
+        return false;
+    }
+
+    void SetUp() override {
+        cfg_ = std::make_shared<configuration>();
+        cfg_->enable_partitioned_table(true);
+        // the test harness uses LTX with write preserve on the tables by default, but LTX does not cover the child
+        // storages (see ltx_and_rtx test)
+        utils::set_global_tx_option(utils::create_tx_option{false, true});
+        db_setup(cfg_);
+    }
+
+    void TearDown() override {
+        db_teardown();
+        utils::set_global_tx_option(utils::create_tx_option{});
+    }
+
+    // number of child storages (16 bytes, beginning with 0x00)
+    std::size_t child_storages() {
+        std::vector<std::string> names{};
+        EXPECT_EQ(status::ok, global::db()->list_storages(names));
+        return std::count_if(names.begin(), names.end(), [](auto const& n) {
+            return n.size() == 16 && n[0] == '\0';
+        });
+    }
+
+    static std::string to_string(std::vector<basic_record> const& records) {
+        std::stringstream ss{};
+        for(auto&& rec : records) {
+            ss << rec << "\n";
+        }
+        return ss.str();
+    }
+
+    std::vector<basic_record> query(std::string_view sql) {
+        std::vector<basic_record> result{};
+        execute_query(sql, result);
+        return result;
+    }
+
+    // run the same query on the partitioned table (p) and the normal table (n) and compare the results
+    // the query uses "{}" for the table name
+    void verify(std::string sql, bool sort = true) {
+        SCOPED_TRACE(sql);
+        auto replace = [&](std::string_view name) {
+            std::string ret{sql};
+            for(std::size_t pos{}; (pos = ret.find("{}", pos)) != std::string::npos;) {
+                ret.replace(pos, 2, name);
+            }
+            return ret;
+        };
+        auto expected = query(replace("n"));
+        auto actual = query(replace("p"));
+        if(sort) {
+            std::sort(expected.begin(), expected.end());
+            std::sort(actual.begin(), actual.end());
+        }
+        EXPECT_EQ(expected, actual) << "expected:\n" << to_string(expected) << "actual:\n" << to_string(actual);
+    }
+
+    void exec_both(std::string sql) {
+        SCOPED_TRACE(sql);
+        for(auto name : {"n"s, "p"s}) {
+            std::string s{sql};
+            for(std::size_t pos{}; (pos = s.find("{}", pos)) != std::string::npos;) {
+                s.replace(pos, 2, name);
+            }
+            execute_statement(s);
+        }
+    }
+
+    void create_tables(std::string_view columns, std::string_view partition) {
+        execute_statement("CREATE TABLE n (" + std::string{columns} + ")");
+        execute_statement("CREATE TABLE p (" + std::string{columns} + ") PARTITION BY RANGE (" + std::string{partition} + ")");
+    }
+
+    void fill_basic() {
+        create_tables("d INT, s INT, v INT, PRIMARY KEY(d, s)", "d");
+        std::string values{};
+        for(std::int32_t d = 0; d < 5; ++d) {
+            for(std::int32_t s = 0; s < 4; ++s) {
+                values += (values.empty() ? "" : ", ");
+                values += "(" + std::to_string(d * 10) + ", " + std::to_string(s) + ", " + std::to_string(d * 100 + s) + ")";
+            }
+        }
+        exec_both("INSERT INTO {} VALUES " + values);
+    }
+
+    void verify_basic_queries() {
+        verify("SELECT * FROM {}");
+        verify("SELECT * FROM {} ORDER BY d, s", false);
+        verify("SELECT * FROM {} WHERE d = 20 AND s = 2");      // find
+        verify("SELECT * FROM {} WHERE d = 25 AND s = 2");      // find in absent partition
+        verify("SELECT * FROM {} WHERE d = 20");                // prefix scan
+        verify("SELECT * FROM {} WHERE d = 25");                // prefix scan of absent partition
+        verify("SELECT * FROM {} WHERE d >= 20");
+        verify("SELECT * FROM {} WHERE d > 20");
+        verify("SELECT * FROM {} WHERE d < 20");
+        verify("SELECT * FROM {} WHERE d <= 20");
+        verify("SELECT * FROM {} WHERE d > 5 AND d < 35");
+        verify("SELECT * FROM {} WHERE d = 20 AND s > 1");
+        verify("SELECT * FROM {} WHERE d = 20 AND s >= 1 AND s < 3");
+        verify("SELECT * FROM {} WHERE d >= 10 AND d <= 30 AND s = 1");
+        verify("SELECT * FROM {} WHERE v > 200");
+        verify("SELECT COUNT(*), SUM(v) FROM {}");
+        verify("SELECT * FROM {} ORDER BY d DESC, s DESC LIMIT 3", false);
+        verify("SELECT * FROM {} ORDER BY d, s LIMIT 6", false);
+        verify("SELECT * FROM {} WHERE d >= 20 ORDER BY d DESC, s DESC", false);
+        verify("SELECT * FROM {} WHERE d < 30 ORDER BY d DESC, s DESC LIMIT 5", false);
+    }
+
+    std::shared_ptr<configuration> cfg_{};  //NOLINT
+};
+
+TEST_F(sql_partitioned_table_test, basic_queries) {
+    fill_basic();
+    EXPECT_EQ(5, child_storages());
+    verify_basic_queries();
+}
+
+}  // namespace jogasaki::testing

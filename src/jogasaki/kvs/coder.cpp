@@ -384,5 +384,33 @@ status consume_stream_nullable(
     });
 }
 
+bool try_consume_stream(
+    readable_stream& src,
+    meta::field_type const& type,
+    coding_spec spec,
+    bool nullable,
+    coding_context& ctx
+) {
+    try {
+        if(nullable) {
+            auto flag = consume_nullity_flag(src, spec, ctx);
+            if(! (flag == 0 || flag == 1)) {
+                return false;
+            }
+            if(flag == 0) {
+                return true;
+            }
+        }
+        if(src.rest().empty()) {
+            // reading the character field doesn't detect the empty input and moves the position beyond the end
+            return false;
+        }
+        consume_field(src, type, spec, ctx);
+        return true;
+    } catch (std::domain_error const&) {
+        return false;
+    }
+}
+
 }
 

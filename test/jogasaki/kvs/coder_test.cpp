@@ -1470,4 +1470,86 @@ TEST_F(coder_test, different_triple_for_same_value) {
     EXPECT_EQ(r1, r2);
     EXPECT_EQ(0, decimal::context.status());
 }
+
+namespace {
+
+std::string encode_for_test(data::any const& v, meta::field_type const& type, bool nullable) {
+    std::string buf(100, 0);
+    kvs::writable_stream s{buf};
+    kvs::coding_context ctx{};
+    ctx.coding_for_write(true);
+    auto st = nullable ? encode_nullable(v, type, spec_asc, ctx, s) : encode(v, type, spec_asc, ctx, s);
+    EXPECT_EQ(status::ok, st);
+    return buf.substr(0, s.size());
+}
+
+// try_consume_stream() over the given input, returning the consumed length or nullopt if it fails
+std::optional<std::size_t> try_consume_for_test(std::string_view in, meta::field_type const& type, bool nullable) {
+    kvs::readable_stream s{in.data(), in.size()};
+    kvs::coding_context ctx{};
+    if(! try_consume_stream(s, type, spec_asc, nullable, ctx)) {
+        return std::nullopt;
+    }
+    return s.size();
+}
+
+void verify_try_consume(data::any const& v, meta::field_type const& type, bool nullable) {
+    auto enc = encode_for_test(v, type, nullable);
+    ASSERT_FALSE(enc.empty());
+    for(std::size_t n = 0; n < enc.size(); ++n) {
+        SCOPED_TRACE("length " + std::to_string(n));
+        EXPECT_FALSE(try_consume_for_test(enc.substr(0, n), type, nullable));
+    }
+    EXPECT_EQ(enc.size(), try_consume_for_test(enc, type, nullable));
+
+    // the bytes following the field are left in the stream
+    auto with_rest = enc + "\x01\x02"s;
+    EXPECT_EQ(enc.size(), try_consume_for_test(with_rest, type, nullable));
+}
+
+}  // namespace
+
+TEST_F(coder_test, try_consume_stream_int4) {
+    data::any v{std::in_place_type<runtime_t<kind::int4>>, 1};
+    {
+        SCOPED_TRACE("non nullable");
+        verify_try_consume(v, meta::field_type{meta::field_enum_tag<kind::int4>}, false);
+    }
+    {
+        SCOPED_TRACE("nullable");
+        verify_try_consume(v, meta::field_type{meta::field_enum_tag<kind::int4>}, true);
+    }
+}
+
+TEST_F(coder_test, try_consume_stream_character) {
+    data::any v{std::in_place_type<accessor::text>, text{"ABC"}};
+    {
+        SCOPED_TRACE("non nullable");
+        verify_try_consume(v, meta::character_type(), false);
+    }
+    {
+        SCOPED_TRACE("nullable");
+        verify_try_consume(v, meta::character_type(), true);
+    }
+}
+
+TEST_F(coder_test, try_consume_stream_empty_character) {
+    // the encoded empty text consists of only the terminator
+    data::any v{std::in_place_type<accessor::text>, text{""}};
+    verify_try_consume(v, meta::character_type(), false);
+}
+
+TEST_F(coder_test, try_consume_stream_null) {
+    auto type = meta::character_type();
+    auto enc = encode_for_test(data::any{}, type, true);
+    ASSERT_EQ(1, enc.size());
+    EXPECT_EQ(1, try_consume_for_test(enc, type, true));
+    EXPECT_EQ(1, try_consume_for_test(enc + "\x01"s, type, true));
+}
+
+TEST_F(coder_test, try_consume_stream_invalid_nullity_flag) {
+    auto type = meta::character_type();
+    EXPECT_FALSE(try_consume_for_test("\x02"sv, type, true));
+}
+
 }

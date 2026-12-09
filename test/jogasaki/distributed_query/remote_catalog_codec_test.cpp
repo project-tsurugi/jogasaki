@@ -203,7 +203,7 @@ void expect_same_types(std::vector<type_ptr> const& a, std::vector<type_ptr> con
 wire::RemoteCatalog encoded_source() {
     wire::RemoteCatalog message{};
     std::string diagnostic{};
-    EXPECT_EQ(status::ok, remote_catalog_encoder{}.encode(*source_catalog(), message, diagnostic)) << diagnostic;
+    EXPECT_EQ(error_code::none, remote_catalog_encoder{}.encode(*source_catalog(), message, diagnostic)) << diagnostic;
     return message;
 }
 
@@ -211,7 +211,7 @@ TEST(remote_catalog_codec_test, round_trip_preserves_types_features_and_remote_i
     auto source = source_catalog();
     remote_catalog_information expected{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, describe_remote_catalog(*source, expected, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, describe_remote_catalog(*source, expected, diagnostic)) << diagnostic;
     auto message = encoded_source();
 
     // wire form: remote IDs as given, indices 0-origin, optional indices present
@@ -234,7 +234,7 @@ TEST(remote_catalog_codec_test, round_trip_preserves_types_features_and_remote_i
     EXPECT_FALSE(message.column_list(5).data_type().character_type().varying());
 
     remote_catalog_information decoded{};
-    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
 
     ASSERT_EQ(expected.schemas.size(), decoded.schemas.size());
     EXPECT_EQ("public", decoded.schemas[0].name);
@@ -307,7 +307,7 @@ TEST(remote_catalog_codec_test, absent_tie_ordering_feature_is_not_inferred) {
     }
     remote_catalog_information decoded{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
     ASSERT_EQ(2U, decoded.indices.size());
     EXPECT_TRUE(named(decoded.indices, "t_vc").features.contains(index_feature::unique_constraint));
     for (auto const& index : decoded.indices) {
@@ -321,7 +321,7 @@ TEST(remote_catalog_codec_test, optional_indices_distinguish_absent_from_zero) {
     message.mutable_index_list(0)->mutable_keys(0)->clear_column_index();
     remote_catalog_information decoded{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
     EXPECT_FALSE(decoded.indices[0].table);
     EXPECT_FALSE(decoded.indices[0].keys[0].column);
     ASSERT_TRUE(decoded.indices[1].table);
@@ -336,7 +336,7 @@ TEST(remote_catalog_codec_test, missing_definition_id_preserves_absence) {
         yugawara::storage::column_value{}, yugawara::storage::column_feature_set{});
     storage->add_table(table);
     wire::RemoteCatalog message{};
-    ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
     ASSERT_EQ(1, message.table_list_size());
     EXPECT_NE(
         wire::RemoteTable::kRemoteDefinitionId,
@@ -356,7 +356,7 @@ TEST(remote_catalog_codec_test, table_and_index_ids_distinguish_zero_from_absenc
         storage->add_table(table);
         storage->add_index(yugawara::storage::index{id, table, "T"});
         wire::RemoteCatalog message{};
-        ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
+        ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
         ASSERT_EQ(1, message.table_list_size());
         ASSERT_EQ(1, message.index_list_size());
         EXPECT_EQ(
@@ -369,7 +369,7 @@ TEST(remote_catalog_codec_test, table_and_index_ids_distinguish_zero_from_absenc
         ASSERT_TRUE(received.ParseFromString(message.SerializeAsString()));
         remote_catalog_information decoded{};
         std::string diagnostic{};
-        ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(received, decoded, diagnostic)) << diagnostic;
+        ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(received, decoded, diagnostic)) << diagnostic;
         ASSERT_EQ(1, decoded.tables.size());
         ASSERT_EQ(1, decoded.indices.size());
         EXPECT_EQ(id, decoded.tables[0].remote_definition_id);
@@ -385,7 +385,7 @@ TEST(remote_catalog_codec_test, encoder_rejects_interval_and_leaves_destination_
     wire::RemoteCatalog destination{};
     destination.add_schema_list()->set_schema_name("previous");
     std::string diagnostic{};
-    EXPECT_EQ(status::err_unsupported, remote_catalog_encoder{}.encode(*catalog, destination, diagnostic));
+    EXPECT_EQ(error_code::unsupported_runtime_feature_exception, remote_catalog_encoder{}.encode(*catalog, destination, diagnostic));
     EXPECT_FALSE(diagnostic.empty());
     ASSERT_EQ(1, destination.schema_list_size());
     EXPECT_EQ("previous", destination.schema_list(0).schema_name());
@@ -396,64 +396,64 @@ TEST(remote_catalog_codec_test, decoder_rejects_malformed_and_unknown_wire_value
     struct invalid_case {
         char const* name;
         std::function<void(wire::RemoteCatalog&)> edit;
-        status expected;
+        error_code expected;
     };
     std::vector<invalid_case> cases{
         {"missing oneof", [](auto& c) { c.mutable_column_list(0)->mutable_data_type()->Clear(); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"unknown oneof case", [](auto& c) {
             // field 21 of RemoteDataType: a case added by a later minor version
             ASSERT_TRUE(c.mutable_column_list(0)->mutable_data_type()->ParseFromString(std::string{"\xaa\x01\x00", 3}));
-        }, status::err_unsupported},
+        }, error_code::unsupported_runtime_feature_exception},
         {"bit", [](auto& c) { c.mutable_column_list(0)->mutable_data_type()->mutable_bit_type(); },
-            status::err_unsupported},
+            error_code::unsupported_runtime_feature_exception},
         {"interval", [](auto& c) { c.mutable_column_list(0)->mutable_data_type()->mutable_datetime_interval_type(); },
-            status::err_unsupported},
+            error_code::unsupported_runtime_feature_exception},
         {"missing column type", [](auto& c) { c.mutable_column_list(0)->clear_data_type(); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"missing return type", [](auto& c) { c.mutable_function_list(0)->clear_return_type(); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"nested table column without type", [](auto& c) {
             for (auto& f : *c.mutable_function_list()) {
                 if (f.return_type().has_table_type()) f.mutable_return_type()->mutable_table_type()->mutable_columns(0)->clear_data_type();
             }
-        }, status::err_data_corruption},
+        }, error_code::internal_exception},
         {"zero precision", [](auto& c) { c.mutable_column_list(1)->mutable_data_type()->mutable_decimal_type()->set_precision(0); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"unspecified index feature", [](auto& c) { c.mutable_index_list(0)->add_features(wire::REMOTE_INDEX_FEATURE_UNSPECIFIED); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"duplicate index feature", [](auto& c) {
             auto* i = c.mutable_index_list(0);
             i->add_features(i->features(0)); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"unknown index feature", [](auto& c) {
             c.mutable_index_list(0)->add_features(static_cast<wire::RemoteIndexFeature>(99)); },
-            status::err_unsupported},
+            error_code::unsupported_runtime_feature_exception},
         {"unspecified function feature", [](auto& c) {
             c.mutable_function_list(0)->add_features(wire::REMOTE_FUNCTION_FEATURE_UNSPECIFIED); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"duplicate function feature", [](auto& c) {
             auto* f = c.mutable_function_list(0);
             f->add_features(f->features(0)); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"unknown function feature", [](auto& c) {
             c.mutable_function_list(0)->add_features(static_cast<wire::RemoteFunctionFeature>(99)); },
-            status::err_unsupported},
+            error_code::unsupported_runtime_feature_exception},
         {"unspecified sort direction", [](auto& c) {
             c.mutable_index_list(0)->mutable_keys(0)->set_direction(wire::REMOTE_SORT_DIRECTION_UNSPECIFIED); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"unknown sort direction", [](auto& c) {
             c.mutable_index_list(0)->mutable_keys(0)->set_direction(static_cast<wire::RemoteSortDirection>(99)); },
-            status::err_unsupported},
+            error_code::unsupported_runtime_feature_exception},
         {"schema table out of range", [](auto& c) { c.mutable_schema_list(0)->add_table_index_list(1); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"table column out of range", [](auto& c) {
             c.mutable_table_list(0)->add_column_index_list(static_cast<std::uint64_t>(c.column_list_size())); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"index table out of range", [](auto& c) { c.mutable_index_list(0)->set_table_index(1); },
-            status::err_data_corruption},
+            error_code::internal_exception},
         {"key column out of range", [](auto& c) { c.mutable_index_list(0)->mutable_keys(0)->set_column_index(1000); },
-            status::err_data_corruption},
+            error_code::internal_exception},
     };
     for (auto const& entry : cases) {
         auto message = base;
@@ -517,13 +517,13 @@ TEST(remote_catalog_codec_test, encoder_never_reenters_a_provider_callback) {
     auto source = catalog_of(storage);
     wire::RemoteCatalog message{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
     ASSERT_EQ(1, message.table_list_size());
     ASSERT_EQ(1, message.index_list_size());
     EXPECT_EQ(501U, message.table_list(0).remote_definition_id());
     EXPECT_EQ(502U, message.index_list(0).remote_definition_id());
     remote_catalog_information restored{};
-    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, restored, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, restored, diagnostic)) << diagnostic;
     EXPECT_EQ((std::vector<remote_catalog_information::index_type>{0}), restored.tables[0].columns);
     ASSERT_TRUE(restored.indices[0].table);
     EXPECT_EQ(0U, *restored.indices[0].table);
@@ -538,7 +538,7 @@ TEST(remote_catalog_codec_test, encoder_preserves_tables_without_indexes) {
     auto source = catalog_of(provider);
     wire::RemoteCatalog message{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
     ASSERT_EQ(1, message.table_list_size());
     EXPECT_EQ(501U, message.table_list(0).remote_definition_id());
     EXPECT_EQ(1, message.column_list_size());
@@ -564,7 +564,7 @@ TEST(remote_catalog_codec_test, encoder_retains_tables_after_provider_removal) {
     auto result = remote_catalog_encoder{}.encode(*source, message, diagnostic);
     EXPECT_TRUE(retained_after_removal);
     EXPECT_TRUE(retained.expired());
-    ASSERT_EQ(status::ok, result) << diagnostic;
+    ASSERT_EQ(error_code::none, result) << diagnostic;
     ASSERT_EQ(1, message.table_list_size());
     EXPECT_EQ(501U, message.table_list(0).remote_definition_id());
     EXPECT_EQ(1, message.column_list_size());
@@ -578,9 +578,9 @@ TEST(remote_catalog_codec_test, encoder_preserves_each_tables_column_and_index_m
     auto source = catalog_of(provider);
     wire::RemoteCatalog message{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
     remote_catalog_information restored{};
-    ASSERT_EQ(status::ok, remote_catalog_decoder{}.decode(message, restored, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, restored, diagnostic)) << diagnostic;
     ASSERT_EQ(1U, restored.schemas.size());
     ASSERT_EQ(2U, restored.tables.size());
     ASSERT_EQ(2U, restored.indices.size());
@@ -609,7 +609,7 @@ TEST(remote_catalog_codec_test, enumeration_failure_preserves_destination) {
     wire::RemoteCatalog message{};
     message.add_schema_list()->set_schema_name("previous");
     std::string diagnostic{};
-    EXPECT_EQ(status::err_unknown, remote_catalog_encoder{}.encode(*source, message, diagnostic));
+    EXPECT_EQ(error_code::internal_exception, remote_catalog_encoder{}.encode(*source, message, diagnostic));
     ASSERT_EQ(1, message.schema_list_size());
     EXPECT_EQ("previous", message.schema_list(0).schema_name());
     EXPECT_EQ(0, message.table_list_size());
@@ -624,7 +624,7 @@ TEST(remote_catalog_codec_test, encoder_ignores_indexes_of_unregistered_tables) 
     auto source = catalog_of(provider);
     wire::RemoteCatalog message{};
     std::string diagnostic{};
-    ASSERT_EQ(status::ok, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*source, message, diagnostic)) << diagnostic;
     EXPECT_EQ(0, message.table_list_size());
     EXPECT_EQ(0, message.index_list_size());
 }

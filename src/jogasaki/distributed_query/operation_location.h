@@ -26,7 +26,7 @@
 #include <takatori/plan/process.h>
 #include <takatori/plan/step.h>
 
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -91,7 +91,7 @@ struct process_locations_result {
     std::shared_ptr<process_locations const> locations{};
     /// @brief diagnostic for an invalid compiler result
     std::string error{};
-    status code{status::err_unsupported};
+    error_code code{error_code::unsupported_compiler_feature_exception};
 };
 
 /**

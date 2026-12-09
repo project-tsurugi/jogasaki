@@ -17,7 +17,12 @@
 
 #include <jogasaki/kvs/transaction.h>
 #include <jogasaki/status.h>
-#include <jogasaki/transaction_context.h>
+
+namespace jogasaki {
+
+class transaction_context;
+
+}  // namespace jogasaki
 
 namespace jogasaki::utils {
 

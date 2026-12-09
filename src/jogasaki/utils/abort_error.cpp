@@ -41,6 +41,7 @@
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/assert.h>
@@ -103,11 +104,18 @@ static void handle_code_and_locator(sharksfin::ErrorCode code, sharksfin::ErrorL
             assert_with_exception(locator->kind() == sharksfin::ErrorLocatorKind::storage_key, locator->kind());
             auto loc = static_cast<sharksfin::StorageKeyErrorLocator*>(locator);  //NOLINT
             data::aligned_buffer buf{default_record_buffer_size};
+            // For partitioned tables, the locator points to the management table or a child storage.
+            auto partitioned = loc->storage().has_value() ?
+                sos::adapter::find_partitioned_table(*loc->storage()) : std::nullopt;
             // The locator carries the physical storage key, not the logical index name.
             auto name = loc->storage().has_value() ?
-                global::storage_manager()->get_index_name(*loc->storage()) : std::nullopt;
+                global::storage_manager()->get_index_name(partitioned ? *partitioned : *loc->storage()) : std::nullopt;
             ss << "location={key:";
-            if (loc->key().has_value()) {
+            if (partitioned) {
+                // TODO show the key of partitioned tables - the locator key is a part of the index key (blockid or
+                // subkey), which cannot be decoded as the index key
+                ss << "<not available>";
+            } else if (loc->key().has_value()) {
                 auto [meta, ref] = read_key_as_record_ref(tables, buf, name, loc->key().value(), resource);
                 if (meta) {
                     ss << ref << *meta;

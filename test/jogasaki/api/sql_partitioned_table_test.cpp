@@ -17,6 +17,7 @@
 // DML on partitioned tables, compared with the normal table having the same rows
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -26,6 +27,7 @@
 #include <thread>
 #include <gtest/gtest.h>
 
+#include <jogasaki/api/error_info.h>
 #include <jogasaki/api/impl/database.h>
 #include <jogasaki/api/transaction_handle.h>
 #include <jogasaki/configuration.h>
@@ -79,6 +81,20 @@ public:
         return std::count_if(names.begin(), names.end(), [](auto const& n) {
             return n.size() == 16 && n[0] == '\0';
         });
+    }
+
+    // commit the transaction and return the error message (empty if successful)
+    static std::string commit_and_get_message(api::transaction_handle tx) {
+        std::atomic_bool done{false};
+        std::string msg{};
+        tx.commit_async([&](status, std::shared_ptr<api::error_info> info) {
+            if(info) {
+                msg = info->message();
+            }
+            done.store(true);
+        });
+        while(! done.load()) {}
+        return msg;
     }
 
     static std::string to_string(std::vector<basic_record> const& records) {
@@ -568,6 +584,32 @@ TEST_F(sql_partitioned_table_test, prepared_statement_with_parameters) {
     result.clear();
     execute_query("SELECT * FROM p WHERE d = 120", result);
     EXPECT_EQ(1, result.size());
+}
+
+TEST_F(sql_partitioned_table_test, abort_message_on_child_storage) {
+    // the key is not shown for partitioned tables
+    fill_basic();
+    auto tx0 = utils::create_transaction(*db_, false, false);
+    auto tx1 = utils::create_transaction(*db_, false, false);
+    std::vector<basic_record> result{};
+    execute_query("SELECT * FROM p WHERE d = 20 AND s = 1", *tx0, result);
+    ASSERT_EQ(1, result.size());
+    execute_statement("UPDATE p SET v = 0 WHERE d = 20 AND s = 1", *tx1);
+    ASSERT_EQ(status::ok, tx1->commit());
+    execute_statement("UPDATE p SET v = 0 WHERE d = 30 AND s = 1", *tx0);
+    auto msg = commit_and_get_message(*tx0);
+    EXPECT_NE(std::string::npos, msg.find("location={key:<not available> index:p}")) << msg;
+}
+
+TEST_F(sql_partitioned_table_test, abort_message_on_management_table) {
+    fill_basic();
+    auto tx0 = utils::create_transaction(*db_, false, false);
+    auto tx1 = utils::create_transaction(*db_, false, false);
+    execute_statement("INSERT INTO p VALUES (90, 1, 1)", *tx0);
+    execute_statement("INSERT INTO p VALUES (90, 2, 2)", *tx1);
+    ASSERT_EQ(status::ok, tx0->commit());
+    auto msg = commit_and_get_message(*tx1);
+    EXPECT_NE(std::string::npos, msg.find("location={key:<not available> index:p}")) << msg;
 }
 
 }  // namespace jogasaki::testing

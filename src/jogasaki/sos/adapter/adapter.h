@@ -16,6 +16,8 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include <sharksfin/StorageOptions.h>
@@ -97,6 +99,14 @@ status register_partitioned_table(std::string_view storage_key, partition_spec c
  * @return any other error
  */
 status recover();
+
+/**
+ * @brief find the partitioned table that the kvs storage belongs to
+ * @param storage_key the storage key of the kvs storage, either the management table or a child storage
+ * @return the storage key of the partitioned table
+ * @return std::nullopt if the storage does not belong to any partitioned table
+ */
+std::optional<std::string> find_partitioned_table(std::string_view storage_key);
 
 /**
  * @brief clear the registry of partitioned tables (on database start)

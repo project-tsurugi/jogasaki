@@ -15,6 +15,7 @@
  */
 #include "adapter.h"
 
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -107,6 +108,21 @@ status recover() {
         instances.emplace_back(e.instance_);
     }
     return driver::recover(instances);
+}
+
+std::optional<std::string> find_partitioned_table(std::string_view storage_key) {
+    if(global_registry().find(storage_key).has_value()) {
+        return std::string{storage_key};
+    }
+    // child storage key is the storage key of the partitioned table followed by the partition id
+    if(storage_key.size() <= sizeof(std::uint64_t)) {
+        return std::nullopt;
+    }
+    auto prefix = storage_key.substr(0, storage_key.size() - sizeof(std::uint64_t));
+    if(global_registry().find(prefix).has_value()) {
+        return std::string{prefix};
+    }
+    return std::nullopt;
 }
 
 void reset_registry() {

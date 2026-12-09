@@ -48,4 +48,22 @@ kvs::storage& instance::management() noexcept {
     return *management_;
 }
 
+status instance::get_options(sharksfin::StorageOptions& options) {
+    return management_->get_options(options);
+}
+
+status instance::set_options(sharksfin::StorageOptions const& options) {
+    return management_->set_options(options);
+}
+
+std::string instance::child_storage_key(std::uint64_t partition_id) const {
+    std::string ret{storage_key_};
+    ret.append(utils::to_big_endian(partition_id));
+    return ret;
+}
+
+std::unique_ptr<kvs::storage> instance::child_storage(std::uint64_t partition_id) const {
+    return global::db()->get_storage(child_storage_key(partition_id));
+}
+
 }  // namespace jogasaki::sos::driver

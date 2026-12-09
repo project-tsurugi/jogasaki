@@ -69,6 +69,37 @@ public:
     [[nodiscard]] std::string_view storage_key() const noexcept;
 
     /**
+     * @brief get the storage options of the partitioned table
+     * @param options [out] the storage options
+     * @return status::ok if successful
+     * @return any other error
+     */
+    [[nodiscard]] status get_options(sharksfin::StorageOptions& options);
+
+    /**
+     * @brief set the storage options of the partitioned table
+     * @param options the storage options
+     * @return status::ok if successful
+     * @return any other error
+     */
+    [[nodiscard]] status set_options(sharksfin::StorageOptions const& options);
+
+    /**
+     * @brief get the storage key of the child storage
+     * @param partition_id the partition id
+     * @return the storage key of the management table followed by the partition id (8 bytes, big endian)
+     */
+    [[nodiscard]] std::string child_storage_key(std::uint64_t partition_id) const;
+
+    /**
+     * @brief get the child storage
+     * @param partition_id the partition id
+     * @return the child storage
+     * @return nullptr if the child storage does not exist
+     */
+    [[nodiscard]] std::unique_ptr<kvs::storage> child_storage(std::uint64_t partition_id) const;
+
+    /**
      * @brief accessor to the management table
      */
     [[nodiscard]] kvs::storage& management() noexcept;

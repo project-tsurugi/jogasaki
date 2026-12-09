@@ -37,7 +37,9 @@ namespace jogasaki::distributed_query {
  * @param type_of returns the type kind of an expression in the same graph
  */
 template <class TypeOf>
-[[nodiscard]] bool unsupported_remote_expression(takatori::scalar::expression const& expression, TypeOf&& type_of) {
+[[nodiscard]] bool unsupported_remote_expression(
+    takatori::scalar::expression const& expression,
+    TypeOf const& type_of) {
     using k = takatori::type::type_kind;
     using takatori::util::unsafe_downcast;
 

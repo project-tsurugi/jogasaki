@@ -148,7 +148,7 @@ status capture_remote_compilation_state(
         distributed_query::compiler_operation_locations query{*result.operation_location_query(), *ctx.symbol_locations()};
         distributed_query::process_locations_result captured{};
         try {
-            auto info = result.info();
+            auto const& info = result.info();
             captured = distributed_query::capture_process_locations(graph, query, ctx.remote_catalogs().get(), &info);
         } catch (std::exception const& e) {
             return set_operation_location_error(ctx, "operation location lookup failed: ", e);

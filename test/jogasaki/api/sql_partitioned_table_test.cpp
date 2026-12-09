@@ -175,6 +175,38 @@ TEST_F(sql_partitioned_table_test, basic_queries) {
     verify_basic_queries();
 }
 
+TEST_F(sql_partitioned_table_test, unsupported_management_table_value) {
+    // the behavior for the management table value with the part following the partition id is undefined, and the
+    // current implementation reports it as data corruption
+    fill_basic();
+    auto e = global::storage_manager()->find_by_name("p");
+    ASSERT_TRUE(e);
+    auto ctrl = global::storage_manager()->find_entry(*e);
+    ASSERT_TRUE(ctrl);
+    auto management = global::db()->get_storage(ctrl->derived_storage_key());
+    ASSERT_TRUE(management);
+    {
+        auto tx = global::db()->create_transaction();
+        std::unique_ptr<kvs::iterator> it{};
+        ASSERT_EQ(status::ok, management->content_scan(*tx, {}, kvs::end_point_kind::unbound, {}, kvs::end_point_kind::unbound, it));
+        std::vector<std::pair<std::string, std::string>> rows{};
+        while(it->next() == status::ok) {
+            std::string_view k{};
+            std::string_view v{};
+            ASSERT_EQ(status::ok, it->read_key(k));
+            ASSERT_EQ(status::ok, it->read_value(v));
+            rows.emplace_back(std::string{k}, std::string{v} + std::string(1, '\0'));
+        }
+        it.reset();
+        ASSERT_EQ(5, rows.size());
+        for(auto&& [k, v] : rows) {
+            ASSERT_EQ(status::ok, management->content_put(*tx, k, v));
+        }
+        ASSERT_EQ(status::ok, tx->commit());
+    }
+    test_stmt_err("SELECT * FROM p WHERE d = 20 AND s = 0", error_code::data_corruption_exception);
+}
+
 TEST_F(sql_partitioned_table_test, update_delete) {
     fill_basic();
     exec_both("UPDATE {} SET v = v + 1 WHERE d = 20");

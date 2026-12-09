@@ -59,6 +59,60 @@ struct block_entry {
 };
 
 /**
+ * @brief request (statement) scope
+ * @details the scope holds the shared locks of the blocks accessed by the statement, and releases them on destruction.
+ */
+class request_scope {
+public:
+    /**
+     * @brief create new object
+     * @param parent the transaction scope of the transaction executing the statement
+     */
+    explicit request_scope(tx_scope& parent) noexcept;
+    request_scope(request_scope const&) = delete;
+    request_scope& operator=(request_scope const&) = delete;
+    request_scope(request_scope&&) = delete;
+    request_scope& operator=(request_scope&&) = delete;
+
+    /**
+     * @brief destruct the object
+     * @details this releases the shared locks. If the transaction has ended without commit, this also removes the
+     * block entries of the blocks created by the transaction, which the transaction could not remove on its end since
+     * the statement still locked them.
+     */
+    ~request_scope() noexcept;
+
+    /**
+     * @brief lock the block in shared mode (statement) and add a reference (transaction) to it
+     * @details locking the same block again in the scope does nothing.
+     * @param inst the SoS instance
+     * @param partition_id the partition id of the block
+     * @param created whether the block is created by the transaction
+     * @return status::ok if successful
+     * @return status::err_illegal_operation if the block is locked exclusively
+     * @return error status if the block is dropped
+     */
+    [[nodiscard]] status lock_shared(std::shared_ptr<instance> const& inst, std::uint64_t partition_id, bool created);
+
+private:
+    tx_scope* parent_{};
+    struct locked_entry {
+        // keeps the instance alive, and so the block entry, even after the transaction scope releases the references
+        std::shared_ptr<instance> inst_{};
+        block_entry* entry_{};
+    };
+    /**
+     * @brief mutex to protect locked_
+     */
+    std::mutex mutex_{};
+    /**
+     * @brief the block entries locked by the statement
+     * @details the key is the pair of the instance id and the partition id.
+     */
+    std::map<std::pair<std::uint64_t, std::uint64_t>, locked_entry> locked_{};
+};
+
+/**
  * @brief transaction scope
  * @details the scope holds the references of the blocks accessed by the transaction. On the end of the transaction,
  * the references are released, and the block entries of the blocks created by the transaction are removed if it is
@@ -83,10 +137,11 @@ public:
     /**
      * @brief notify the end of the transaction
      * @details this releases the references of the blocks accessed by the transaction. If the transaction is not
-     * committed, the block entries of the blocks created by the transaction are removed. The object is kept alive
-     * after this call since the request scopes of the finished statements may still refer to it. Calling this more
-     * than once does nothing. If the object is destroyed without this notification, the transaction is treated as
-     * not committed.
+     * committed, the block entries of the blocks created by the transaction are removed. If a statement still locks
+     * such a block, its entry is removed when the request scope of the statement releases the lock. The object is kept
+     * alive after this call since the request scopes of the finished statements may still refer to it. Calling this
+     * more than once does nothing. If the object is destroyed without this notification, the transaction is treated
+     * as not committed.
      * @param committed whether the transaction is committed successfully
      */
     void notify_end_transaction(bool committed) noexcept;
@@ -104,6 +159,17 @@ public:
      */
     void add_reference(std::shared_ptr<instance> const& inst, std::uint64_t partition_id, block_entry* entry, bool created);
 
+    /**
+     * @brief check whether the block is created by the transaction that has ended without commit
+     * @details the request scope uses this to remove the block entry that the transaction could not remove on its end
+     * since the statement still locked the block.
+     * @param instance_id the id of the SoS instance
+     * @param partition_id the partition id of the block
+     * @return true if the transaction has ended without commit and the block is created by the transaction
+     * @return false otherwise
+     */
+    [[nodiscard]] bool created_without_commit(std::uint64_t instance_id, std::uint64_t partition_id);
+
 private:
     struct reference {
         std::shared_ptr<instance> inst_{};
@@ -112,11 +178,14 @@ private:
     };
     /**
      * @brief mutex to protect references_ and ended_
+     * @details references_ is read without the mutex after ended_ is set, since it is not modified then.
      */
     std::mutex mutex_{};
     /**
      * @brief the references of the blocks accessed by the transaction
-     * @details the key is the pair of the instance id and the partition id.
+     * @details the key is the pair of the instance id and the partition id. On the end of the transaction, this is
+     * emptied if the transaction is committed, and kept otherwise so that created_without_commit() can find the
+     * blocks created by the transaction.
      */
     std::map<std::pair<std::uint64_t, std::uint64_t>, reference> references_{};
     bool ended_{};

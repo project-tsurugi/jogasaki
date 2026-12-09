@@ -29,6 +29,47 @@
 
 namespace jogasaki::sos::driver {
 
+// ---------------------------------------------------------------- request_scope
+
+request_scope::request_scope(tx_scope& parent) noexcept :
+    parent_(std::addressof(parent))
+{}
+
+request_scope::~request_scope() noexcept {
+    for(auto&& [key, l] : locked_) {
+        l.entry_->lock_.fetch_sub(1);
+        if(parent_->created_without_commit(key.first, key.second)) {
+            // the transaction has ended while the statement locked the block, so remove the entry instead of it
+            l.inst_->remove_entry_if_unused(key.second);
+        }
+    }
+}
+
+status request_scope::lock_shared(std::shared_ptr<instance> const& inst, std::uint64_t partition_id, bool created) {
+    std::lock_guard lk{mutex_};
+    std::pair key{inst->id(), partition_id};
+    if(locked_.count(key) != 0) {
+        return status::ok;
+    }
+    auto* e = inst->find_or_create_entry(partition_id);
+    auto cur = e->lock_.load();
+    while(true) {
+        if((cur & block_entry::tombstone_bit) != 0) {
+            // TODO assign the error code for accessing the dropped partition
+            return status::err_serialization_failure;
+        }
+        if((cur & block_entry::exclusive_bit) != 0) {
+            return status::err_illegal_operation;
+        }
+        if(e->lock_.compare_exchange_weak(cur, cur + 1)) {
+            break;
+        }
+    }
+    locked_.emplace(key, locked_entry{inst, e});
+    parent_->add_reference(inst, partition_id, e, created);
+    return status::ok;
+}
+
 // ---------------------------------------------------------------- tx_scope
 
 tx_scope::~tx_scope() noexcept {
@@ -48,15 +89,19 @@ void tx_scope::notify_end_transaction(bool committed) noexcept {
             return;
         }
         ended_ = true;
-        refs = std::move(references_);
+        if(committed) {
+            refs = std::move(references_);
+        }
     }
-    for(auto&& [key, r] : refs) {
+    // references_ is not modified after ended_ is set, so read it without the mutex
+    for(auto&& [key, r] : committed ? refs : references_) {
         r.entry_->refs_.fetch_sub(1);
     }
     if(! committed) {
-        for(auto&& [key, r] : refs) {
+        for(auto&& [key, r] : references_) {
             if(r.created_) {
-                // other transactions cannot find the partition since the management table row is not committed
+                // other transactions cannot find the partition since the management table row is not committed.
+                // If a statement still locks the block, the request scope removes the entry on releasing the lock.
                 r.inst_->remove_entry_if_unused(key.second);
             }
         }
@@ -77,6 +122,16 @@ void tx_scope::add_reference(
     }
     entry->refs_.fetch_add(1);
     references_.emplace(key, reference{inst, entry, created});
+}
+
+bool tx_scope::created_without_commit(std::uint64_t instance_id, std::uint64_t partition_id) {
+    std::lock_guard lk{mutex_};
+    if(! ended_) {
+        return false;
+    }
+    // references_ is emptied on the end of the committed transaction
+    auto it = references_.find({instance_id, partition_id});
+    return it != references_.end() && it->second.created_;
 }
 
 // ---------------------------------------------------------------- instance

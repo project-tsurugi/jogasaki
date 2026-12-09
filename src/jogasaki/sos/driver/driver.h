@@ -296,6 +296,16 @@ private:
 };
 
 /**
+ * @brief open the existing SoS instance (on recovery)
+ * @param storage_key the storage key of the management table, which is the surrogate id of the partitioned table
+ * @param out [out] the opened instance, available only when status::ok is returned
+ * @return status::ok if successful
+ * @return status::not_found if the management table does not exist
+ * @return status::err_invalid_argument if the storage key is not a surrogate id
+ */
+[[nodiscard]] status open_instance(std::string_view storage_key, std::shared_ptr<instance>& out);
+
+/**
  * @brief SoS instance (one partitioned table)
  */
 class instance : public std::enable_shared_from_this<instance> {

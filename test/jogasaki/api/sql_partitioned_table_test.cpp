@@ -168,11 +168,39 @@ public:
         verify("SELECT * FROM {} WHERE d < 30 ORDER BY d DESC, s DESC LIMIT 5", false);
     }
 
+    void restart() {
+        ASSERT_EQ(status::ok, db_->stop());
+        ASSERT_EQ(status::ok, db_->start());
+    }
+
     std::shared_ptr<configuration> cfg_{};  //NOLINT
 };
 
 TEST_F(sql_partitioned_table_test, basic_queries) {
     fill_basic();
+    EXPECT_EQ(5, child_storages());
+    verify_basic_queries();
+}
+
+TEST_F(sql_partitioned_table_test, recovery) {
+    if (kvs::implementation_id() == "memory") {
+        GTEST_SKIP() << "jogasaki-memory doesn't support recovery";
+    }
+    fill_basic();
+    restart();
+    {
+        auto idx = api::impl::get_impl(*db_).tables()->find_index("p");
+        ASSERT_TRUE(idx);
+        ASSERT_EQ(1, idx->partition_key_columns().size());
+        EXPECT_EQ("d", idx->partition_key_columns()[0].column_name());
+    }
+    EXPECT_EQ(5, child_storages());
+    verify_basic_queries();
+
+    // write to the existing partitions
+    exec_both("INSERT INTO {} VALUES (20, 9, 2009)");
+    exec_both("UPDATE {} SET v = v + 1 WHERE d = 30");
+    exec_both("DELETE FROM {} WHERE d = 10 AND s = 0");
     EXPECT_EQ(5, child_storages());
     verify_basic_queries();
 }

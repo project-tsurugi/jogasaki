@@ -511,6 +511,18 @@ status create_instance(
     return status::ok;
 }
 
+status open_instance(std::string_view storage_key, std::shared_ptr<instance>& out) {
+    if(! utils::is_surrogate_id(storage_key)) {
+        return status::err_invalid_argument;
+    }
+    auto stg = global::db()->get_storage(storage_key);
+    if(! stg) {
+        return status::not_found;
+    }
+    out = std::make_shared<instance>(utils::from_big_endian(storage_key), std::move(stg));
+    return status::ok;
+}
+
 status delete_instance(instance& sos) {
     std::vector<std::string> names{};
     if(auto res = global::db()->list_storages(names); res != status::ok) {

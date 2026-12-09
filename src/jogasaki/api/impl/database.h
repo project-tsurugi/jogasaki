@@ -22,6 +22,7 @@
 #include <iosfwd>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -239,6 +240,16 @@ public:
         std::vector<std::string>& skipped,
         std::uint64_t& max_surrogate_id
     );
+
+    /**
+     * @brief register the recovered partitioned table to the SoS adapter
+     * @param name the table name
+     * @param storage_key the storage key of the table
+     * @return status::ok if successful
+     * @return any other error
+     */
+    status recover_partitioned_table(std::string_view name, std::optional<std::string_view> storage_key);
+
     void print_diagnostic(std::ostream& os) override;
 
     std::string diagnostic_string() override;

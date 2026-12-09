@@ -88,6 +88,18 @@ std::unique_ptr<storage> create_partitioned_storage(
     return std::make_unique<partitioned_storage>(std::string{storage_key}, std::move(entry));
 }
 
+status register_partitioned_table(std::string_view storage_key, partition_spec const& spec) {
+    std::shared_ptr<driver::instance> inst{};
+    if(auto res = driver::open_instance(storage_key, inst); res != status::ok) {
+        return res;
+    }
+    registry_entry entry{std::move(inst), std::make_shared<partition_key_mapper const>(spec)};
+    if(! global_registry().add(storage_key, entry)) {
+        return status::err_already_exists;
+    }
+    return status::ok;
+}
+
 void reset_registry() {
     global_registry().clear();
 }

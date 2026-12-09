@@ -94,6 +94,7 @@
 #include <jogasaki/external_log/event_logging.h>
 #include <jogasaki/kvs/database.h>
 #include <jogasaki/sos/adapter/adapter.h>
+#include <jogasaki/sos/adapter/partitioned.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/storage_dump.h>
 #include <jogasaki/kvs/system_storage.h>
@@ -1359,7 +1360,35 @@ status database::recover_index_metadata(  //NOLINT(readability-function-cognitiv
                 LOG_LP(ERROR) << "Metadata recovery failed. Invalid metadata:" << *err;
                 return err->status();
             }
+            if(is_primary && idef.has_partition()) {
+                if(auto res = recover_partitioned_table(name, storage_key); res != status::ok) {
+                    return res;
+                }
+            }
         }
+    }
+    return status::ok;
+}
+
+status database::recover_partitioned_table(std::string_view name, std::optional<std::string_view> storage_key) {
+    if(! storage_key.has_value()) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Partitioned table without storage key:" << name;
+        return status::err_unknown;
+    }
+    auto idx = tables_->find_index(name);
+    if(! idx) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Partitioned table not found:" << name;
+        return status::err_unknown;
+    }
+    sos::adapter::partition_spec spec{};
+    if(auto res = sos::adapter::make_partition_spec(*idx, spec); res != status::ok) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Unsupported partition definition:" << name;
+        return res;
+    }
+    if(auto res = sos::adapter::register_partitioned_table(*storage_key, spec); res != status::ok) {
+        LOG_LP(ERROR) << "Metadata recovery failed. Registering partitioned table failed:" << name
+                      << " status:" << res;
+        return res;
     }
     return status::ok;
 }

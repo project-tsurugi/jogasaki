@@ -81,6 +81,16 @@ std::unique_ptr<storage> create_partitioned_storage(
 );
 
 /**
+ * @brief open the existing partitioned storage and register it (on recovery)
+ * @param storage_key the storage key of the partitioned table (the management table)
+ * @param spec the partition spec of the table
+ * @return status::ok if successful
+ * @return status::not_found if the storage does not exist
+ * @return status::err_already_exists if the storage is already registered
+ */
+status register_partitioned_table(std::string_view storage_key, partition_spec const& spec);
+
+/**
  * @brief clear the registry of partitioned tables (on database start)
  */
 void reset_registry();

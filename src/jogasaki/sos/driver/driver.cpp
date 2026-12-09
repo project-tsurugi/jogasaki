@@ -162,6 +162,23 @@ status instance::set_options(sharksfin::StorageOptions const& options) {
     return management_->set_options(options);
 }
 
+/**
+ * @brief decode the value of the management table row into the partition id
+ * @details the value is the partition id (8 bytes, big endian).
+ * @return status::ok if successful
+ * @return status::err_data_corruption if the value is in any other format (e.g. the one with the protobuf part
+ * following the partition id)
+ */
+static status decode_management_value(std::string_view value, std::uint64_t& out) {
+    // report it as data corruption rather than ignoring the rest, which would treat the block as the default state
+    if(value.size() != sizeof(std::uint64_t)) {
+        LOG_LP(ERROR) << "unexpected management table value size:" << value.size();
+        return status::err_data_corruption;
+    }
+    out = utils::from_big_endian(value);
+    return status::ok;
+}
+
 std::string instance::child_storage_key(std::uint64_t partition_id) const {
     std::string ret{storage_key_};
     ret.append(utils::to_big_endian(partition_id));
@@ -170,6 +187,15 @@ std::string instance::child_storage_key(std::uint64_t partition_id) const {
 
 std::unique_ptr<kvs::storage> instance::child_storage(std::uint64_t partition_id) const {
     return global::db()->get_storage(child_storage_key(partition_id));
+}
+
+status instance::open_child_storage(std::uint64_t partition_id, std::unique_ptr<kvs::storage>& out) const {
+    out = child_storage(partition_id);
+    if(! out) {
+        LOG_LP(ERROR) << "child storage not found partition_id:" << partition_id;
+        return status::err_unknown;
+    }
+    return status::ok;
 }
 
 block_entry* instance::find_or_create_entry(std::uint64_t partition_id) {
@@ -196,6 +222,59 @@ void instance::remove_entry_if_unused(std::uint64_t partition_id) noexcept {
 bool instance::has_entry(std::uint64_t partition_id) {
     std::lock_guard lk{entries_mutex_};
     return entries_.count(partition_id) != 0;
+}
+
+status instance::find_block(kvs::transaction& tx, std::string_view blockid, std::uint64_t& out) {
+    std::string_view v{};
+    if(auto res = management_->content_get(tx, blockid, v); res != status::ok) {
+        // same as the point read on the primary index (e.g. the block is being created by other transaction)
+        utils::modify_concurrent_operation_status(tx, res, false);
+        return res;
+    }
+    return decode_management_value(v, out);
+}
+
+status instance::open_block(
+    request_scope& scope,
+    kvs::transaction& tx,
+    std::string_view blockid,
+    std::unique_ptr<kvs::storage>& out
+) {
+    std::uint64_t pid{};
+    if(auto res = find_block(tx, blockid, pid); res != status::ok) {
+        return res;
+    }
+    if(auto res = scope.lock_shared(shared_from_this(), pid, false); res != status::ok) {
+        return res;
+    }
+    return open_child_storage(pid, out);
+}
+
+status instance::content_get(
+    request_scope& scope,
+    kvs::transaction& tx,
+    std::string_view blockid,
+    std::string_view subkey,
+    std::string_view& value
+) {
+    std::unique_ptr<kvs::storage> child{};
+    if(auto res = open_block(scope, tx, blockid, child); res != status::ok) {
+        return res;
+    }
+    return child->content_get(tx, subkey, value);
+}
+
+status instance::content_delete(
+    request_scope& scope,
+    kvs::transaction& tx,
+    std::string_view blockid,
+    std::string_view subkey
+) {
+    std::unique_ptr<kvs::storage> child{};
+    if(auto res = open_block(scope, tx, blockid, child); res != status::ok) {
+        return res;
+    }
+    return child->content_delete(tx, subkey);
 }
 
 // ---------------------------------------------------------------- free functions

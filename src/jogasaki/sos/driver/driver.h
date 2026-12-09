@@ -231,6 +231,44 @@ public:
     [[nodiscard]] status set_options(sharksfin::StorageOptions const& options);
 
     /**
+     * @brief get the value of the entry
+     * @param scope the request scope of the statement
+     * @param tx the transaction
+     * @param blockid the blockid of the entry
+     * @param subkey the subkey of the entry
+     * @param value [out] the value, invalidated after any other api call
+     * @return status::ok if successful
+     * @return status::not_found if the entry is not found
+     * @return status::err_data_corruption if the management table has an invalid value
+     * @return any other error
+     */
+    [[nodiscard]] status content_get(
+        request_scope& scope,
+        kvs::transaction& tx,
+        std::string_view blockid,
+        std::string_view subkey,
+        std::string_view& value
+    );
+
+    /**
+     * @brief delete the entry
+     * @param scope the request scope of the statement
+     * @param tx the transaction
+     * @param blockid the blockid of the entry
+     * @param subkey the subkey of the entry
+     * @return status::ok if successful
+     * @return status::not_found if the entry is not found
+     * @return status::err_data_corruption if the management table has an invalid value
+     * @return any other error
+     */
+    [[nodiscard]] status content_delete(
+        request_scope& scope,
+        kvs::transaction& tx,
+        std::string_view blockid,
+        std::string_view subkey
+    );
+
+    /**
      * @brief get the storage key of the child storage
      * @param partition_id the partition id
      * @return the storage key of the management table followed by the partition id (8 bytes, big endian)
@@ -244,6 +282,17 @@ public:
      * @return nullptr if the child storage does not exist
      */
     [[nodiscard]] std::unique_ptr<kvs::storage> child_storage(std::uint64_t partition_id) const;
+
+    /**
+     * @brief open the child storage of the block locked by the caller
+     * @details the child storage exists while the block is locked, so its absence means a bug or an inconsistency
+     * of the stored data. It is logged and reported as an error of the statement.
+     * @param partition_id the partition id
+     * @param out [out] the child storage, available only when status::ok is returned
+     * @return status::ok if successful
+     * @return status::err_unknown if the child storage does not exist
+     */
+    [[nodiscard]] status open_child_storage(std::uint64_t partition_id, std::unique_ptr<kvs::storage>& out) const;
 
     /**
      * @brief find the block entry, or create it if it does not exist
@@ -289,6 +338,34 @@ private:
      * @brief the block entries keyed by the partition id
      */
     std::unordered_map<std::uint64_t, std::unique_ptr<block_entry>> entries_{};
+
+    /**
+     * @brief find the partition of the block from the management table
+     * @param tx the transaction
+     * @param blockid the blockid
+     * @param out [out] the partition id, available only when status::ok is returned
+     * @return status::ok if successful
+     * @return status::not_found if the block does not exist
+     * @return status::err_data_corruption if the management table has an invalid value
+     * @return any other error from the read of the management table
+     */
+    [[nodiscard]] status find_block(kvs::transaction& tx, std::string_view blockid, std::uint64_t& out);
+
+    /**
+     * @brief find the existing block, lock it in shared mode, and open its child storage
+     * @param scope the request scope of the statement
+     * @param tx the transaction
+     * @param blockid the blockid
+     * @param out [out] the child storage, available only when status::ok is returned
+     * @return status::ok if successful
+     * @return any error from find_block(), request_scope::lock_shared() or open_child_storage()
+     */
+    [[nodiscard]] status open_block(
+        request_scope& scope,
+        kvs::transaction& tx,
+        std::string_view blockid,
+        std::unique_ptr<kvs::storage>& out
+    );
 };
 
 /**

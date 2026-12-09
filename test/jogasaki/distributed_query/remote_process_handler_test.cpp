@@ -1726,7 +1726,6 @@ TEST_F(remote_process_handler_test, cancels_before_execution) {
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::cancelled, response.error_kind);
 }
 
-
 TEST_F(remote_process_handler_test, rejects_unknown_scalar_operator_as_unsupported) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     auto block = scan_block();
@@ -1784,7 +1783,6 @@ TEST_F(remote_process_handler_test, rejects_unbound_scan_endpoint_with_keys) {
     EXPECT_NE(std::string::npos, response.error.find("unbound scan endpoint"));
 }
 
-
 TEST_F(remote_process_handler_test, holds_database_request_reference_until_execution_returns) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     execute_statement("INSERT INTO T VALUES (205)");
@@ -1816,7 +1814,6 @@ TEST_F(remote_process_handler_test, rejects_execution_after_database_stop) {
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unavailable, response.error_kind);
     EXPECT_EQ(status::ok, db_->start());
 }
-
 
 TEST_F(remote_process_handler_test, executes_find_and_bounded_scan_keys) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
@@ -1870,7 +1867,6 @@ TEST_F(remote_process_handler_test, executes_find_and_bounded_scan_keys) {
     }
 }
 
-
 TEST_F(remote_process_handler_test, creator_schema_order_and_nullability_reach_worker_results) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY, C1 BIGINT)");
     execute_statement("INSERT INTO T VALUES (205, 18000), (309, NULL)");
@@ -1913,7 +1909,6 @@ TEST_F(remote_process_handler_test, creator_schema_order_and_nullability_reach_w
     meta::record_meta wrong_width{std::vector<meta::field_type>{int8}, boost::dynamic_bitset<std::uint64_t>{1, 0}};
     EXPECT_FALSE(distributed_query::create_remote_execution_block(graph, compiled.compiled_info.get(), &wrong_width, &order));
 }
-
 
 TEST_F(remote_process_handler_test, rejects_unexecutable_scan_endpoint_before_transaction) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");

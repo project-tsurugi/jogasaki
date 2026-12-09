@@ -193,8 +193,6 @@ TEST(remote_sql_error_test, uses_sql_detail_only_for_matching_unknown_status) {
     EXPECT_FALSE(protocol_error);
 }
 
-
-
 TEST(remote_sql_error_test, mismatch_takes_precedence_over_invalid_sql_details) {
     proto::sql::response::Error detail{};
     detail.set_code(proto::sql::error::VALUE_EVALUATION_EXCEPTION);

@@ -108,7 +108,6 @@ public:
         return {grpc::StatusCode::INTERNAL, "unexpected remote execution during catalog test"};
     }
 
-
     grpc::Status GetRemoteCatalog(
         grpc::ServerContext* context,
         wire::RemoteCatalogRequest const* request,
@@ -622,7 +621,6 @@ TEST_F(remote_catalog_rpc_test, remote_only_functions_never_compile_for_local_ex
     EXPECT_TRUE(snapshot->remote_definition(*aggregate));
 }
 
-
 TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_publishes_no_schema) {
     auto schemas = std::make_shared<yugawara::schema::configurable_provider>();
     auto empty = std::make_shared<yugawara::schema::catalog>("empty", std::nullopt, schemas);
@@ -706,7 +704,6 @@ TEST_F(remote_catalog_rpc_test, rpc_preserves_the_described_catalog_contract) {
     EXPECT_EQ(*ea.parameter_types[0], *aa.parameter_types[0]);
 }
 
-
 TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry) {
     distributed_query::remote_catalog_manager timed{std::make_shared<distributed_query::rpc_remote_catalog_fetcher>(),
         std::chrono::milliseconds{500}, db_impl()->remote_function_ids()};
@@ -730,7 +727,6 @@ TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry
     ASSERT_EQ(status::ok, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic)) << diagnostic;
     EXPECT_TRUE(timed.find_catalog("retry"));
 }
-
 
 TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publish) {
     for (auto [wire_status, expected] : {

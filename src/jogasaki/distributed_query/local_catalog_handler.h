@@ -15,8 +15,6 @@
  */
 #pragma once
 
-
-
 #include <memory>
 
 #include <yugawara/schema/catalog.h>

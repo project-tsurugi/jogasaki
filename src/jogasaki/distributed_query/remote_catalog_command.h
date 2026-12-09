@@ -15,8 +15,6 @@
  */
 #pragma once
 
-
-
 #include <string>
 
 #include <jogasaki/distributed_query/remote_catalog_manager.h>

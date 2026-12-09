@@ -24,24 +24,26 @@
 
 namespace jogasaki::distributed_query {
 
+namespace {
+
 namespace relation = takatori::relation;
 
-[[nodiscard]] static bool is_source(relation::expression_kind kind) noexcept {
+[[nodiscard]] bool is_source(relation::expression_kind kind) noexcept {
     using kind_type = relation::expression_kind;
     return kind == kind_type::scan || kind == kind_type::find;
 }
 
-[[nodiscard]] static bool is_intermediate(relation::expression_kind kind) noexcept {
+[[nodiscard]] bool is_intermediate(relation::expression_kind kind) noexcept {
     using kind_type = relation::expression_kind;
     return kind == kind_type::filter || kind == kind_type::project;
 }
 
-[[nodiscard]] static remote_process_source_kind source_kind(relation::expression_kind kind) noexcept {
+[[nodiscard]] remote_process_source_kind source_kind(relation::expression_kind kind) noexcept {
     return kind == relation::expression_kind::scan ? remote_process_source_kind::scan
                                                    : remote_process_source_kind::find;
 }
 
-[[nodiscard]] static relation::expression const* single_downstream(relation::expression const& node) {
+[[nodiscard]] relation::expression const* single_downstream(relation::expression const& node) {
     auto outputs = node.output_ports();
     if (outputs.size() != 1) {
         return {};
@@ -52,6 +54,8 @@ namespace relation = takatori::relation;
     }
     return std::addressof(downstream->owner());
 }
+
+} // namespace
 
 remote_process_execution_block_shape inspect_remote_process_execution_block_shape(relation::graph_type const& graph) {
     if (graph.empty()) {
@@ -78,7 +82,6 @@ remote_process_execution_block_shape inspect_remote_process_execution_block_shap
         remaining.emplace(std::addressof(node));
     }
     relation::expression const* current = head;
-
     while (current != nullptr) {
         if (remaining.erase(current) != 1) {
             return {};
@@ -96,7 +99,6 @@ remote_process_execution_block_shape inspect_remote_process_execution_block_shap
             }
             ++result.intermediate_count;
         }
-
         current = single_downstream(*current);
     }
 

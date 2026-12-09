@@ -76,7 +76,6 @@ public:
     void remote_worker(bool value) noexcept { remote_worker_ = value; }
     [[nodiscard]] bool remote_worker() const noexcept { return remote_worker_; }
 
-
     /**
      * @brief create new context object
      * @param ch channel used to communicate with scheduler

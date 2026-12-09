@@ -108,12 +108,8 @@ using index_type = remote_catalog_information::index_type;
     return !name.empty() && std::find(name.begin(), name.end(), '\0') == name.end() && valid_utf8(name);
 }
 
-namespace {
-
 // Column types accepted by local table definitions; remote execution does not widen them (Current Jogasaki Execution
 // Constraints).
-} // namespace
-
 [[nodiscard]] static bool supported_column_type(takatori::type::data const& type) noexcept {
     using takatori::type::type_kind;
     switch (type.kind()) {
@@ -135,8 +131,6 @@ namespace {
     }
 }
 
-namespace {
-
 /**
  * @brief parameter and return types of function declarations other than the table type.
  * @details Function declarations are name and type resolution metadata only (L3-02); they are not executed remotely,
@@ -144,8 +138,6 @@ namespace {
  * RemoteDataType (array, record, row_reference, declared, extension, row_id) and types Tsurugi does not support (bit,
  * interval) are not.
  */
-} // namespace
-
 [[nodiscard]] static bool supported_signature_type(takatori::type::data const& type) noexcept {
     using takatori::type::type_kind;
     switch (type.kind()) {
@@ -211,11 +203,7 @@ validate_parameter_types(std::vector<remote_catalog_information::type_ptr> const
     return true;
 }
 
-namespace {
-
 // regular function features: exactly one of scalar_function and table_valued_function
-} // namespace
-
 [[nodiscard]] static std::optional<bool> table_valued(yugawara::function::function_feature_set const& features) {
     using yugawara::function::function_feature;
     bool scalar = false;
@@ -235,14 +223,10 @@ namespace {
     return table;
 }
 
-namespace {
-
 /**
  * @brief validates function declarations of one kind in a schema.
  * @details Overloads are allowed; the same name with the same parameter types is ambiguous and rejected.
  */
-} // namespace
-
 template <class Function, class ReturnCheck>
 [[nodiscard]] static std::string validate_functions(std::vector<index_type> const& members,
                                                     std::vector<Function> const& functions, ReturnCheck return_check,
@@ -268,14 +252,10 @@ template <class Function, class ReturnCheck>
     return {};
 }
 
-namespace {
-
 /**
  * @brief assigns the single owner of each element referenced from owner lists.
  * @return empty on success, or the violation
  */
-} // namespace
-
 template <class Owner, class Members>
 [[nodiscard]] static std::string
 assign_owners(std::vector<Owner> const& owners, Members members, std::size_t element_count,
@@ -483,8 +463,6 @@ using owners_type = std::vector<std::optional<std::size_t>>;
     return {};
 }
 
-namespace {
-
 /**
  * @brief resolve and apply: builds unpublished Yugawara objects and their mappings.
  * @param lease coordinator-side definition IDs of info.functions and info.aggregate_functions, in the same order.
@@ -492,8 +470,6 @@ namespace {
  * Function declarations get no remote executable location.
  * @pre validate(info) succeeded
  */
-} // namespace
-
 [[nodiscard]] static std::shared_ptr<remote_catalog_snapshot const>
 build(remote_catalog_reference const& reference, remote_catalog_information const& info,
       std::shared_ptr<remote_function_id_lease const> const& lease) {

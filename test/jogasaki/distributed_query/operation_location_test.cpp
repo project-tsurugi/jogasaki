@@ -13,8 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -23,6 +21,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
 #include <gtest/gtest.h>
 
 #include <takatori/plan/forward.h>
@@ -83,8 +82,8 @@ public:
         names_(std::move(names))
     {}
 
-    location_id_set_type find(takatori::plan::step const& step) const override {
-        queried_.push_back(&step);
+    [[nodiscard]] location_id_set_type find(takatori::plan::step const& step) const override {
+        queried_.emplace_back(std::addressof(step));
         auto it = steps_.find(&step);
         // Throws rather than returning an empty set, so that looking up a step the compiler
         // never placed (foreign, or added after compilation) cannot pass silently.
@@ -92,7 +91,7 @@ public:
         return it->second;
     }
 
-    std::string location_name(location_id_type id) const override {
+    [[nodiscard]] std::string location_name(location_id_type id) const override {
         return names_.at(id);
     }
 
@@ -561,7 +560,6 @@ TEST_F(operation_location_test, rejects_remote_output_not_connected_downstream) 
     EXPECT_NE(std::string::npos, captured.error.find("single forward")) << captured.error;
     EXPECT_FALSE(captured.locations);
 }
-
 
 } // namespace
 

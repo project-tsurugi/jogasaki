@@ -301,8 +301,6 @@ TEST_F(resource_bridge_test, index_selection_cfg_out_of_range) {
     }
 }
 
-
-
 TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg) {
     std::stringstream ss{
         "[sql]\n"
@@ -460,7 +458,6 @@ TEST_F(resource_bridge_test, disabled_coordinator_does_not_initialize_channels_o
     EXPECT_FALSE(db_impl()->remote_catalogs());
 }
 
-
 class remote_bridge_lifecycle_test : public ::testing::Test {
 public:
     void SetUp() override {
@@ -521,7 +518,6 @@ TEST_F(remote_bridge_lifecycle_test, missing_adapter_stop_failure_is_retried_on_
     add_adapter();
     ASSERT_TRUE(resource_->start(*env_));
 }
-
 
 namespace {
 class configuration_log_capture final : public google::LogSink {
@@ -668,7 +664,6 @@ TEST_F(resource_bridge_test, resolves_relative_certificate_and_defers_certificat
     EXPECT_EQ(distributed_query::root_certificate_source::pem, server.root_certificate);
     EXPECT_EQ(pem, server.pem_root_certs);
 }
-
 
 TEST_F(remote_bridge_lifecycle_test, database_start_failure_allows_retry) {
     // Create the database once without an adapter; the bridge stops it again.

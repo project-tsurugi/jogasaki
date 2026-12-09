@@ -15,7 +15,6 @@
  */
 #pragma once
 
-
 #include <cstddef>
 #include <memory>
 
@@ -45,6 +44,7 @@ namespace jogasaki::plan {
  */
 class cache_align compiler_context {
 public:
+
     void prepared_statement(std::shared_ptr<prepared_statement> statement) noexcept {
         prepared_statement_ = std::move(statement);
     }

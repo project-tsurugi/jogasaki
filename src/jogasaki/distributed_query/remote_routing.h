@@ -17,8 +17,6 @@
 #include <optional>
 #include <string>
 
-
-
 namespace jogasaki {
 class request_context;
 namespace executor::process { class processor_info; }

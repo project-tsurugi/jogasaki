@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -175,18 +174,7 @@ TEST_F(operation_location_compiler_test, remote_writes_do_not_use_same_named_loc
     }
 }
 
-
-
-
-
-
-
-
-
-
-
 } // namespace
-
 
 } // namespace jogasaki::testing
 

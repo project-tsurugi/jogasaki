@@ -314,9 +314,7 @@ private:
     [[nodiscard]] bool function_features(wire::RemoteFunction const& source, yugawara::function::function_feature_set& out) {
         using yugawara::function::function_feature;
         std::vector<int> values{};
-        if (!feature_values(source.features(), wire::RemoteFunctionFeature_IsValid, values, "function feature")) {
-            return false;
-        }
+        if (!feature_values(source.features(), wire::RemoteFunctionFeature_IsValid, values, "function feature")) return false;
         for (auto value : values) {
             switch (static_cast<wire::RemoteFunctionFeature>(value)) {
                 case wire::REMOTE_FUNCTION_FEATURE_SCALAR: out.insert(function_feature::scalar_function); break;

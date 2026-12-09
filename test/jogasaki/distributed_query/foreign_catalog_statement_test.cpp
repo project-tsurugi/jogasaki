@@ -260,6 +260,4 @@ TEST_F(foreign_catalog_statement_test, unpublished_name_reservation_reports_cc_e
 
 } // namespace
 
-
-
 } // namespace jogasaki::testing

@@ -1268,7 +1268,6 @@ TEST_F(remote_process_sql_test, completion_releases_tasks_and_flows_on_worker_ti
     EXPECT_EQ(1, service_.calls.load());
 }
 
-
 TEST_F(remote_process_sql_test, transport_status_mapping_preserves_failure_category) {
     struct expected_failure {
         grpc::StatusCode transport;
@@ -1335,7 +1334,6 @@ TEST(remote_rpc_error_test, success_and_unknown_status_mapping) {
                   distributed_query::remote_rpc_message("GetRemoteCatalog", failure));
     }
 }
-
 
 TEST(remote_sql_error_test, rejects_duplicate_envelope_fields_and_duplicate_sql_detail) {
     proto::sql::response::Error error{};
@@ -1412,7 +1410,6 @@ TEST(remote_sql_error_test, ignores_unrelated_detail_and_restores_sql_status) {
     EXPECT_EQ(status::err_expression_evaluation_failure, restored->status());
     EXPECT_EQ(error.detail(), restored->message());
 }
-
 
 TEST_F(remote_process_sql_test, many_result_messages_deliver_every_row) {
     service_.raw = [this](std::string_view payload, auto* writer) {

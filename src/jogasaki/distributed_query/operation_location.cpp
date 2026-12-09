@@ -29,6 +29,7 @@
 #include <jogasaki/distributed_query/remote_process_execution_block_shape.h>
 
 namespace jogasaki::distributed_query {
+
 // The remote task writes into exactly one downstream, and the worker rebuilds its output as a
 // forward, which is also what the compiler makes of a fence.
 [[nodiscard]] static bool has_single_forward_output(takatori::plan::process const& process) {
@@ -48,14 +49,21 @@ namespace jogasaki::distributed_query {
     }
     return true;
 }
+
 process_locations::process_locations(entity_type entity) noexcept : entity_(std::move(entity)) {}
+
 process_location const* process_locations::find(takatori::plan::process const& process) const noexcept {
     auto it = entity_.find(&process);
     return it == entity_.end() ? nullptr : &it->second;
 }
-std::size_t process_locations::size() const noexcept { return entity_.size(); }
-process_locations_result capture_process_locations(takatori::plan::graph_type const& graph,
-                                                   operation_locations const& query, remote_catalog_snapshot const* catalogs) {
+std::size_t process_locations::size() const noexcept {
+    return entity_.size();
+}
+process_locations_result capture_process_locations(
+    takatori::plan::graph_type const& graph,
+    operation_locations const& query,
+    remote_catalog_snapshot const* catalogs
+) {
     process_locations::entity_type entity{};
     std::size_t remotes{};
     // Current exchanges run on the coordinator, so only process steps are placed.
@@ -106,4 +114,5 @@ process_locations_result capture_process_locations(takatori::plan::graph_type co
     }
     return {std::make_shared<process_locations const>(std::move(entity)), {}, status::ok};
 }
-} // namespace jogasaki::distributed_query
+
+}  // namespace jogasaki::distributed_query

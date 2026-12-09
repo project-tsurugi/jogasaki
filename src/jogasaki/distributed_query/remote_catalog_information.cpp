@@ -38,9 +38,9 @@ namespace jogasaki::distributed_query {
 namespace {
 class catalog_description {
 public:
-    remote_catalog_information release_result() noexcept { return std::move(result); }
-    std::string const& diagnostic() const noexcept { return error; }
-    bool is_unsupported() const noexcept { return unsupported; }
+    [[nodiscard]] remote_catalog_information release_result() noexcept { return std::move(result); }
+    [[nodiscard]] std::string const& diagnostic() const noexcept { return error; }
+    [[nodiscard]] bool is_unsupported() const noexcept { return unsupported; }
     void enumeration_failed(std::string message) { error = std::move(message); unsupported = false; }
     void describe_schema(std::shared_ptr<yugawara::schema::declaration const> const& schema) {
         if (!error.empty()) return;

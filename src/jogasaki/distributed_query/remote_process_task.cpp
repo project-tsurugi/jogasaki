@@ -64,8 +64,6 @@ namespace {
 namespace wire = tateyama::grpc::proto;
 } // namespace
 
-
-
 namespace {
 // Only transport I/O runs here. Request state and result writing stay on scheduler workers.
 class rpc_state {

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #pragma once
+
 #include <memory>
 
 #include <takatori/relation/graph.h>
@@ -23,6 +24,7 @@
 #include <jogasaki/executor/process/step.h>
 
 namespace jogasaki::executor::process {
+
 // Graph and compiled_info must outlive the returned processor, as for ordinary SQL.
 [[nodiscard]] std::shared_ptr<processor_info> prepare_processor(
     takatori::relation::graph_type const& graph,
@@ -32,7 +34,10 @@ namespace jogasaki::executor::process {
 
 // The caller resolves ordinary exchanges or external relation IDs into slot indices.
 // Runtime objects and I/O metadata are then constructed by the same code for both paths.
-[[nodiscard]] step prepare_process(std::shared_ptr<processor_info> processor,
+[[nodiscard]] step prepare_process(
+    std::shared_ptr<processor_info> processor,
     std::shared_ptr<relation_io_map> relations);
+
 void bind_process_io(step& process, std::shared_ptr<io_exchange_map> exchanges);
+
 } // namespace jogasaki::executor::process

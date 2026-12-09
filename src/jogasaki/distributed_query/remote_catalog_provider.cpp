@@ -23,7 +23,6 @@
 
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
 
-
 namespace jogasaki::distributed_query {
 
 remote_catalog_snapshot::remote_catalog_snapshot(catalogs_type catalogs, locations_type locations,

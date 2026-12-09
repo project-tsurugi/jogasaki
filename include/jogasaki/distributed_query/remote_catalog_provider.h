@@ -15,9 +15,6 @@
  */
 #pragma once
 
-
-
-
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -35,7 +32,6 @@
 #include <jogasaki/status.h>
 
 namespace jogasaki::distributed_query {
-
 
 enum class remote_declaration_kind { table, index, function, aggregate_function };
 
@@ -81,12 +77,10 @@ public:
     [[nodiscard]] remote_declaration_identity const*
     remote_definition(yugawara::aggregate::declaration const& function) const noexcept;
 
-
 private:
     catalogs_type catalogs_{};
     locations_type locations_{};
     definitions_type definitions_{};
 };
-
 
 } // namespace jogasaki::distributed_query

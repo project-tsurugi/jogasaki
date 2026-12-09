@@ -15,7 +15,6 @@
  */
 #pragma once
 
-
 #include <tateyama/grpc/distributed_query/service_adapter.h>
 
 #include <jogasaki/status.h>

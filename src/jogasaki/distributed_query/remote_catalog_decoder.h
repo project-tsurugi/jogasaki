@@ -15,9 +15,6 @@
  */
 #pragma once
 
-
-
-
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -33,10 +30,10 @@ namespace jogasaki::distributed_query {
 constexpr std::size_t remote_catalog_max_message_size = std::size_t{64} * 1024U * 1024U;
 
 /**
- * @brief coordinator-side decoder of a complete L3-07 RemoteCatalog into remote_catalog_information.
+ * @brief coordinator-side decoder of a complete L3-02 RemoteCatalog into remote_catalog_information.
  * @details Performs wire validation only: RemoteDataType payloads, enum values, required messages and index ranges.
- * Optional indices stay absent rather than becoming 0. Ownership, names and semantics are validated afterwards by
- * remote_catalog_manager::create() (L3-02).
+ * Optional indices stay absent rather than becoming 0. Ownership, names and semantic validation are handled by
+ * the catalog management layer after decoding.
  */
 class remote_catalog_decoder {
 public:

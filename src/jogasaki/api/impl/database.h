@@ -69,7 +69,6 @@
 #include <jogasaki/status.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/use_counter.h>
-
 #include "commit_stats.h"
 
 namespace jogasaki::scheduler {

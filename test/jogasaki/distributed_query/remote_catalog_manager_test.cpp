@@ -422,10 +422,6 @@ TEST_F(remote_catalog_manager_test, reserved_local_server_is_rejected_before_fet
     EXPECT_EQ(status::ok, manager.create({"valid", "worker"}, channels, diagnostic));
 }
 
-
-
-
-
 TEST(remote_function_id_registry_test, exhaustion_is_atomic_and_preserves_output_lease) {
     using id_type = remote_function_id_lease::definition_id_type;
     auto maximum = std::numeric_limits<id_type>::max();
@@ -494,8 +490,6 @@ TEST(remote_function_id_registry_test, concurrent_reservations_are_unique_and_re
     EXPECT_EQ(100, replacement->functions().front());
     EXPECT_EQ(100, replacement->aggregate_functions().front());
 }
-
-
 
 TEST_F(remote_catalog_manager_test, key_column_may_also_be_an_index_value) {
     // Real composite-primary-key metadata may keep a key column in the value list as well.
@@ -654,7 +648,6 @@ TEST_F(remote_catalog_manager_test, dropped_snapshot_preserves_placement_and_def
     EXPECT_EQ(42U, index_id->remote_definition_id);
 }
 
-
 TEST_F(remote_catalog_manager_test, zero_storage_ids_and_all_index_feature_combinations_are_preserved) {
     using feature = yugawara::storage::index_feature;
     std::vector<feature> const values{feature::primary, feature::find, feature::scan,
@@ -741,7 +734,6 @@ TEST_F(remote_catalog_manager_test, reference_names_are_checked_before_condition
     }
 }
 
-
 TEST_F(remote_catalog_manager_test, unavailable_manager_does_not_turn_conditional_commands_into_success) {
     ASSERT_EQ(status::ok, manager.stop());
     EXPECT_EQ(status::err_invalid_state,
@@ -751,7 +743,6 @@ TEST_F(remote_catalog_manager_test, unavailable_manager_does_not_turn_conditiona
     EXPECT_FALSE(diagnostic.empty());
     EXPECT_EQ(0U, fetcher->calls.load());
 }
-
 
 TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog_and_keep_id_reservations) {
     add_functions(fetcher->info);
@@ -792,7 +783,6 @@ TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog
         EXPECT_EQ(2U, ids->reserved_count());
     }
 }
-
 
 TEST_F(remote_catalog_manager_test, fetch_exceptions_preserve_publication_and_release_the_name) {
     ASSERT_EQ(status::ok, manager.create({"existing", "worker"}, channels, diagnostic));

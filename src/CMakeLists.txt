@@ -9,17 +9,17 @@ set(SqlProtoFiles
         ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/sql/error.proto
         )
 
+set(MetadataProtoFiles
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/common.proto
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/storage.proto
+        )
+
 if(ENABLE_GRPC)
     set(DistributedQueryProtoFiles
             ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/portable_type.proto
             ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/remote_execution_block.proto
             )
 endif()
-
-set(MetadataProtoFiles
-        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/common.proto
-        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/storage.proto
-        )
 
 set(KvsserviceProtoFiles
         ${CMAKE_SOURCE_DIR}/src/tateyama/proto/kvs/data.proto
@@ -32,29 +32,27 @@ set(KvsserviceProtoFiles
 # Work-around this with PROTOBUF_GENERATE_CPP_APPEND_PATH
 set(PROTOBUF_GENERATE_CPP_APPEND_PATH OFF)
 
+PROTOBUF_GENERATE_CPP(SqlProtobufSources SqlProtobufHeaders ${SqlProtoFiles})
+PROTOBUF_GENERATE_CPP(MetadataProtobufSources MetadataProtobufHeaders ${MetadataProtoFiles})
 if(ENABLE_GRPC)
     PROTOBUF_GENERATE_CPP(DistributedQueryProtobufSources DistributedQueryProtobufHeaders ${DistributedQueryProtoFiles})
 endif()
-
-PROTOBUF_GENERATE_CPP(SqlProtobufSources SqlProtobufHeaders ${SqlProtoFiles})
-PROTOBUF_GENERATE_CPP(MetadataProtobufSources MetadataProtobufHeaders ${MetadataProtoFiles})
 PROTOBUF_GENERATE_CPP(KvsserviceProtobufSources KvsserviceProtobufHeaders ${KvsserviceProtoFiles})
-
-set(GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS ${DistributedQueryProtobufSources})
 
 set(GENERATED_SQL_PROTO_SRCS ${SqlProtobufSources})
 set(GENERATED_METADATA_PROTO_SRCS ${MetadataProtobufSources})
+set(GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS ${DistributedQueryProtobufSources})
 
 set(GENERATED_KVSSERVICE_PROTO_SRCS ${KvsserviceProtobufSources})
 
 add_custom_target(build_protos
         DEPENDS
-        ${DistributedQueryProtobufSources}
-        ${DistributedQueryProtoFiles}
         ${SqlProtobufSources}
         ${SqlProtoFiles}
         ${MetadataProtobufSources}
         ${SqlProtoFiles}
+        ${DistributedQueryProtoFiles}
+        ${DistributedQueryProtobufSources}
         ${KvsserviceProtoFiles}
         ${KvsserviceProtobufSources}
         )
@@ -188,20 +186,19 @@ list (APPEND SOURCES ${SRC_ALTIMETER_ENABLED})
 endif()
 
 set_source_files_properties(
-        ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_SQL_PROTO_SRCS}
         ${GENERATED_METADATA_PROTO_SRCS}
+        ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
         PROPERTIES
         GENERATED TRUE
         COMPILE_FLAGS "-Wno-unused-parameter -Wno-array-bounds"
 )
-
 add_library(${ENGINE}
         ${SOURCES}
-        ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_SQL_PROTO_SRCS}
         ${GENERATED_METADATA_PROTO_SRCS}
+        ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
 )
 

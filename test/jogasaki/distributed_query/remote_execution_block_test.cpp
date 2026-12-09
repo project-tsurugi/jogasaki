@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -1059,7 +1058,6 @@ TEST(remote_execution_block_test, rejects_non_graph) {
 }
 
 } // namespace
-
 
 TEST(remote_execution_result_test, rejects_version_legacy_rows_and_duplicate_columns) {
     for (int sample = 0; sample != 3; ++sample) {

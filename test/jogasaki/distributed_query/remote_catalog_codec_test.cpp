@@ -621,7 +621,6 @@ TEST(remote_catalog_fragment_test, stream_violations_discard_received_fragments)
     }
 }
 
-
 // Fail deterministically before the provider's shared_mutex is acquired recursively.
 class non_reentrant_storage final : public yugawara::storage::configurable_provider {
 public:

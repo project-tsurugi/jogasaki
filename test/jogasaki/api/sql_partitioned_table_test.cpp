@@ -175,4 +175,102 @@ TEST_F(sql_partitioned_table_test, basic_queries) {
     verify_basic_queries();
 }
 
+TEST_F(sql_partitioned_table_test, update_delete) {
+    fill_basic();
+    exec_both("UPDATE {} SET v = v + 1 WHERE d = 20");
+    verify("SELECT * FROM {}");
+    exec_both("UPDATE {} SET v = 0 WHERE d = 25");  // absent partition
+    verify("SELECT * FROM {}");
+    exec_both("DELETE FROM {} WHERE d = 30 AND s = 1");
+    verify("SELECT * FROM {}");
+    exec_both("DELETE FROM {} WHERE d = 35");  // absent partition
+    exec_both("DELETE FROM {} WHERE d = 40");  // empty partition (not dropped)
+    verify("SELECT * FROM {}");
+    EXPECT_EQ(5, child_storages());
+}
+
+TEST_F(sql_partitioned_table_test, update_primary_key_moves_partition) {
+    fill_basic();
+    exec_both("UPDATE {} SET d = 55 WHERE d = 10 AND s = 1");  // creates a new partition
+    exec_both("UPDATE {} SET d = 0, s = 12 WHERE d = 20 AND s = 2");   // moves to existing partition
+    exec_both("UPDATE {} SET s = s + 10 WHERE d = 30");
+    verify("SELECT * FROM {}");
+    EXPECT_EQ(6, child_storages());
+}
+
+TEST_F(sql_partitioned_table_test, insert_variations) {
+    fill_basic();
+    exec_both("INSERT OR REPLACE INTO {} VALUES (20, 1, -1), (70, 1, -2)");
+    exec_both("INSERT IF NOT EXISTS INTO {} VALUES (20, 2, -3), (80, 1, -4)");
+    verify("SELECT * FROM {}");
+    execute_statement("INSERT INTO p VALUES (20, 3, 0)", status::err_unique_constraint_violation);
+    verify("SELECT * FROM {}");
+    exec_both("INSERT INTO {} SELECT d + 1, s, v FROM {} WHERE d < 20");
+    verify("SELECT * FROM {}");
+}
+
+TEST_F(sql_partitioned_table_test, join) {
+    fill_basic();
+    execute_statement("CREATE TABLE r (k INT PRIMARY KEY, d INT, s INT)");
+    execute_statement("INSERT INTO r VALUES (1, 10, 1), (2, 20, 2), (3, 25, 0), (4, 40, 3)");
+    verify("SELECT r.k, x.v FROM r JOIN {} x ON r.d = x.d AND r.s = x.s");   // join find
+    verify("SELECT r.k, x.v FROM r JOIN {} x ON r.d = x.d");                 // join scan
+    verify("SELECT r.k, x.v FROM r LEFT JOIN {} x ON r.d = x.d AND r.s = x.s");
+}
+
+TEST_F(sql_partitioned_table_test, multiple_partition_keys_and_varchar) {
+    create_tables("a VARCHAR(10), b INT, c INT, v INT, PRIMARY KEY(a, b, c)", "a, b");
+    exec_both("INSERT INTO {} VALUES ('x', 1, 1, 1), ('x', 1, 2, 2), ('x', 2, 1, 3), ('xy', 1, 1, 4), ('y', 0, 0, 5), ('', 0, 0, 6)");
+    EXPECT_EQ(5, child_storages());
+    verify("SELECT * FROM {}");
+    verify("SELECT * FROM {} WHERE a = 'x'");
+    verify("SELECT * FROM {} WHERE a = 'x' AND b = 1");
+    verify("SELECT * FROM {} WHERE a = 'x' AND b >= 1 AND b < 2");
+    verify("SELECT * FROM {} WHERE a = 'x' AND b = 1 AND c > 1");
+    verify("SELECT * FROM {} WHERE a >= 'x'");
+    verify("SELECT * FROM {} WHERE a > 'x'");
+    verify("SELECT * FROM {} WHERE a < 'xy'");
+    verify("SELECT * FROM {} ORDER BY a DESC, b DESC, c DESC LIMIT 2", false);
+}
+
+TEST_F(sql_partitioned_table_test, whole_primary_key_as_partition_key) {
+    create_tables("d INT, s INT, v INT, PRIMARY KEY(d, s)", "d, s");
+    exec_both("INSERT INTO {} VALUES (1, 1, 1), (1, 2, 2), (2, 1, 3)");
+    EXPECT_EQ(3, child_storages());
+    verify("SELECT * FROM {}");
+    verify("SELECT * FROM {} WHERE d = 1");
+    verify("SELECT * FROM {} WHERE d = 1 AND s = 2");
+    verify("SELECT * FROM {} WHERE d = 1 AND s > 1");
+    exec_both("UPDATE {} SET v = 10 WHERE d = 1 AND s = 1");
+    exec_both("DELETE FROM {} WHERE d = 2 AND s = 1");
+    verify("SELECT * FROM {}");
+}
+
+TEST_F(sql_partitioned_table_test, descending_key) {
+    create_tables("d INT, s INT, v INT, PRIMARY KEY(d DESC, s)", "d");
+    exec_both("INSERT INTO {} VALUES (1, 1, 1), (1, 2, 2), (2, 1, 3), (3, 0, 4)");
+    verify("SELECT * FROM {}");
+    verify("SELECT * FROM {} ORDER BY d DESC, s", false);
+    verify("SELECT * FROM {} WHERE d >= 2");
+    verify("SELECT * FROM {} WHERE d = 1 AND s >= 2");
+}
+
+TEST_F(sql_partitioned_table_test, prepared_statement_with_parameters) {
+    fill_basic();
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"d", api::field_type_kind::int4},
+        {"s", api::field_type_kind::int4},
+    };
+    auto ps = api::create_parameter_set();
+    ps->set_int4("d", 20);
+    ps->set_int4("s", 1);
+    std::vector<basic_record> result{};
+    execute_query("SELECT * FROM p WHERE d = :d AND s = :s", variables, *ps, result);
+    ASSERT_EQ(1, result.size());
+    execute_statement("INSERT INTO p VALUES (:d + 100, :s, 0)", variables, *ps);
+    result.clear();
+    execute_query("SELECT * FROM p WHERE d = 120", result);
+    EXPECT_EQ(1, result.size());
+}
+
 }  // namespace jogasaki::testing

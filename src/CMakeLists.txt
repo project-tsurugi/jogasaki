@@ -66,6 +66,12 @@ install(DIRECTORY
         PATTERN "proto/kvs/*.pb.h"
         )
 
+# the default configuration of the [sql] section, read by tateyama-bootstrap from share/tsurugi/defaults
+install(FILES
+        ${CMAKE_CURRENT_SOURCE_DIR}/defaults/sql.ini
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/tsurugi/defaults
+        )
+
 file(GLOB SOURCES
         "jogasaki/*.cpp"
         "jogasaki/accessor/*.cpp"

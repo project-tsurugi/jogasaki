@@ -187,6 +187,9 @@ foreach(file ${SRCS})
     endif()
 endforeach()
 
+target_compile_definitions(resource_bridge_test PRIVATE
+    JOGASAKI_DEFAULT_CONFIGURATION_FILE="${PROJECT_SOURCE_DIR}/src/defaults/sql.ini")
+
 if(ENABLE_GRPC)
 # A real shared library exercises dlopen/dlclose ownership without an RPC server.
 add_library(udf_lifecycle_plugin SHARED fixtures/udf_lifecycle_plugin.cpp)

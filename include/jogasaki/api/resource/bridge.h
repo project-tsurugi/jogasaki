@@ -35,6 +35,8 @@
 
 namespace jogasaki::api::resource {
 
+class bridge_distributed_query_support;
+
 using tateyama::api::server::request;
 using tateyama::api::server::response;
 namespace framework = tateyama::framework;
@@ -98,6 +100,7 @@ public:
 private:
     std::shared_ptr<jogasaki::api::database> db_;  // to use incomplete object, do not add {} after var. name.
     std::shared_ptr<jogasaki::configuration> cfg_{};
+    std::unique_ptr<bridge_distributed_query_support> distributed_query_support_{};
     bool started_{false};
 
 };

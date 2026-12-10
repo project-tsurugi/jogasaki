@@ -61,6 +61,8 @@
 #include <takatori/relation/write_kind.h>
 #include <takatori/statement/create_index.h>
 #include <takatori/statement/create_table.h>
+#include <takatori/statement/create_foreign_catalog.h>
+#include <takatori/statement/drop_foreign_catalog.h>
 #include <takatori/statement/drop_index.h>
 #include <takatori/statement/drop_table.h>
 #include <takatori/statement/execute.h>
@@ -145,6 +147,7 @@
 #include <jogasaki/model/step_kind.h>
 #include <jogasaki/plan/check_blob_relay_availability.h>
 #include <jogasaki/plan/compiler_context.h>
+#include <jogasaki/plan/distributed_query_compiler_support.h>
 #include <jogasaki/plan/parameter_set.h>
 #include <jogasaki/plan/plan_exception.h>
 #include <jogasaki/plan/prepared_statement.h>
@@ -197,6 +200,9 @@ static void add_table_to_storage_list(
 ) {
     auto& secondary_or_primary_index = yugawara::binding::extract<yugawara::storage::index>(relation);
     auto& table = secondary_or_primary_index.table();
+    if (process_remote_table(relation, container, actions)) {
+        return;
+    }
     if(auto v = global::storage_manager()->find_by_name(table.simple_name()); v.has_value()) {
         // ideally preserve() should be called for the storages/actions list, but currently this function is called from
         // many places and storage count is not calculated
@@ -380,8 +386,12 @@ std::pair<status, std::shared_ptr<mirror_container>> preprocess_mirror(
     std::shared_ptr<::yugawara::variable::configurable_provider> const& provider,
     compiled_info info, compiler_context &ctx
 ) {
-     (void)ctx;  // unused parameter
     auto container = std::make_shared<mirror_container>();
+    // Compiler diagnostics have already been handled. Reject resolved remote update targets
+    // before collecting local storage operations or creating executable runtime metadata.
+    if (auto st = initialize_remote_mirror(*statement, ctx, *container); st != status::ok) {
+        return {st, {}};
+    }
     switch(statement->kind()) {
         case statement::statement_kind::execute:
             container->work_level().set_minimum(statement_work_level_kind::key_operation);
@@ -431,6 +441,10 @@ std::pair<status, std::shared_ptr<mirror_container>> preprocess_mirror(
             container->work_level().set_minimum(statement_work_level_kind::infinity);
             break;
         case statement::statement_kind::drop_index:
+            container->work_level().set_minimum(statement_work_level_kind::infinity);
+            break;
+        case statement::statement_kind::create_foreign_catalog: [[fallthrough]];
+        case statement::statement_kind::drop_foreign_catalog:
             container->work_level().set_minimum(statement_work_level_kind::infinity);
             break;
         case statement::statement_kind::empty:
@@ -557,6 +571,7 @@ static error_code map_compiler_error(yugawara::compiler_code code) {
         case ycc::unsupported_type: return ec::unsupported_compiler_feature_exception;
         case ycc::unresolved_variable: return ec::symbol_analyze_exception;
         case ycc::unsupported_feature: return ec::unsupported_compiler_feature_exception;
+        case ycc::empty_operation_location: return ec::unsupported_compiler_feature_exception;
         default: return ec::compile_exception;
     }
     std::abort();
@@ -620,16 +635,23 @@ static status create_prepared_statement(
         handle_compile_errors(result.diagnostics(), res, ctx);
         return res;
     }
+    std::unique_ptr<remote_compilation_state> remote_state{};
+    if (auto st = capture_remote_compilation_state(result, ctx, remote_state); st != status::ok) {
+        return st;
+    }
     auto stmt = result.release_statement();
     stmt->runtime_hint() = sp->result();
     auto s = std::shared_ptr<::takatori::statement::statement>(std::move(stmt));
-    auto [mirror_status, mirror] = preprocess_mirror(s, provider, result.info(), ctx);
+    auto info = result.info();
+
+    auto [mirror_status, mirror] = preprocess_mirror(s, provider, info, ctx);
     if (mirror_status != status::ok) { return mirror_status; }
     mirror->reads_written_tables(ctx.statement_reads_written_tables());
-    check_blob_relay_availability(*s, result.info());
+    apply_remote_compilation_state(std::move(remote_state), *mirror);
+    check_blob_relay_availability(*s, info);
     out = std::make_shared<plan::prepared_statement>(
         s,
-        result.info(),
+        info,
         provider,
         std::move(mirror),
         ctx.sql_text()
@@ -742,11 +764,14 @@ static status compile_analysis(
         selection.max_early_stop_limit_count() = cfg->index_max_early_stop_limit_count();
     }
 
-    // Reject foreign catalog DDL until runtime support is available, including text-only EXPLAIN.
-    c_options.restricted_features() += {
-        yugawara::restricted_feature::statement_create_foreign_catalog,
-        yugawara::restricted_feature::statement_drop_foreign_catalog,
-    };
+    // Foreign catalog DDL requires coordinator catalog management, including text-only EXPLAIN.
+    bool foreign_catalog_supported = configure_distributed_query_compilation(c_options, ctx);
+    if (!foreign_catalog_supported) {
+        c_options.restricted_features() += {
+            yugawara::restricted_feature::statement_create_foreign_catalog,
+            yugawara::restricted_feature::statement_drop_foreign_catalog,
+        };
+    }
 
     // Reject partitioned table DDL unless it is enabled, including text-only EXPLAIN.
     // The runtime support is not complete yet, and CREATE TABLE ... PARTITION BY silently creates a non-partitioned
@@ -887,6 +912,8 @@ static status prepare(
         schema
     };
 
+    add_remote_external_catalogs(opts, ctx);
+
     // allow null literals
     opts.allow_context_independent_null() = true;
 
@@ -997,6 +1024,7 @@ executor::process::step create(
         mirror,
         host_variables);
     pinfo->statement_reads_written_tables(mirrors->reads_written_tables());
+    apply_remote_process_location(process, *mirrors, *pinfo);
 
     yugawara::binding::factory bindings{};
     std::unordered_map<takatori::descriptor::relation, std::size_t> inputs{};
@@ -1380,6 +1408,14 @@ static void create_mirror_for_ddl(
             ops = std::make_shared<executor::common::truncate_table>(node);
             break;
         }
+        case statement::statement_kind::create_foreign_catalog: {
+            ops = create_foreign_catalog_runtime_statement(*statement);
+            break;
+        }
+        case statement::statement_kind::drop_foreign_catalog: {
+            ops = create_foreign_catalog_runtime_statement(*statement);
+            break;
+        }
         default:
             throw_exception(std::logic_error{""});
     }
@@ -1534,6 +1570,10 @@ static status create_executable_statement(compiler_context& ctx, parameter_set c
             create_mirror_for_ddl(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
             break;
         case statement_kind::drop_index:
+            create_mirror_for_ddl(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
+            break;
+        case statement_kind::create_foreign_catalog: [[fallthrough]];
+        case statement_kind::drop_foreign_catalog:
             create_mirror_for_ddl(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
             break;
         case statement_kind::empty:

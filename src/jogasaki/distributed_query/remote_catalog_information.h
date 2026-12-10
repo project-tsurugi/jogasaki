@@ -28,7 +28,7 @@
 #include <yugawara/schema/catalog.h>
 #include <yugawara/storage/index.h>
 
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace jogasaki::distributed_query {
 
@@ -107,10 +107,10 @@ struct remote_catalog_information {
  * @details Serves as the encoding plan of remote_catalog_encoder: objects are enumerated once by identity, and
  * ownership, order and 0-origin transfer indices are fixed here. Tests also use it to
  * exercise the same encoding path as a real fetch. An absent table/index definition_id remains absent; the valid ID zero is not a sentinel.
- * @return status::ok on success, status::err_unsupported for a declaration outside remote execution, or
- * status::err_unknown if enumeration fails; destination is unchanged on failure
+ * @return error_code::none on success, error_code::unsupported_runtime_feature_exception for a declaration outside
+ * remote execution, or error_code::internal_exception if enumeration fails; destination is unchanged on failure
  */
-[[nodiscard]] status describe_remote_catalog(
+[[nodiscard]] error_code describe_remote_catalog(
     yugawara::schema::catalog const& source,
     remote_catalog_information& destination,
     std::string& diagnostic);

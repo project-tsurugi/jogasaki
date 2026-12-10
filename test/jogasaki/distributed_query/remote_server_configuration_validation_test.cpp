@@ -23,6 +23,14 @@
 
 namespace jogasaki::testing {
 
+TEST(remote_server_configuration_validation_test, reports_only_recognized_uri_schemes) {
+    EXPECT_EQ("dns", distributed_query::remote_server_uri_scheme("dns:///worker:49381"));
+    EXPECT_EQ("unix", distributed_query::remote_server_uri_scheme("unix:///tmp/dq.sock"));
+    for (auto uri : {"", "private-target", "private-host:49381", "user:secret@host"}) {
+        EXPECT_EQ("other", distributed_query::remote_server_uri_scheme(uri));
+    }
+}
+
 TEST(remote_server_configuration_validation_test, accepts_supported_targets) {
     for (auto uri : {"dns:///worker:1", "dns:///worker.example:65535", "dns:///127.0.0.1:0080", "dns:///[::1]:12345"}) {
         EXPECT_TRUE(distributed_query::valid_remote_server_uri(uri, false)) << uri;

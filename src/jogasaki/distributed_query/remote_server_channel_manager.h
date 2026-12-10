@@ -15,6 +15,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -22,11 +23,15 @@
 #include <vector>
 
 #include <jogasaki/distributed_query/remote_server_configuration.h>
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
 
 namespace grpc {
 class ChannelInterface;
 } // namespace grpc
+
+namespace tateyama::metrics {
+class metrics_store;
+} // namespace tateyama::metrics
 
 namespace jogasaki::distributed_query {
 
@@ -40,7 +45,7 @@ public:
     remote_server_channel_manager(remote_server_channel_manager&&) = delete;
     remote_server_channel_manager& operator=(remote_server_channel_manager&&) = delete;
 
-    [[nodiscard]] status start(std::vector<remote_server_configuration> const& configurations);
+    [[nodiscard]] error_code start(std::vector<remote_server_configuration> const& configurations);
 
     /**
      * @brief returns the channel registered for the remote server
@@ -54,7 +59,21 @@ public:
 
     void stop() noexcept;
 
+    // Register during framework start, before calls can be accepted.
+    void register_metrics(tateyama::metrics::metrics_store& store) const;
+
+    struct channel_statistics {
+        std::atomic_uint64_t channels{};
+        std::atomic_uint64_t acquisitions{};
+        std::atomic_uint64_t failures{};
+    };
+
+    [[nodiscard]] std::shared_ptr<channel_statistics const> statistics() const noexcept {
+        return statistics_;
+    }
+
 private:
+    std::shared_ptr<channel_statistics> statistics_{std::make_shared<channel_statistics>()};
     std::unordered_map<std::string, std::shared_ptr<grpc::ChannelInterface>> channels_{};
 };
 

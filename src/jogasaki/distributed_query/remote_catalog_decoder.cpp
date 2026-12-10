@@ -57,10 +57,10 @@ public:
             decode_aggregate_functions(source, out);
     }
 
-    [[nodiscard]] status result() const noexcept { return result_; }
+    [[nodiscard]] error_code result() const noexcept { return result_; }
     [[nodiscard]] std::string const& error() const noexcept { return error_; }
 
-    bool fail(status rc, std::string message) {
+    bool fail(error_code rc, std::string message) {
         result_ = rc;
         error_ = std::move(message);
         return false;
@@ -159,11 +159,11 @@ private:
         return true;
     }
 
-    status result_{status::ok};
+    error_code result_{error_code::none};
     std::string error_{};
 
-    bool corrupt(std::string message) { return fail(status::err_data_corruption, std::move(message)); }
-    bool unsupported(std::string message) { return fail(status::err_unsupported, std::move(message)); }
+    bool corrupt(std::string message) { return fail(error_code::internal_exception, std::move(message)); }
+    bool unsupported(std::string message) { return fail(error_code::unsupported_runtime_feature_exception, std::move(message)); }
     bool context(std::string const& where) {
         error_ += " in " + where;
         return false;
@@ -328,7 +328,7 @@ private:
 
 }  // namespace
 
-status remote_catalog_decoder::decode(
+error_code remote_catalog_decoder::decode(
     wire::RemoteCatalog const& source,
     remote_catalog_information& destination,
     std::string& diagnostic
@@ -343,10 +343,76 @@ status remote_catalog_decoder::decode(
     } catch (std::exception const& e) {
         // Takatori rejects invalid type parameters by throwing
         diagnostic = std::string{"invalid RemoteCatalog: "} + e.what();
-        return status::err_data_corruption;
+        return error_code::internal_exception;
     }
     destination = std::move(result);
-    return status::ok;
+    return error_code::none;
+}
+
+error_code remote_catalog_fragment_assembler::fail(error_code rc, std::string message, std::string& diagnostic) {
+    reset();
+    failed_ = true;
+    diagnostic = std::move(message);
+    return rc;
+}
+
+error_code remote_catalog_fragment_assembler::accept(wire::RemoteCatalogResponse& response, std::string& diagnostic) {
+    if (failed_) {
+        diagnostic = "remote catalog stream already failed";
+        return error_code::internal_exception;
+    }
+    auto size = response.ByteSizeLong();
+    if (size > remote_catalog_max_message_size) {
+        return fail(error_code::sql_execution_exception, "remote catalog response exceeds 64 MiB", diagnostic);
+    }
+    if (response.sequence_number() != next_) {
+        return fail(error_code::internal_exception, "remote catalog response sequence " +
+            std::to_string(response.sequence_number()) + " where " + std::to_string(next_) + " was expected", diagnostic);
+    }
+    if (!response.has_catalog_fragment()) {
+        return fail(error_code::internal_exception, "remote catalog response has no fragment", diagnostic);
+    }
+    auto& f = *response.mutable_catalog_fragment();
+    if (f.schema_list_size() + f.table_list_size() + f.column_list_size() + f.index_list_size() +
+            f.function_list_size() + f.aggregate_function_list_size() == 0) {
+        return fail(error_code::internal_exception, "remote catalog response has an empty fragment", diagnostic);
+    }
+    // fragments are concatenated field by field in sequence order
+    for (auto& e : *f.mutable_schema_list()) catalog_.add_schema_list()->Swap(&e);
+    for (auto& e : *f.mutable_table_list()) catalog_.add_table_list()->Swap(&e);
+    for (auto& e : *f.mutable_column_list()) catalog_.add_column_list()->Swap(&e);
+    for (auto& e : *f.mutable_index_list()) catalog_.add_index_list()->Swap(&e);
+    for (auto& e : *f.mutable_function_list()) catalog_.add_function_list()->Swap(&e);
+    for (auto& e : *f.mutable_aggregate_function_list()) catalog_.add_aggregate_function_list()->Swap(&e);
+    ++next_;
+    bytes_ += size;
+    return error_code::none;
+}
+
+error_code remote_catalog_fragment_assembler::finish(remote_catalog_information& destination, std::string& diagnostic) {
+    if (failed_) {
+        diagnostic = "remote catalog stream already failed";
+        reset();
+        return error_code::internal_exception;
+    }
+    auto rc = remote_catalog_decoder{}.decode(catalog_, destination, diagnostic);
+    reset();
+    return rc;
+}
+
+void remote_catalog_fragment_assembler::reset() noexcept {
+    catalog_.Clear();
+    next_ = 0;
+    bytes_ = 0;
+    failed_ = false;
+}
+
+std::uint64_t remote_catalog_fragment_assembler::fragments() const noexcept {
+    return next_;
+}
+
+std::size_t remote_catalog_fragment_assembler::bytes() const noexcept {
+    return bytes_;
 }
 
 }  // namespace jogasaki::distributed_query

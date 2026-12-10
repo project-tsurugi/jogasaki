@@ -14,9 +14,12 @@ set(MetadataProtoFiles
         ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/metadata/storage.proto
         )
 
-set(DistributedQueryProtoFiles
-        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/portable_type.proto
-        )
+if(ENABLE_GRPC)
+    set(DistributedQueryProtoFiles
+            ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/portable_type.proto
+            ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/remote_execution_block.proto
+            )
+endif()
 
 set(KvsserviceProtoFiles
         ${CMAKE_SOURCE_DIR}/src/tateyama/proto/kvs/data.proto
@@ -31,7 +34,9 @@ set(PROTOBUF_GENERATE_CPP_APPEND_PATH OFF)
 
 PROTOBUF_GENERATE_CPP(SqlProtobufSources SqlProtobufHeaders ${SqlProtoFiles})
 PROTOBUF_GENERATE_CPP(MetadataProtobufSources MetadataProtobufHeaders ${MetadataProtoFiles})
-PROTOBUF_GENERATE_CPP(DistributedQueryProtobufSources DistributedQueryProtobufHeaders ${DistributedQueryProtoFiles})
+if(ENABLE_GRPC)
+    PROTOBUF_GENERATE_CPP(DistributedQueryProtobufSources DistributedQueryProtobufHeaders ${DistributedQueryProtoFiles})
+endif()
 PROTOBUF_GENERATE_CPP(KvsserviceProtobufSources KvsserviceProtobufHeaders ${KvsserviceProtoFiles})
 
 set(GENERATED_SQL_PROTO_SRCS ${SqlProtobufSources})
@@ -57,6 +62,7 @@ install(DIRECTORY
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/jogasaki
         FILES_MATCHING
         PATTERN "proto/sql/*.pb.h"
+        PATTERN "proto/distributed_query/*.pb.h"
         )
 
 install(DIRECTORY
@@ -132,15 +138,27 @@ file(GLOB GRPC_ENABLED_SOURCES
         "jogasaki/udf/log/*.cpp"
 )
 list(APPEND GRPC_ENABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/impl/database_distributed_query_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/resource/bridge_distributed_query_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/common/foreign_catalog_statement.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/distributed_query_execution_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_functions.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/process/distributed_query_flow_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/plan/distributed_query_compiler_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
 )
 set(GRPC_DISABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/impl/database_distributed_query_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/resource/bridge_distributed_query_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/common/foreign_catalog_statement_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/distributed_query_execution_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/process/distributed_query_flow_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/plan/distributed_query_compiler_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"
 )
 list(REMOVE_ITEM SOURCES ${GRPC_ENABLED_SOURCES} ${GRPC_DISABLED_SOURCES})
@@ -150,14 +168,6 @@ if(ENABLE_GRPC)
 else()
     list(APPEND SOURCES ${GRPC_DISABLED_SOURCES})
 endif()
-
-list(APPEND SOURCES
-        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/operation_location.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_process_execution_block_shape.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_server_configuration_validation.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_record_codec.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/distributed_query/remote_type_codec.cpp"
-)
 
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES

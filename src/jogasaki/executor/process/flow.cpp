@@ -17,12 +17,13 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 
-#include <takatori/util/downcast.h>
 #include <takatori/util/string_builder.h>
-#include <takatori/util/maybe_shared_ptr.h>
 
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/executor/exchange/flow.h>
@@ -31,6 +32,7 @@
 #include <jogasaki/executor/global.h>
 #include <jogasaki/executor/io/writer_pool.h>
 #include <jogasaki/executor/process/abstract/task_context.h>
+#include <jogasaki/executor/process/distributed_query_flow_support.h>
 #include <jogasaki/executor/process/abstract/work_context.h>
 #include <jogasaki/executor/process/impl/ops/emit.h>
 #include <jogasaki/executor/process/impl/process_executor.h>
@@ -49,6 +51,13 @@
 #include <jogasaki/plan/plan_exception.h>
 #include <jogasaki/request_context.h>
 #include <jogasaki/utils/scan_parallel_enabled.h>
+
+#include <takatori/relation/find.h>
+#include <takatori/relation/scan.h>
+#include <takatori/util/downcast.h>
+#include <takatori/util/maybe_shared_ptr.h>
+#include <yugawara/binding/extract.h>
+#include <yugawara/storage/index.h>
 
 namespace jogasaki::executor::process {
 
@@ -94,6 +103,12 @@ std::size_t flow::check_empty_input_and_calculate_partitions() {
 }
 
 sequence_view<std::shared_ptr<model::task>> flow::create_tasks() {
+    bool distributed_query_handled{};
+    auto distributed_query_tasks = create_distributed_query_tasks(
+        *context_, *step_, *info_, tasks_, distributed_query_handled);
+    if (distributed_query_handled) {
+        return distributed_query_tasks;
+    }
     std::shared_ptr<impl::processor> proc{};
     try {
         proc = std::make_shared<impl::processor>(

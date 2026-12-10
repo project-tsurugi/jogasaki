@@ -96,7 +96,7 @@ available options:
 * `-DPERFORMANCE_TOOLS=ON` - enable performance tooling to measure engine performance
 * `-DINSTALL_API_ONLY=ON` - configure build directory just to install public header files. Use when other components require jogasaki public headers.
 * `-DENABLE_ALTIMETER=ON` - turn on altimeter logging.
-* `-DENABLE_GRPC=OFF` - build without gRPC-dependent UDF and BLOB relay features (default: `ON`).
+* `-DENABLE_GRPC=OFF` - build without gRPC-dependent UDF, BLOB relay, and distributed query features (default: `ON`).
 * `-DFORCE_CXX20_ARROW_OBJS=ON` - force C++20 compilation for the Arrow/Parquet object library (for development/testing only).
 * `-DUSE_LD=<linker>` - use an alternative linker to speed up linking (e.g. `lld` or `mold`). Passes `-fuse-ld=<linker>` to the compiler. Empty (default) means the system default linker.
 * for debugging only

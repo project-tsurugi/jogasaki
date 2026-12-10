@@ -26,9 +26,15 @@
 #include <takatori/plan/process.h>
 #include <takatori/plan/step.h>
 
-#include <jogasaki/status.h>
+#include <jogasaki/error_code.h>
+
+namespace yugawara {
+class compiled_info;
+} // namespace yugawara
 
 namespace jogasaki::distributed_query {
+
+class remote_catalog_snapshot;
 
 /**
  * @brief engine-side view of the operation locations calculated by the compiler
@@ -91,19 +97,25 @@ struct process_locations_result {
     std::shared_ptr<process_locations const> locations{};
     /// @brief diagnostic for an invalid compiler result
     std::string error{};
-    status code{status::err_unsupported};
+    error_code code{error_code::unsupported_compiler_feature_exception};
 };
 
 /**
  * @brief captures the compiler-provided placement of each process without changing the graph
  * @details Local placement takes precedence when the compiler reports both local and remote locations.
  * A process with no executable location, multiple remote-only locations, or an unknown location is rejected.
+ * Remote processes must have a single forward output and a supported remote execution block.
+ * @param catalogs the catalog snapshot used to validate remote execution blocks
+ * @param compiled_info the analysis result of the same compilation, used to reject types and operations outside
+ * remote execution before execution (L3-04 R08); types are not checked if absent
  * @param graph the compiled plan graph
  * @param query the operation location result obtained from the compiler
  * @return the captured process placements, or a compiler error for an invalid result
  */
 [[nodiscard]] process_locations_result capture_process_locations(
     takatori::plan::graph_type const& graph,
-    operation_locations const& query);
+    operation_locations const& query,
+    remote_catalog_snapshot const* catalogs = nullptr,
+    yugawara::compiled_info const* compiled_info = nullptr);
 
 }  // namespace jogasaki::distributed_query

@@ -75,7 +75,20 @@ namespace jogasaki::scheduler {
 class task_scheduler;
 }
 
+namespace jogasaki {
+class request_context;
+}
+
+namespace jogasaki::distributed_query {
+class remote_catalog_manager;
+class remote_catalog_snapshot;
+class remote_function_id_registry;
+class remote_server_channel_manager;
+}
+
 namespace jogasaki::api::impl {
+
+class database_distributed_query_support;
 
 using takatori::util::unsafe_downcast;
 using takatori::util::maybe_shared_ptr;
@@ -95,6 +108,11 @@ public:
     using create_transaction_callback_error_info = std::function<void(transaction_handle, status, std::shared_ptr<api::error_info>)>;
 
     database();
+    ~database() override;
+    database(database const& other) = delete;
+    database& operator=(database const& other) = delete;
+    database(database&& other) noexcept = delete;
+    database& operator=(database&& other) noexcept = delete;
 
     /**
      * @brief create new object with new kvs instance (sharksfin)
@@ -214,10 +232,29 @@ public:
 
     [[nodiscard]] std::shared_ptr<yugawara::storage::configurable_provider> const& tables() const noexcept;
 
+    [[nodiscard]] distributed_query::remote_server_channel_manager& remote_server_channels() noexcept;
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_snapshot const> remote_catalogs() const noexcept;
+
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager() const noexcept;
+
+    /**
+     * @brief coordinator-side definition IDs of remote function declarations, owned here rather than by the manager.
+     */
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_registry> const& remote_function_ids() const noexcept;
+
+    /**
+     * @brief supplies distributed query resources to a request context
+     * @param context the request context to configure
+     */
+    void configure_distributed_query(request_context& context);
+
     void reset_tables();
 
     [[nodiscard]] std::shared_ptr<yugawara::aggregate::configurable_provider> const&
         aggregate_functions() const noexcept;
+
+    [[nodiscard]] std::shared_ptr<yugawara::function::configurable_provider> const&
+        regular_functions() const noexcept;
 
     [[nodiscard]] scheduler::task_scheduler* task_scheduler() const noexcept;
 
@@ -334,12 +371,15 @@ protected:
     ) override;
 
 private:
+    void cleanup_failed_start() noexcept;
+
     std::shared_ptr<class configuration> cfg_{};
     std::shared_ptr<yugawara::storage::configurable_provider> tables_{
         std::make_shared<yugawara::storage::configurable_provider>()
     };
     std::shared_ptr<kvs::database> kvs_db_{};
     std::shared_ptr<scheduler::task_scheduler> task_scheduler_;
+    std::unique_ptr<database_distributed_query_support> distributed_query_support_{};
     std::unique_ptr<executor::sequence::manager> sequence_manager_{};
     tbb::concurrent_hash_map<api::statement_handle, std::shared_ptr<impl::prepared_statement>> prepared_statements_{};
     tbb::concurrent_hash_map<api::transaction_handle, std::shared_ptr<transaction_context>> transactions_{};

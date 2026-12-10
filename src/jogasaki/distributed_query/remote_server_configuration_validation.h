@@ -21,6 +21,9 @@
 
 namespace jogasaki::distributed_query {
 
+// Return only recognized schemes, without exposing arbitrary direct API targets.
+[[nodiscard]] std::string_view remote_server_uri_scheme(std::string_view uri) noexcept;
+
 [[nodiscard]] bool valid_remote_server_uri(std::string_view uri, bool secure) noexcept;
 
 // This checks only the consistency of the TLS settings. Certificate parsing and

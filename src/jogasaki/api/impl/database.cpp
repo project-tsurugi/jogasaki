@@ -35,8 +35,6 @@
 #include <boost/exception/exception.hpp>
 #include <glog/logging.h>
 
-#include <takatori/serializer/json_printer.h>
-#include <takatori/serializer/object_scanner.h>
 #include <takatori/type/blob.h>
 #include <takatori/type/character.h>
 #include <takatori/type/clob.h>
@@ -54,8 +52,6 @@
 #include <takatori/util/reference_iterator.h>
 #include <takatori/util/reference_list_view.h>
 #include <takatori/util/string_builder.h>
-#include <yugawara/compiled_info.h>
-#include <yugawara/serializer/object_scanner.h>
 #include <yugawara/storage/basic_configurable_provider.h>
 #include <yugawara/storage/column.h>
 #include <yugawara/storage/relation.h>
@@ -143,6 +139,7 @@
 #include <jogasaki/utils/validate_table_definition.h>
 
 #include "request_context_factory.h"
+#include "database_distributed_query_support.h"
 
 namespace jogasaki::api::impl {
 
@@ -162,6 +159,26 @@ static std::shared_ptr<yugawara::storage::configurable_provider> create_tables(c
     return std::make_shared<yugawara::storage::configurable_provider>();
 }
 
+distributed_query::remote_server_channel_manager& database::remote_server_channels() noexcept {
+    return distributed_query_support_->remote_server_channels();
+}
+
+std::shared_ptr<distributed_query::remote_catalog_snapshot const> database::remote_catalogs() const noexcept {
+    return distributed_query_support_->remote_catalogs();
+}
+
+std::shared_ptr<distributed_query::remote_catalog_manager> database::remote_catalogs_manager() const noexcept {
+    return distributed_query_support_->remote_catalogs_manager();
+}
+
+std::shared_ptr<distributed_query::remote_function_id_registry> const& database::remote_function_ids() const noexcept {
+    return distributed_query_support_->remote_function_ids();
+}
+
+void database::configure_distributed_query(request_context& context) {
+    distributed_query_support_->configure_request_context(context);
+}
+
 void database::reset_tables() {
     tables_ = create_tables(*cfg_);
 }
@@ -172,6 +189,10 @@ std::shared_ptr<yugawara::storage::configurable_provider> const& database::table
 
 std::shared_ptr<yugawara::aggregate::configurable_provider> const& database::aggregate_functions() const noexcept {
     return global::function_registry().aggregate_provider();
+}
+
+std::shared_ptr<yugawara::function::configurable_provider> const& database::regular_functions() const noexcept {
+    return global::function_registry().regular_provider();
 }
 
 #define LOGCFG (LOG(INFO) << lp << std::boolalpha)
@@ -285,6 +306,16 @@ status database::init_kvs_db() noexcept {
     }
     return status::ok;
 }
+void database::cleanup_failed_start() noexcept {
+    try {
+        (void) shutdown();
+    } catch (std::exception const& e) {
+        LOG_LP(ERROR) << "start failure cleanup failed: " << e.what();
+    } catch (...) {
+        LOG_LP(ERROR) << "start failure cleanup failed with an unknown exception";
+    }
+}
+
 status database::start() {
     LOG_LP(INFO) << "SQL engine configuration " << *cfg_;
     dump_public_configurations(*cfg_);
@@ -299,15 +330,12 @@ status database::start() {
     bool startup_completed = false;
     utils::finally rollback{[this, &startup_completed] {
         if (!startup_completed) {
-            try {
-                (void) shutdown();
-            } catch (std::exception const& e) {
-                LOG_LP(ERROR) << "start failure cleanup failed: " << e.what();
-            } catch (...) {
-                LOG_LP(ERROR) << "start failure cleanup failed with an unknown exception";
-            }
+            cleanup_failed_start();
         }
     }};
+    if (auto st = distributed_query_support_->start(*this); st != status::ok) {
+        return st;
+    }
     if(auto st = init_kvs_db(); st != status::ok) {
         return st;
     }
@@ -397,6 +425,7 @@ status database::stop() {
 }
 
 status database::shutdown() {
+    distributed_query_support_->shutdown();
     stop_requested_ = true;
     if (maintenance_thread_.joinable()) {
         maintenance_stop_requested_ = true;
@@ -439,14 +468,16 @@ static void custom_external_log_cfg(std::shared_ptr<class configuration> const& 
 database::database(
     std::shared_ptr<class configuration> cfg
 ) :
-    cfg_(std::move(cfg))
+    cfg_(std::move(cfg)),
+    distributed_query_support_(create_database_distributed_query_support())
 {
     custom_external_log_cfg(cfg_);
 }
 
 database::database(std::shared_ptr<class configuration> cfg, sharksfin::DatabaseHandle db) :
     cfg_(std::move(cfg)),
-    kvs_db_(std::make_shared<kvs::database>(db))
+    kvs_db_(std::make_shared<kvs::database>(db)),
+    distributed_query_support_(create_database_distributed_query_support())
 {
     custom_external_log_cfg(cfg_);
     global::db(kvs_db_);
@@ -457,6 +488,8 @@ std::shared_ptr<class configuration> const& database::configuration() const noex
 }
 
 database::database() : database(std::make_shared<class configuration>()) {}
+
+database::~database() = default;
 
 bool database::init() {
     global::storage_manager()->clear(); // clean up global objects first
@@ -526,6 +559,11 @@ status database::prepare_common(
     ctx->aggregate_provider(global::function_registry().aggregate_provider());
     ctx->function_provider(global::function_registry().regular_provider());
     ctx->variable_provider(std::move(provider));
+    if (auto st = distributed_query_support_->configure_prepare(*this, *ctx, out); st != status::ok) {
+        req->status(scheduler::request_detail_status::finishing);
+        log_request(*req, false);
+        return st;
+    }
     ctx->option(option);
     if(auto rc = plan::prepare(sql, *ctx); rc != status::ok) {
         req->status(scheduler::request_detail_status::finishing);
@@ -846,6 +884,9 @@ status database::resolve_common(
     ctx->function_provider(global::function_registry().regular_provider());
     auto& ps = stmt.body();
     ctx->variable_provider(ps->host_variables());
+    if (auto st = distributed_query_support_->configure_resolve(*this, *ctx, stmt, out); st != status::ok) {
+        return st;
+    }
     ctx->prepared_statement(ps);
     auto params = unsafe_downcast<impl::parameter_set>(*parameters).body();
     if(auto rc = plan::compile(*ctx, params.get()); rc != status::ok) {
@@ -983,11 +1024,7 @@ status database::explain(
         );
         return status::err_illegal_operation;
     }
-    auto r = unsafe_downcast<impl::executable_statement>(executable).body();
-    r->compiled_info().object_scanner()(
-        *r->statement(),
-        takatori::serializer::json_printer{ out }
-    );
+    distributed_query_support_->explain(executable, out);
     return status::ok;
 }
 

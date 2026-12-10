@@ -13,10 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <fstream>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <boost/property_tree/ini_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
 #include <gtest/gtest.h>
 
 #include <takatori/util/downcast.h>
@@ -316,7 +319,7 @@ TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg_empty_value) {
 }
 
 TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg_empty_default_value) {
-    // tateyama-bootstrap gives empty value as the default
+    // the default configuration file (src/defaults/sql.ini) gives empty value as the default
     std::string_view default_with_empty{
         "[sql]\n"
             "dev_table_metadata_lock_shards=\n"
@@ -343,6 +346,42 @@ TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg_out_of_range) {
         auto c = api::resource::convert_config(cfg);
         EXPECT_FALSE(c);
     }
+}
+
+static std::string read_default_configuration_file() {
+    std::ifstream in{JOGASAKI_DEFAULT_CONFIGURATION_FILE};
+    std::stringstream ss{};
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+TEST_F(resource_bridge_test, default_configuration_file_has_sql_section_only) {
+    // tateyama-bootstrap rejects a default configuration file whose section is defined elsewhere,
+    // so the file provided by jogasaki must not have sections other than [sql]
+    auto content = read_default_configuration_file();
+    ASSERT_FALSE(content.empty());
+    boost::property_tree::ptree tree{};
+    std::istringstream in{content};
+    boost::property_tree::read_ini(in, tree);
+    ASSERT_EQ(1, tree.size());
+    EXPECT_EQ("sql", tree.begin()->first);
+}
+
+TEST_F(resource_bridge_test, default_configuration_file_values) {
+    // verify the default configuration file is accepted by convert_config and gives the expected values
+    auto content = read_default_configuration_file();
+    std::stringstream ss{
+        "[sql]\n"
+    };
+    tateyama::api::configuration::whole cfg{ss, content};
+    auto c = api::resource::convert_config(cfg);
+    ASSERT_TRUE(c);
+    EXPECT_LT(0, c->thread_pool_size());  // empty value - jogasaki decides from the number of cores
+    EXPECT_TRUE(c->enable_index_join());
+    EXPECT_EQ(5, c->default_partitions());
+    EXPECT_EQ(commit_response_kind::stored, c->default_commit_response());
+    EXPECT_EQ(100, c->maintenance_interval_ms());
+    EXPECT_EQ(0, c->table_metadata_lock_shards());  // empty value - configuration is not changed
 }
 
 }

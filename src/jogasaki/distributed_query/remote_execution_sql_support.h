@@ -74,6 +74,9 @@ template <class TypeOf>
 
 /**
  * @brief returns whether the scan has an endpoint kind outside the phase-1 remote execution SQL support.
+ * @details Yugawara sets only unbound, prefixed_inclusive, and prefixed_exclusive on scan endpoints,
+ * so blocks compiled from SQL never contain the rejected kinds. The worker keeps this check
+ * to reject blocks that the compiler did not produce; block generation does not call it.
  */
 [[nodiscard]] inline bool unsupported_remote_scan_endpoint(takatori::relation::scan const& scan) noexcept {
     auto unsupported = [](takatori::relation::endpoint_kind kind) {

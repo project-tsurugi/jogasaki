@@ -49,7 +49,7 @@ TEST_F(dds_execution_state_test, rejects_out_of_order_success_events) {
 }
 
 TEST_F(dds_execution_state_test, fails_from_each_nonterminal_phase) {
-    for (auto const prefix : {
+    for (auto const& prefix : {
              std::vector<dds_execution_event>{},
              std::vector{dds_execution_event::analysis_requested},
              std::vector{dds_execution_event::analysis_requested, dds_execution_event::analysis_succeeded},

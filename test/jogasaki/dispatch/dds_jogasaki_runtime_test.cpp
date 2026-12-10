@@ -62,7 +62,9 @@ private:
     std::shared_ptr<transfer_state> state_{};
 };
 
-class dds_jogasaki_runtime_test : public ::testing::Test, public testing::api_test_base {
+// api_test_base requires implementing to_explain(), so the fixture follows the
+// existing API test pattern of deriving from both bases.
+class dds_jogasaki_runtime_test : public ::testing::Test, public testing::api_test_base {  // NOLINT(fuchsia-multiple-inheritance)
 public:
     bool to_explain() override { return false; }
 
@@ -95,7 +97,10 @@ public:
                 dds_distribution_metadata metadata{};
                 metadata.destination = "compute-1";
                 metadata.partition_columns = {0};
-                return dds_compiled_query{std::move(query), std::move(metadata)};
+                dds_compiled_query compiled{};
+                compiled.query = std::move(query);
+                compiled.distribution = std::move(metadata);
+                return compiled;
             },
             [state=transfer_](std::string_view ticket) -> std::unique_ptr<dds_transfer> {
                 if (ticket.empty()) {
@@ -117,6 +122,19 @@ public:
         return result_future_.get();
     }
 
+    [[nodiscard]] dds_execution_driver& driver() const {
+        return *driver_;
+    }
+
+    [[nodiscard]] transfer_state const& transfer() const {
+        return *transfer_;
+    }
+
+    [[nodiscard]] dds_distribution_metadata const& analysis() const {
+        return analysis_;
+    }
+
+private:
     std::shared_ptr<transfer_state> transfer_{};
     std::shared_ptr<std::promise<dds_execution_result>> result_{};
     std::future<dds_execution_result> result_future_{};
@@ -127,18 +145,18 @@ public:
 
 TEST_F(dds_jogasaki_runtime_test, executes_query_into_arrow_and_commits_rtx) {
     create_runtime();
-    ASSERT_TRUE(driver_->analyze({
+    ASSERT_TRUE(driver().analyze({
         "SELECT customer_id, order_id, amount FROM orders WHERE amount >= 100"
         " DISPATCH PARTITION BY customer_id"}));
-    ASSERT_EQ(driver_->status(), dds_execution_status::ready);
-    ASSERT_FALSE(analysis_.serialized_schema.empty());
+    ASSERT_EQ(driver().status(), dds_execution_status::ready);
+    ASSERT_FALSE(analysis().serialized_schema.empty());
 
-    ASSERT_TRUE(driver_->execute({"ticket-1", "rtx"}));
+    ASSERT_TRUE(driver().execute({"ticket-1", "rtx"}));
     EXPECT_EQ(wait_for_result(), dds_execution_result::succeeded);
-    EXPECT_TRUE(transfer_->closed);
+    EXPECT_TRUE(transfer().closed);
 
     auto reader = arrow::ipc::RecordBatchStreamReader::Open(
-        std::make_shared<arrow::io::BufferReader>(arrow::Buffer::FromString(transfer_->bytes))).ValueOrDie();
+        std::make_shared<arrow::io::BufferReader>(arrow::Buffer::FromString(transfer().bytes))).ValueOrDie();
     auto batch = reader->Next().ValueOrDie();
     ASSERT_NE(batch, nullptr);
     ASSERT_EQ(batch->num_rows(), 1);
@@ -150,18 +168,18 @@ TEST_F(dds_jogasaki_runtime_test, executes_query_into_arrow_and_commits_rtx) {
 
 TEST_F(dds_jogasaki_runtime_test, rejects_invalid_sql_before_opening_transfer) {
     create_runtime();
-    ASSERT_TRUE(driver_->analyze({"SELECT missing_column FROM orders"}));
+    ASSERT_TRUE(driver().analyze({"SELECT missing_column FROM orders"}));
     EXPECT_EQ(wait_for_result(), dds_execution_result::failed);
-    EXPECT_TRUE(transfer_->bytes.empty());
-    EXPECT_FALSE(transfer_->closed);
+    EXPECT_TRUE(transfer().bytes.empty());
+    EXPECT_FALSE(transfer().closed);
 }
 
 TEST_F(dds_jogasaki_runtime_test, aborts_rtx_when_scratchpad_rejects_final_stream) {
     create_runtime(true);
-    ASSERT_TRUE(driver_->analyze({"SELECT customer_id FROM orders"}));
-    ASSERT_TRUE(driver_->execute({"ticket-2", "rtx"}));
+    ASSERT_TRUE(driver().analyze({"SELECT customer_id FROM orders"}));
+    ASSERT_TRUE(driver().execute({"ticket-2", "rtx"}));
     EXPECT_EQ(wait_for_result(), dds_execution_result::failed);
-    EXPECT_TRUE(transfer_->closed);
+    EXPECT_TRUE(transfer().closed);
 }
 
 }  // namespace

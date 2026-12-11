@@ -40,13 +40,6 @@ using tateyama::api::server::response;
 namespace framework = tateyama::framework;
 
 /**
- * @brief holds the data dispatch service registration (defined in bridge.cpp)
- * @details This header must not declare namespace jogasaki::dispatch, which would hide takatori dispatch() in
- * unqualified calls inside namespace jogasaki.
- */
-class data_dispatch_holder;
-
-/**
  * @brief sql resource bridge for tateyama framework
  * @details This object bridges sql engine as a resource component in tateyama framework.
  * This object should be responsible only for life-cycle management.
@@ -106,7 +99,6 @@ private:
     std::shared_ptr<jogasaki::api::database> db_;  // to use incomplete object, do not add {} after var. name.
     std::shared_ptr<jogasaki::configuration> cfg_{};
     bool started_{false};
-    std::shared_ptr<data_dispatch_holder> data_dispatch_{};
 
 };
 

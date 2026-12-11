@@ -53,8 +53,8 @@ public:
         calls_.emplace_back(runtime_call::report_analysis);
     }
 
-    void begin_transaction(std::string_view transaction_options) noexcept override {
-        transaction_options_ = transaction_options;
+    void begin_transaction(dds_transaction_options const& transaction_options) noexcept override {
+        transaction_options_ = transaction_options.label;
         calls_.emplace_back(runtime_call::begin_transaction);
     }
 
@@ -147,7 +147,7 @@ protected:
     static void prepare_execution(dds_execution_driver& driver) {
         ASSERT_TRUE(driver.analyze({"dispatch select * from orders"}));
         driver.analysis_succeeded(metadata());
-        ASSERT_TRUE(driver.execute({"ticket-1", "read-only"}));
+        ASSERT_TRUE(driver.execute({"ticket-1", dds_transaction_options{transaction_type_kind::rtx, "read-only"}}));
     }
 };
 
@@ -157,7 +157,7 @@ TEST_F(dds_execution_driver_test, separates_analysis_from_execution_request) {
 
     EXPECT_TRUE(driver.analyze({"dispatch select * from orders"}));
     EXPECT_FALSE(driver.analyze({"another statement"}));
-    EXPECT_FALSE(driver.execute({"early-ticket", "read-only"}));
+    EXPECT_FALSE(driver.execute({"early-ticket", dds_transaction_options{transaction_type_kind::rtx, "read-only"}}));
     EXPECT_EQ((std::vector{runtime_call::analyze}), runtime.calls());
     EXPECT_EQ("dispatch select * from orders", runtime.sql());
 

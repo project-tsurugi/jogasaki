@@ -24,6 +24,7 @@
 #include <jogasaki/api/record_meta.h>
 #include <jogasaki/executor/io/record_channel.h>
 
+#include "dds_options.h"
 #include "dds_transfer.h"
 
 namespace arrow {
@@ -35,9 +36,13 @@ namespace jogasaki::dispatch {
 /**
  * @brief creates the Arrow schema corresponding to Jogasaki result metadata
  * @param metadata the Jogasaki result metadata
+ * @param conversion the type conversion options
+ * @throws std::invalid_argument if a column type or a conversion is not supported
  * @return the corresponding Arrow schema
  */
-std::shared_ptr<arrow::Schema> create_dds_arrow_schema(api::record_meta const& metadata);
+std::shared_ptr<arrow::Schema> create_dds_arrow_schema(
+    api::record_meta const& metadata,
+    dds_type_conversion const& conversion = {});
 
 /**
  * @brief serializes an Arrow schema for the DDS analysis response
@@ -51,6 +56,7 @@ class dds_arrow_channel final : public executor::io::record_channel {
 public:
     dds_arrow_channel(
         std::shared_ptr<arrow::Schema> schema,
+        dds_unrepresentable unrepresentable,
         std::shared_ptr<dds_transfer> transfer,
         std::atomic_bool const& cancelled);
     ~dds_arrow_channel() override;

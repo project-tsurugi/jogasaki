@@ -36,5 +36,63 @@ message Ticket {
 // Tsurugi connection options. Intentionally empty: non-default options must not be accepted silently.
 message ConnectionOptions {}
 
-// Transaction options. Intentionally empty: phase 1 always uses RTX.
-message TransactionOptions {}
+// Transaction options of the dispatched query (L2: transaction type). All fields are optional.
+message TransactionOptions {
+  enum Type { TYPE_UNSPECIFIED = 0; OCC = 1; LTX = 2; RTX = 3; }
+  // The transaction type. RTX if unspecified.
+  Type type = 1;
+  // The transaction label.
+  string label = 2;
+  // The tables that the transaction may read (LTX/RTX).
+  repeated string read_areas_inclusive = 3;
+  // The tables that the transaction does not read (LTX/RTX).
+  repeated string read_areas_exclusive = 4;
+  // The scan parallelism. The server default if 0.
+  uint32 scan_parallel = 5;
+}
+
+// Type conversion options (L2: representation of each type on Arrow IPC, and handling of unrepresentable values).
+// DUMMY: the details belong to the Arrow IPC data format L3. This covers only the conversions between the types
+// that the data dispatch service supports now.
+message TypeConversionOptions {
+  enum SqlType {
+    SQL_TYPE_UNSPECIFIED = 0;
+    INT4 = 1;
+    INT8 = 2;
+    FLOAT4 = 3;
+    FLOAT8 = 4;
+    CHARACTER = 5;
+    OCTET = 6;
+  }
+  enum ArrowType {
+    ARROW_TYPE_UNSPECIFIED = 0;
+    INT32 = 1;
+    INT64 = 2;
+    FLOAT32 = 3;
+    FLOAT64 = 4;
+    UTF8 = 5;
+    LARGE_UTF8 = 6;
+    BINARY = 7;
+    LARGE_BINARY = 8;
+  }
+  // The Arrow type of every column of a SQL type.
+  message TypeMapping {
+    SqlType sql_type = 1;
+    ArrowType arrow_type = 2;
+  }
+  // The Arrow type of a column. This takes precedence over the type mappings.
+  message ColumnMapping {
+    string column = 1;
+    ArrowType arrow_type = 2;
+  }
+  enum Unrepresentable {
+    // The job fails.
+    ERROR = 0;
+    // The value becomes null.
+    NULL_VALUE = 1;
+  }
+  repeated TypeMapping type_mappings = 1;
+  repeated ColumnMapping column_mappings = 2;
+  // How to handle a value that the Arrow type cannot represent (e.g. an INT8 value out of the INT32 range).
+  Unrepresentable unrepresentable = 3;
+}

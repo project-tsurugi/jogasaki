@@ -151,7 +151,7 @@ TEST_F(dds_jogasaki_runtime_test, executes_query_into_arrow_and_commits_rtx) {
     ASSERT_EQ(driver().status(), dds_execution_status::ready);
     ASSERT_FALSE(analysis().serialized_schema.empty());
 
-    ASSERT_TRUE(driver().execute({"ticket-1", "rtx"}));
+    ASSERT_TRUE(driver().execute({"ticket-1", {}}));
     EXPECT_EQ(wait_for_result(), dds_execution_result::succeeded);
     EXPECT_TRUE(transfer().closed);
 
@@ -177,7 +177,7 @@ TEST_F(dds_jogasaki_runtime_test, rejects_invalid_sql_before_opening_transfer) {
 TEST_F(dds_jogasaki_runtime_test, aborts_rtx_when_scratchpad_rejects_final_stream) {
     create_runtime(true);
     ASSERT_TRUE(driver().analyze({"SELECT customer_id FROM orders"}));
-    ASSERT_TRUE(driver().execute({"ticket-2", "rtx"}));
+    ASSERT_TRUE(driver().execute({"ticket-2", {}}));
     EXPECT_EQ(wait_for_result(), dds_execution_result::failed);
     EXPECT_TRUE(transfer().closed);
 }

@@ -41,7 +41,8 @@ public:
 
     /**
      * @brief finishes the stream and confirms that the receiver accepted it
-     * @details The transport adapter must apply the DDS request deadline and must not wait indefinitely.
+     * @details This has no deadline (L2: stalls are out of scope, and a time limit is applied outside the job
+     * scheduler by cancelling the job). A blocked call returns when the job is cancelled.
      */
     virtual void finish() = 0;
 

@@ -75,6 +75,8 @@ enum DdsErrorCode {
   INVALID_REQUEST = 1;
   SQL_ANALYSIS_FAILED = 2;
   EXECUTION_FAILED = 3;
-  INTERNAL_ERROR = 4;
+  // 4 was INTERNAL_ERROR, which the data dispatch service never sent.
+  reserved 4;
+  reserved "INTERNAL_ERROR";
   AUTHENTICATION_FAILED = 5;
 }

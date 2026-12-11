@@ -19,11 +19,9 @@
 #include <mutex>
 #include <string_view>
 
-#include <jogasaki/dispatch/dds_transfer.h>
+#include <grpcpp/client_context.h>
 
-namespace grpc {
-class ClientContext;
-}
+#include <jogasaki/dispatch/dds_transfer.h>
 
 namespace jogasaki::dispatch::grpc_adapter {
 

@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <condition_variable>
 #include <cstddef>
@@ -448,73 +449,44 @@ shared::Metadata to_wire(dds_distribution_metadata const& metadata) {
 
 /**
  * @brief one control stream, which handles one job
+ * @details This uses the synchronous gRPC API, which works with old gRPC (1.30) too. The gRPC handler thread writes
+ * the responses, a reader thread reads the requests, and the job thread runs the job. After the terminal response
+ * is written, the stream ends when the peer closes its sending side, or when close_timeout elapses.
  */
-// job_observer is an interface
-// NOLINTNEXTLINE(fuchsia-multiple-inheritance)
-class session final : public ::grpc::ServerBidiReactor<control::SchedulerMessage, control::DdsMessage>, public job_observer {
+class session final : public job_observer {
 public:
-    session(::grpc::CallbackServerContext* context, std::shared_ptr<configuration const> config) :
+    using stream_type = ::grpc::ServerReaderWriter<control::DdsMessage, control::SchedulerMessage>;
+
+    session(::grpc::ServerContext* context, stream_type* stream, std::shared_ptr<configuration const> config) :
         context_(context),
+        stream_(stream),
         config_(std::move(config))
     {}
 
-    static session* create(::grpc::CallbackServerContext* context, std::shared_ptr<configuration const> const& config) {
-        auto result = std::make_shared<session>(context, config);
-        result->self_ = result;
-        result->job_ = std::make_shared<job>(config, result);
-        job::start(result->job_);
-        result->StartRead(&result->input_);
-        return result.get();
-    }
-
-    void OnReadDone(bool ok) override {
-        std::unique_lock lock{mutex_};
-        if (!ok) {
-            disconnect_locked();
-            return;
-        }
-        if (terminal_ || disconnected_) {
-            finish_locked();
-            return;
-        }
-        handle_locked(input_);
-        if (!terminal_ && !disconnected_) {
-            StartRead(&input_);
-        }
-    }
-
-    void OnWriteDone(bool ok) override {
-        std::lock_guard lock{mutex_};
-        writing_ = false;
-        output_.pop_front();
-        if (!ok) {
-            disconnect_locked();
-            return;
-        }
-        if (!output_.empty() && !finishing_) {
-            writing_ = true;
-            StartWrite(&output_.front());
-            return;
-        }
-        finish_locked();
-    }
-
-    void OnCancel() override {
-        std::lock_guard lock{mutex_};
-        disconnect_locked();
-    }
-
-    void OnDone() override {
-        std::shared_ptr<session> hold{};
+    /**
+     * @brief serves the control stream until it ends
+     * @return the gRPC status of the stream
+     */
+    static ::grpc::Status serve(
+        ::grpc::ServerContext* context,
+        stream_type* stream,
+        std::shared_ptr<configuration const> const& config) {
+        auto self = std::make_shared<session>(context, stream, config);
+        self->job_ = std::make_shared<job>(config, self);
+        job::start(self->job_);
+        std::thread reader{[&self] { self->read(); }};
+        auto result = self->write();
+        reader.join();
         {
-            std::lock_guard lock{mutex_};
-            hold = std::move(self_);
+            std::lock_guard lock{self->mutex_};
+            self->done_ = true;
         }
+        return result;
     }
 
     void analyzed(dds_distribution_metadata const& metadata) override {
         std::lock_guard lock{mutex_};
-        if (terminal_ || disconnected_ || phase_ != phase::analyzing) {
+        if (closed_ || disconnected_ || phase_ != phase::analyzing) {
             return;
         }
         destination_ = metadata.destination;
@@ -527,8 +499,7 @@ public:
 
     void finished(dds_execution_result result, std::string_view diagnostic) override {
         std::lock_guard lock{mutex_};
-        if (terminal_ || disconnected_) {
-            finish_locked();
+        if (closed_ || disconnected_) {
             return;
         }
         control::DdsMessage out{};
@@ -558,22 +529,76 @@ private:
     // keep only this many responses queued; a peer that does not read is disconnected
     static constexpr std::size_t max_output = 8;
 
-    ::grpc::CallbackServerContext* context_;
+    ::grpc::ServerContext* context_;
+    stream_type* stream_;
     std::shared_ptr<configuration const> config_;
-    std::shared_ptr<session> self_{};
     std::shared_ptr<job> job_{};
 
     std::mutex mutex_{};
-    control::SchedulerMessage input_{};
+    std::condition_variable condition_{};
     std::deque<control::DdsMessage> output_{};
     phase phase_{phase::opening};
     std::string job_id_{};
     std::string destination_{};
     bool explicit_cancel_{};
-    bool terminal_{};
-    bool writing_{};
-    bool finishing_{};
-    bool disconnected_{};
+    bool closed_{};        // the terminal response is queued
+    bool read_done_{};     // the peer closed its sending side
+    bool disconnected_{};  // the stream failed or was abandoned
+    bool done_{};          // serve() returned; context_ and stream_ are no longer valid
+
+    void read() {
+        control::SchedulerMessage message{};
+        while (stream_->Read(&message)) {
+            std::lock_guard lock{mutex_};
+            if (closed_ || disconnected_) {
+                // wait for the peer to close its sending side
+                continue;
+            }
+            handle_locked(message);
+        }
+        std::lock_guard lock{mutex_};
+        read_done_ = true;
+        if (!closed_) {
+            disconnect_locked();
+        }
+        condition_.notify_all();
+    }
+
+    ::grpc::Status write() {
+        std::unique_lock lock{mutex_};
+        while (true) {
+            condition_.wait(lock, [this] {
+                return !output_.empty() || closed_ || disconnected_;
+            });
+            if (disconnected_) {
+                break;
+            }
+            if (output_.empty()) {
+                // the terminal response was written
+                break;
+            }
+            auto message = std::move(output_.front());
+            output_.pop_front();
+            lock.unlock();
+            bool ok = stream_->Write(message);
+            lock.lock();
+            if (!ok) {
+                disconnect_locked();
+            }
+        }
+        if (!disconnected_) {
+            auto deadline = std::chrono::steady_clock::now() + config_->close_timeout;
+            if (!condition_.wait_until(lock, deadline, [this] { return read_done_; })) {
+                VLOG_LP(log_info) << "data dispatch control stream is not closed by the peer";
+            }
+        }
+        bool cancelled = disconnected_;
+        if (!read_done_) {
+            // wakes the reader thread blocked in Read()
+            context_->TryCancel();
+        }
+        return cancelled ? ::grpc::Status{::grpc::StatusCode::CANCELLED, "control stream closed"} : ::grpc::Status::OK;
+    }
 
     void handle_locked(control::SchedulerMessage const& message) {
         if (phase_ == phase::opening) {
@@ -663,31 +688,27 @@ private:
     }
 
     void send_locked(control::DdsMessage message) {
-        if (disconnected_ || finishing_) {
+        if (closed_ || disconnected_) {
             return;
         }
-        // keep only the latest unsent heartbeat response; front() may be being written
-        if (message.has_heartbeat_ack() && output_.size() > 1 && output_.back().has_heartbeat_ack()) {
+        // keep only the latest unsent heartbeat response
+        if (message.has_heartbeat_ack() && !output_.empty() && output_.back().has_heartbeat_ack()) {
             output_.back() = std::move(message);
             return;
         }
         if (output_.size() >= max_output) {
             VLOG_LP(log_info) << "data dispatch control stream is not read by the peer";
-            context_->TryCancel();
             disconnect_locked();
             return;
         }
         output_.push_back(std::move(message));
-        if (!writing_) {
-            writing_ = true;
-            StartWrite(&output_.front());
-        }
+        condition_.notify_all();
     }
 
     void terminal_locked(control::DdsMessage message) {
-        terminal_ = true;
         send_locked(std::move(message));
-        finish_locked();
+        closed_ = true;
+        condition_.notify_all();
     }
 
     void error_locked(control::DdsErrorCode code, std::string_view message) {
@@ -699,19 +720,16 @@ private:
     }
 
     void disconnect_locked() {
-        if (!disconnected_) {
-            disconnected_ = true;
-            job_->cancel();
-        }
-        finish_locked();
-    }
-
-    void finish_locked() {
-        if (finishing_ || writing_ || !(terminal_ || disconnected_)) {
+        if (disconnected_) {
             return;
         }
-        finishing_ = true;
-        Finish(disconnected_ ? ::grpc::Status{::grpc::StatusCode::CANCELLED, "control stream closed"} : ::grpc::Status::OK);
+        disconnected_ = true;
+        job_->cancel();
+        if (!done_) {
+            // wakes the handler thread blocked in Write() and the reader thread blocked in Read()
+            context_->TryCancel();
+        }
+        condition_.notify_all();
     }
 };
 
@@ -721,8 +739,9 @@ dds_grpc_service::dds_grpc_service(
     std::string dds_id,
     dds_database_provider database,
     dds_distribution_analyzer analyzer,
-    dds_transfer_opener transfer) {
-    if (dds_id.empty() || !database || !analyzer || !transfer) {
+    dds_transfer_opener transfer,
+    std::chrono::milliseconds close_timeout) {
+    if (dds_id.empty() || !database || !analyzer || !transfer || close_timeout.count() < 0) {
         throw std::invalid_argument("data dispatch service requires an ID, database, analyzer, and transfer");
     }
     configuration_ = std::make_shared<configuration const>(configuration{
@@ -730,12 +749,14 @@ dds_grpc_service::dds_grpc_service(
         std::move(database),
         std::move(analyzer),
         std::move(transfer),
+        close_timeout,
     });
 }
 
-::grpc::ServerBidiReactor<control::SchedulerMessage, control::DdsMessage>* dds_grpc_service::Run(
-    ::grpc::CallbackServerContext* context) {
-    return session::create(context, configuration_);
+::grpc::Status dds_grpc_service::Run(
+    ::grpc::ServerContext* context,
+    ::grpc::ServerReaderWriter<control::DdsMessage, control::SchedulerMessage>* stream) {
+    return session::serve(context, stream, configuration_);
 }
 
 }  // namespace jogasaki::dispatch::grpc_adapter

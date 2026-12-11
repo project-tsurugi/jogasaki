@@ -15,6 +15,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -48,10 +49,11 @@ using dds_database_provider = std::function<std::shared_ptr<api::database>()>;
 /**
  * @brief gRPC adapter of the data dispatch service (EXPERIMENTAL)
  * @details Each control stream handles one job. Messages are validated here, and the job is executed by
- * dds_execution_driver and jogasaki_dds_runtime on a dedicated thread per job. Heartbeats are answered on the
- * gRPC thread independently from SQL progress.
+ * dds_execution_driver and jogasaki_dds_runtime on a dedicated thread per job. Heartbeats are answered
+ * independently from SQL progress. This uses the synchronous gRPC API so that it works with gRPC 1.30.
+ * After the terminal response, the peer is expected to close its sending side.
  */
-class dds_grpc_service final : public ::tsurugi::dispatch::control::v1::DataDispatchService::CallbackService {
+class dds_grpc_service final : public ::tsurugi::dispatch::control::v1::DataDispatchService::Service {
 public:
     /**
      * @brief creates a new object
@@ -59,16 +61,25 @@ public:
      * @param database the running database provider
      * @param analyzer the DISPATCH compiler boundary
      * @param transfer the scratchpad transfer boundary
+     * @param close_timeout how long to wait for the peer to close its sending side after the terminal response
      */
     dds_grpc_service(
         std::string dds_id,
         dds_database_provider database,
         dds_distribution_analyzer analyzer,
-        dds_transfer_opener transfer = open_dds_grpc_transfer);
+        dds_transfer_opener transfer = open_dds_grpc_transfer,
+        std::chrono::milliseconds close_timeout = default_close_timeout);
 
-    ::grpc::ServerBidiReactor<
-        ::tsurugi::dispatch::control::v1::SchedulerMessage,
-        ::tsurugi::dispatch::control::v1::DdsMessage>* Run(::grpc::CallbackServerContext* context) override;
+    /**
+     * @brief the default of close_timeout
+     */
+    static constexpr std::chrono::milliseconds default_close_timeout{10'000};
+
+    ::grpc::Status Run(
+        ::grpc::ServerContext* context,
+        ::grpc::ServerReaderWriter<
+            ::tsurugi::dispatch::control::v1::DdsMessage,
+            ::tsurugi::dispatch::control::v1::SchedulerMessage>* stream) override;
 
     /**
      * @brief shared configuration of the sessions
@@ -78,6 +89,7 @@ public:
         dds_database_provider database{};
         dds_distribution_analyzer analyzer{};
         dds_transfer_opener transfer{};
+        std::chrono::milliseconds close_timeout{};
     };
 
 private:

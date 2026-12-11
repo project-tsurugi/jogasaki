@@ -175,7 +175,7 @@ public:
      * @brief a fake of the Tateyama authentication: tokens "admin", "user1" and "user2" are valid,
      *     "broken" fails by an error, and no credential is accepted as an administrator unless required
      */
-    std::optional<dds_user> authenticate(dds_credential_kind kind, std::string_view credential) {
+    std::optional<dds_user> authenticate(dds_credential_kind kind, std::string_view credential) const {
         using tateyama::api::server::user_type;
         if (kind == dds_credential_kind::none) {
             return require_credential_ ? std::nullopt : std::optional<dds_user>{dds_user{}};
@@ -185,7 +185,10 @@ public:
         }
         if (kind == dds_credential_kind::remember_me
             && (credential == "admin" || credential == "user1" || credential == "user2")) {
-            return dds_user{std::string{credential}, credential == "admin" ? user_type::administrator : user_type::standard};
+            return dds_user{
+                .name = std::string{credential},
+                .type = credential == "admin" ? user_type::administrator : user_type::standard,
+            };
         }
         return std::nullopt;
     }
@@ -569,7 +572,11 @@ TEST_F(dds_grpc_service_test, authorizes_table_access_of_authenticated_user) {
         char const* token;
         bool allowed;
     };
-    for (auto [token, allowed] : {expectation{"admin", true}, expectation{"user1", true}, expectation{"user2", false}}) {
+    for (auto [token, allowed] : {
+             expectation{.token = "admin", .allowed = true},
+             expectation{.token = "user1", .allowed = true},
+             expectation{.token = "user2", .allowed = false},
+         }) {
         ::grpc::ClientContext context{};
         control::DdsMessage response{};
         auto stream = open_with_token(context, token, response);

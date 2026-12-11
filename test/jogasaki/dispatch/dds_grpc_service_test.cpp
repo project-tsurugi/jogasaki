@@ -100,6 +100,9 @@ private:
     shared::Ticket ticket_{};
 };
 
+// a short timeout so that a test that keeps the stream open does not wait long
+constexpr std::chrono::milliseconds close_timeout{500};
+
 // api_test_base requires implementing to_explain(), so the fixture follows the
 // existing API test pattern of deriving from both bases.
 class dds_grpc_service_test : public ::testing::Test, public testing::api_test_base {  // NOLINT(fuchsia-multiple-inheritance)
@@ -112,7 +115,12 @@ public:
         execute_statement("INSERT INTO orders VALUES (1, 10, 150), (2, 20, 50), (1, 30, NULL), (3, 40, 300)");
         auto database = std::shared_ptr<api::database>{db_.get(), [](api::database*) {}};
         dds_database_provider provider = [database] { return database; };
-        service_ = std::make_unique<dds_grpc_service>(std::string{dds_id}, provider, create_dds_dummy_analyzer(provider));
+        service_ = std::make_unique<dds_grpc_service>(
+            std::string{dds_id},
+            provider,
+            create_dds_dummy_analyzer(provider),
+            open_dds_grpc_transfer,
+            close_timeout);
         ::grpc::ServerBuilder builder{};
         builder.AddListeningPort("127.0.0.1:0", ::grpc::InsecureServerCredentials(), &port_);
         builder.RegisterService(service_.get());
@@ -247,6 +255,7 @@ TEST_F(dds_grpc_service_test, reports_analysis_failure) {
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_error()) << response.DebugString();
     EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED);
+    ASSERT_TRUE(stream->WritesDone());
     EXPECT_FALSE(stream->Read(&response));
     EXPECT_TRUE(stream->Finish().ok());
 }
@@ -263,6 +272,7 @@ TEST_F(dds_grpc_service_test, rejects_ticket_for_another_destination) {
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_error()) << response.DebugString();
     EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
+    ASSERT_TRUE(stream->WritesDone());
     EXPECT_TRUE(stream->Finish().ok());
     EXPECT_TRUE(scratchpad().bytes().empty());
 }
@@ -279,6 +289,7 @@ TEST_F(dds_grpc_service_test, reports_scratchpad_rejection_as_execution_failure)
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_error()) << response.DebugString();
     EXPECT_EQ(response.error().code(), control::EXECUTION_FAILED);
+    ASSERT_TRUE(stream->WritesDone());
     EXPECT_TRUE(stream->Finish().ok());
 }
 
@@ -294,6 +305,7 @@ TEST_F(dds_grpc_service_test, cancels_analyzed_job) {
     ASSERT_TRUE(stream->Write(cancel));
     ASSERT_TRUE(stream->Read(&response));
     EXPECT_TRUE(response.has_cancelled()) << response.DebugString();
+    ASSERT_TRUE(stream->WritesDone());
     EXPECT_TRUE(stream->Finish().ok());
     EXPECT_TRUE(scratchpad().bytes().empty());
 }
@@ -306,7 +318,21 @@ TEST_F(dds_grpc_service_test, requires_open_first) {
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_error()) << response.DebugString();
     EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
+    ASSERT_TRUE(stream->WritesDone());
     EXPECT_TRUE(stream->Finish().ok());
+}
+
+TEST_F(dds_grpc_service_test, ends_stream_when_peer_keeps_sending_side_open) {
+    ::grpc::ClientContext context{};
+    auto stream = connect(context);
+    ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'")));
+    control::DdsMessage response{};
+    ASSERT_TRUE(stream->Read(&response));
+    ASSERT_TRUE(response.has_error()) << response.DebugString();
+    auto begin = std::chrono::steady_clock::now();
+    EXPECT_FALSE(stream->Read(&response));
+    EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::seconds{10});
+    EXPECT_FALSE(stream->Finish().ok());
 }
 
 }  // namespace

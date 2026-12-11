@@ -280,7 +280,11 @@ void jogasaki_dds_runtime::start_execution(dds_user const& user) noexcept {
                 }
                 state->notify(dds_execution_event::execution_succeeded);
             },
-            request_info{0, create_dds_request_source(user), nullptr},
+            request_info{
+                0,
+                create_dds_request_source(user),
+                // the executor stops the query at its cancellation checks when the job is cancelled
+                create_dds_response_source(std::shared_ptr<std::atomic_bool const>{state, &state->cancelled_})},
             false);
         if (!accepted) {
             throw std::runtime_error("DDS SQL execution was not accepted");

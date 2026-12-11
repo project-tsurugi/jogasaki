@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <future>
 #include <memory>
 #include <stdexcept>
@@ -80,7 +81,7 @@ public:
         db_teardown();
     }
 
-    void create_runtime(bool reject = false) {
+    void create_runtime(bool reject = false, std::function<void()> on_transfer_opened = {}) {
         transfer_ = std::make_shared<transfer_state>();
         transfer_->reject = reject;
         result_ = std::make_shared<std::promise<dds_execution_result>>();
@@ -102,16 +103,21 @@ public:
                 compiled.distribution = std::move(metadata);
                 return compiled;
             },
-            [state=transfer_](std::string_view ticket) -> std::unique_ptr<dds_transfer> {
+            [state=transfer_, on_transfer_opened=std::move(on_transfer_opened)](std::string_view ticket)
+                -> std::unique_ptr<dds_transfer> {
                 if (ticket.empty()) {
                     return {};
+                }
+                if (on_transfer_opened) {
+                    on_transfer_opened();
                 }
                 return std::make_unique<memory_transfer>(state);
             },
             [this](dds_distribution_metadata const& metadata) {
                 analysis_ = metadata;
             },
-            [promise=result_](dds_execution_result result, std::string_view) {
+            [this, promise=result_](dds_execution_result result, std::string_view diagnostic) {
+                diagnostic_ = diagnostic;
                 promise->set_value(result);
             });
         driver_ = std::make_unique<dds_execution_driver>(*runtime_);
@@ -134,11 +140,20 @@ public:
         return analysis_;
     }
 
+    [[nodiscard]] std::string const& diagnostic() const {
+        return diagnostic_;
+    }
+
+    void stop_runtime() const {
+        runtime_->stop();
+    }
+
 private:
     std::shared_ptr<transfer_state> transfer_{};
     std::shared_ptr<std::promise<dds_execution_result>> result_{};
     std::future<dds_execution_result> result_future_{};
     dds_distribution_metadata analysis_{};
+    std::string diagnostic_{};
     std::unique_ptr<jogasaki_dds_runtime> runtime_{};
     std::unique_ptr<dds_execution_driver> driver_{};
 };
@@ -180,6 +195,16 @@ TEST_F(dds_jogasaki_runtime_test, aborts_rtx_when_scratchpad_rejects_final_strea
     ASSERT_TRUE(driver().execute({"ticket-2", {}}));
     EXPECT_EQ(wait_for_result(), dds_execution_result::failed);
     EXPECT_TRUE(transfer().closed);
+}
+
+TEST_F(dds_jogasaki_runtime_test, cancellation_interrupts_query_without_output) {
+    // The job is cancelled before the query starts, and the query emits no rows. The query must stop at the
+    // cancellation checks of the executor, not run to the end and fail only when the output is finished.
+    create_runtime(false, [this] { stop_runtime(); });
+    ASSERT_TRUE(driver().analyze({"SELECT customer_id FROM orders WHERE amount > 1000"}));
+    ASSERT_TRUE(driver().execute({"ticket-3", {}}));
+    EXPECT_EQ(wait_for_result(), dds_execution_result::failed);
+    EXPECT_EQ(diagnostic(), "the operation has been canceled");
 }
 
 }  // namespace

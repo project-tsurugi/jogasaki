@@ -15,11 +15,14 @@
  */
 #include "dds_request_source.h"
 
+#include <atomic>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <unistd.h>
 
@@ -132,10 +135,47 @@ private:
     tateyama::session::session_variable_set session_variable_set_{};
 };
 
+class dds_response final : public tateyama::api::server::response {
+public:
+    explicit dds_response(std::shared_ptr<std::atomic_bool const> cancelled) : cancelled_(std::move(cancelled)) {}
+
+    void session_id(std::size_t) override {}
+    void error(tateyama::proto::diagnostics::Record const&) override {}
+    tateyama::status body_head(std::string_view) override {
+        return tateyama::status::operation_denied;
+    }
+    tateyama::status body(std::string_view) override {
+        return tateyama::status::operation_denied;
+    }
+    tateyama::status acquire_channel(
+        std::string_view,
+        std::shared_ptr<tateyama::api::server::data_channel>&,
+        std::size_t) override {
+        return tateyama::status::operation_denied;
+    }
+    tateyama::status release_channel(tateyama::api::server::data_channel&) override {
+        return tateyama::status::operation_denied;
+    }
+    [[nodiscard]] bool check_cancel() const override {
+        return cancelled_->load();
+    }
+    [[nodiscard]] tateyama::status add_blob(std::unique_ptr<tateyama::api::server::blob_info>) override {
+        return tateyama::status::operation_denied;
+    }
+
+private:
+    std::shared_ptr<std::atomic_bool const> cancelled_;
+};
+
 }  // namespace
 
 std::shared_ptr<tateyama::api::server::request> create_dds_request_source(dds_user const& user) {
     return std::make_shared<dds_request>(user);
+}
+
+std::shared_ptr<tateyama::api::server::response> create_dds_response_source(
+    std::shared_ptr<std::atomic_bool const> cancelled) {
+    return std::make_shared<dds_response>(std::move(cancelled));
 }
 
 }  // namespace jogasaki::dispatch

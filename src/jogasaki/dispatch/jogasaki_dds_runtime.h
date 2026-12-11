@@ -42,7 +42,7 @@ using dds_result_reporter = std::function<void(dds_execution_result, std::string
 /**
  * @brief connects DDS orchestration to Jogasaki SQL execution and an Arrow transfer
  * @details The distribution analyzer is the boundary to the DISPATCH compiler extension. This class performs the
- * Jogasaki prepare/resolve, starts an RTX, replaces the query result channel with an Arrow IPC writer, and commits or
+ * Jogasaki prepare/resolve, starts a transaction with the requested options (RTX by default), replaces the query result channel with an Arrow IPC writer, and commits or
  * aborts the transaction. The transfer factory is the boundary to the scratchpad transport.
  */
 class jogasaki_dds_runtime final : public dds_execution_runtime {
@@ -71,7 +71,7 @@ public:
     void event_listener(dds_execution_event_listener* listener) noexcept override;
     void analyze(dds_analysis_request const& request) noexcept override;
     void report_analysis(dds_distribution_metadata const& metadata) noexcept override;
-    void begin_transaction(std::string_view transaction_options) noexcept override;
+    void begin_transaction(dds_transaction_options const& transaction_options) noexcept override;
     void prepare_transfer(
         std::string_view transfer_ticket,
         dds_distribution_metadata const& metadata) noexcept override;

@@ -98,7 +98,7 @@ public:
     }
     void analyze(dds_analysis_request const& request) noexcept override;
     void report_analysis(dds_distribution_metadata const& metadata) noexcept override;
-    void begin_transaction(std::string_view transaction_options) noexcept override;
+    void begin_transaction(dds_transaction_options const& transaction_options) noexcept override;
     void prepare_transfer(std::string_view transfer_ticket, dds_distribution_metadata const& metadata) noexcept override;
     void start_execution() noexcept override;
     void finish_transfer() noexcept override;
@@ -139,8 +139,8 @@ public:
         std::thread([self] { self->run(); }).detach();
     }
 
-    void analyze(std::string sql) {
-        post([this, sql = std::move(sql)]() mutable { do_analyze(std::move(sql)); });
+    void analyze(dds_analysis_request request) {
+        post([this, request = std::move(request)]() mutable { do_analyze(std::move(request)); });
     }
 
     void execute(dds_execution_request request) {
@@ -267,7 +267,7 @@ private:
         listener_.reset();
     }
 
-    void do_analyze(std::string sql) {
+    void do_analyze(dds_analysis_request request) {
         if (driver_ || finished_) {
             return;
         }
@@ -298,7 +298,7 @@ private:
             finish(dds_execution_result::failed, e.what());
             return;
         }
-        if (!driver_->analyze(dds_analysis_request{std::move(sql)})) {
+        if (!driver_->analyze(std::move(request))) {
             driver_->fail("DDS analysis was requested in an invalid state");
         }
     }
@@ -376,7 +376,7 @@ void tracking_runtime::report_analysis(dds_distribution_metadata const& metadata
     runtime_->report_analysis(metadata);
 }
 
-void tracking_runtime::begin_transaction(std::string_view transaction_options) noexcept {
+void tracking_runtime::begin_transaction(dds_transaction_options const& transaction_options) noexcept {
     owner_.begin_async();
     runtime_->begin_transaction(transaction_options);
 }
@@ -427,6 +427,75 @@ bool is_blank(std::string_view text) noexcept {
     return std::all_of(text.begin(), text.end(), [](char c) {
         return std::isspace(static_cast<unsigned char>(c)) != 0;
     });
+}
+
+bool from_wire(shared::TransactionOptions const& wire, dds_transaction_options& result) {
+    switch (wire.type()) {
+        case shared::TransactionOptions::TYPE_UNSPECIFIED:
+        case shared::TransactionOptions::RTX: result.type = transaction_type_kind::rtx; break;
+        case shared::TransactionOptions::OCC: result.type = transaction_type_kind::occ; break;
+        case shared::TransactionOptions::LTX: result.type = transaction_type_kind::ltx; break;
+        default: return false;
+    }
+    result.label = wire.label();
+    result.read_areas_inclusive.assign(wire.read_areas_inclusive().begin(), wire.read_areas_inclusive().end());
+    result.read_areas_exclusive.assign(wire.read_areas_exclusive().begin(), wire.read_areas_exclusive().end());
+    if (wire.scan_parallel() != 0) {
+        result.scan_parallel = wire.scan_parallel();
+    }
+    return true;
+}
+
+bool from_wire(shared::TypeConversionOptions::SqlType wire, api::field_type_kind& result) {
+    using kind = api::field_type_kind;
+    switch (wire) {
+        case shared::TypeConversionOptions::INT4: result = kind::int4; return true;
+        case shared::TypeConversionOptions::INT8: result = kind::int8; return true;
+        case shared::TypeConversionOptions::FLOAT4: result = kind::float4; return true;
+        case shared::TypeConversionOptions::FLOAT8: result = kind::float8; return true;
+        case shared::TypeConversionOptions::CHARACTER: result = kind::character; return true;
+        case shared::TypeConversionOptions::OCTET: result = kind::octet; return true;
+        default: return false;
+    }
+}
+
+bool from_wire(shared::TypeConversionOptions::ArrowType wire, dds_arrow_type& result) {
+    switch (wire) {
+        case shared::TypeConversionOptions::ARROW_TYPE_UNSPECIFIED: result = dds_arrow_type::unspecified; return true;
+        case shared::TypeConversionOptions::INT32: result = dds_arrow_type::int32; return true;
+        case shared::TypeConversionOptions::INT64: result = dds_arrow_type::int64; return true;
+        case shared::TypeConversionOptions::FLOAT32: result = dds_arrow_type::float32; return true;
+        case shared::TypeConversionOptions::FLOAT64: result = dds_arrow_type::float64; return true;
+        case shared::TypeConversionOptions::UTF8: result = dds_arrow_type::utf8; return true;
+        case shared::TypeConversionOptions::LARGE_UTF8: result = dds_arrow_type::large_utf8; return true;
+        case shared::TypeConversionOptions::BINARY: result = dds_arrow_type::binary; return true;
+        case shared::TypeConversionOptions::LARGE_BINARY: result = dds_arrow_type::large_binary; return true;
+        default: return false;
+    }
+}
+
+bool from_wire(shared::TypeConversionOptions const& wire, dds_type_conversion& result) {
+    for (auto const& mapping : wire.type_mappings()) {
+        api::field_type_kind kind{};
+        dds_arrow_type type{};
+        if (!from_wire(mapping.sql_type(), kind) || !from_wire(mapping.arrow_type(), type)) {
+            return false;
+        }
+        result.type_mappings.emplace_back(kind, type);
+    }
+    for (auto const& mapping : wire.column_mappings()) {
+        dds_arrow_type type{};
+        if (mapping.column().empty() || !from_wire(mapping.arrow_type(), type)) {
+            return false;
+        }
+        result.column_mappings.emplace_back(mapping.column(), type);
+    }
+    switch (wire.unrepresentable()) {
+        case shared::TypeConversionOptions::ERROR: result.unrepresentable = dds_unrepresentable::error; break;
+        case shared::TypeConversionOptions::NULL_VALUE: result.unrepresentable = dds_unrepresentable::null; break;
+        default: return false;
+    }
+    return true;
 }
 
 shared::Metadata to_wire(dds_distribution_metadata const& metadata) {
@@ -666,8 +735,14 @@ private:
             error_locked(control::INVALID_REQUEST, "SQL is empty");
             return;
         }
+        dds_analysis_request analysis{};
+        analysis.sql = request.sql();
+        if (!from_wire(request.type_conversion_options(), analysis.type_conversion)) {
+            error_locked(control::INVALID_REQUEST, "invalid type conversion options");
+            return;
+        }
         phase_ = phase::analyzing;
-        job_->analyze(request.sql());
+        job_->analyze(std::move(analysis));
     }
 
     void execute_locked(control::Execute const& request) {
@@ -677,12 +752,12 @@ private:
             error_locked(control::INVALID_REQUEST, "invalid transfer ticket");
             return;
         }
-        if (request.has_transaction_options()) {
-            error_locked(control::INVALID_REQUEST, "transaction options are not supported yet");
+        dds_execution_request execution{};
+        if (!from_wire(request.transaction_options(), execution.transaction_options)) {
+            error_locked(control::INVALID_REQUEST, "invalid transaction options");
             return;
         }
         phase_ = phase::executing;
-        dds_execution_request execution{};
         execution.transfer_ticket = ticket.SerializeAsString();
         job_->execute(std::move(execution));
     }

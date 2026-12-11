@@ -171,11 +171,13 @@ list(APPEND GRPC_ENABLED_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/data_dispatch_support.cpp"
 )
 set(GRPC_DISABLED_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/data_dispatch_support_disabled.cpp"
 )
 list(REMOVE_ITEM SOURCES ${GRPC_ENABLED_SOURCES} ${GRPC_DISABLED_SOURCES})
 

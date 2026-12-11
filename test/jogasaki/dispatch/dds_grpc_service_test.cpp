@@ -200,6 +200,33 @@ std::vector<std::shared_ptr<arrow::RecordBatch>> decode(std::string const& bytes
     return result;
 }
 
+/**
+ * @brief runs analyze and execute on a new stream, and returns the analyzed and terminal responses
+ */
+struct dispatch_result {
+    control::DdsMessage analyzed{};
+    control::DdsMessage terminal{};
+};
+
+using conversion = shared::TypeConversionOptions;
+
+control::SchedulerMessage analyze(std::string sql, conversion const& options) {
+    auto result = analyze(std::move(sql));
+    *result.mutable_analyze()->mutable_type_conversion_options() = options;
+    return result;
+}
+
+control::SchedulerMessage execute(shared::Ticket const& ticket, shared::TransactionOptions const& options) {
+    auto result = execute(ticket);
+    *result.mutable_execute()->mutable_transaction_options() = options;
+    return result;
+}
+
+std::shared_ptr<arrow::Schema> decode_schema(std::string const& bytes) {
+    arrow::io::BufferReader input{arrow::Buffer::FromString(bytes)};
+    return arrow::ipc::ReadSchema(&input, nullptr).ValueOrDie();
+}
+
 TEST_F(dds_grpc_service_test, dispatches_query_result_to_scratchpad) {
     ::grpc::ClientContext context{};
     auto stream = open(context);
@@ -333,6 +360,139 @@ TEST_F(dds_grpc_service_test, ends_stream_when_peer_keeps_sending_side_open) {
     EXPECT_FALSE(stream->Read(&response));
     EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::seconds{10});
     EXPECT_FALSE(stream->Finish().ok());
+}
+
+TEST_F(dds_grpc_service_test, dispatches_with_transaction_options) {
+    for (auto type : {shared::TransactionOptions::OCC, shared::TransactionOptions::LTX}) {
+        ::grpc::ClientContext context{};
+        auto stream = open(context);
+        ASSERT_TRUE(stream->Write(analyze("SELECT order_id FROM orders DISPATCH TO 'compute-1'")));
+        control::DdsMessage response{};
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
+        shared::TransactionOptions options{};
+        options.set_type(type);
+        options.set_label("dds-test");
+        if (type == shared::TransactionOptions::LTX) {
+            options.add_read_areas_inclusive("orders");
+        }
+        options.set_scan_parallel(2);
+        ASSERT_TRUE(stream->Write(execute(ticket(), options)));
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_complete()) << response.DebugString();
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_TRUE(stream->Finish().ok());
+        std::int64_t rows = 0;
+        for (auto const& batch : decode(scratchpad().bytes())) {
+            rows += batch->num_rows();
+        }
+        EXPECT_EQ(rows, 4);
+    }
+}
+
+TEST_F(dds_grpc_service_test, rejects_invalid_transaction_type) {
+    ::grpc::ClientContext context{};
+    auto stream = open(context);
+    ASSERT_TRUE(stream->Write(analyze("SELECT order_id FROM orders DISPATCH TO 'compute-1'")));
+    control::DdsMessage response{};
+    ASSERT_TRUE(stream->Read(&response));
+    ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
+    shared::TransactionOptions options{};
+    options.set_type(static_cast<shared::TransactionOptions::Type>(99));
+    ASSERT_TRUE(stream->Write(execute(ticket(), options)));
+    ASSERT_TRUE(stream->Read(&response));
+    ASSERT_TRUE(response.has_error()) << response.DebugString();
+    EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
+    ASSERT_TRUE(stream->WritesDone());
+    EXPECT_TRUE(stream->Finish().ok());
+}
+
+TEST_F(dds_grpc_service_test, converts_types) {
+    conversion options{};
+    auto* mapping = options.add_type_mappings();
+    mapping->set_sql_type(conversion::INT8);
+    mapping->set_arrow_type(conversion::INT32);
+    auto* column = options.add_column_mappings();
+    column->set_column("amount");
+    column->set_arrow_type(conversion::INT64);
+
+    ::grpc::ClientContext context{};
+    auto stream = open(context);
+    ASSERT_TRUE(stream->Write(analyze(
+        "SELECT customer_id, amount FROM orders WHERE order_id = 10 DISPATCH TO 'compute-1'", options)));
+    control::DdsMessage response{};
+    ASSERT_TRUE(stream->Read(&response));
+    ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
+    auto schema = decode_schema(response.analyzed().metadata().arrow_schema());
+    EXPECT_TRUE(schema->field(0)->type()->Equals(arrow::int32()));
+    EXPECT_TRUE(schema->field(1)->type()->Equals(arrow::int64()));
+    ASSERT_TRUE(stream->Write(execute(ticket())));
+    ASSERT_TRUE(stream->Read(&response));
+    ASSERT_TRUE(response.has_complete()) << response.DebugString();
+    ASSERT_TRUE(stream->WritesDone());
+    EXPECT_TRUE(stream->Finish().ok());
+
+    auto batches = decode(scratchpad().bytes());
+    ASSERT_EQ(batches.size(), 1);
+    ASSERT_EQ(batches[0]->num_rows(), 1);
+    EXPECT_EQ(std::static_pointer_cast<arrow::Int32Array>(batches[0]->column(0))->Value(0), 1);
+    EXPECT_EQ(std::static_pointer_cast<arrow::Int64Array>(batches[0]->column(1))->Value(0), 150);
+}
+
+TEST_F(dds_grpc_service_test, handles_unrepresentable_values) {
+    execute_statement("INSERT INTO orders VALUES (10000000000, 50, 1)");
+    for (auto handling : {conversion::ERROR, conversion::NULL_VALUE}) {
+        conversion options{};
+        auto* mapping = options.add_type_mappings();
+        mapping->set_sql_type(conversion::INT8);
+        mapping->set_arrow_type(conversion::INT32);
+        options.set_unrepresentable(handling);
+
+        ::grpc::ClientContext context{};
+        auto stream = open(context);
+        ASSERT_TRUE(stream->Write(analyze(
+            "SELECT customer_id FROM orders WHERE order_id = 50 DISPATCH TO 'compute-1'", options)));
+        control::DdsMessage response{};
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
+        ASSERT_TRUE(stream->Write(execute(ticket())));
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_TRUE(stream->Finish().ok());
+        if (handling == conversion::ERROR) {
+            ASSERT_TRUE(response.has_error()) << response.DebugString();
+            EXPECT_EQ(response.error().code(), control::EXECUTION_FAILED);
+            continue;
+        }
+        ASSERT_TRUE(response.has_complete()) << response.DebugString();
+        auto batches = decode(scratchpad().bytes());
+        ASSERT_EQ(batches.size(), 1);
+        ASSERT_EQ(batches[0]->num_rows(), 1);
+        EXPECT_TRUE(batches[0]->column(0)->IsNull(0));
+    }
+}
+
+TEST_F(dds_grpc_service_test, rejects_invalid_type_conversion) {
+    conversion unsupported{};
+    auto* mapping = unsupported.add_type_mappings();
+    mapping->set_sql_type(conversion::INT8);
+    mapping->set_arrow_type(conversion::UTF8);
+    conversion unknown_column{};
+    auto* column = unknown_column.add_column_mappings();
+    column->set_column("missing");
+    column->set_arrow_type(conversion::INT64);
+
+    for (auto const& options : {unsupported, unknown_column}) {
+        ::grpc::ClientContext context{};
+        auto stream = open(context);
+        ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'", options)));
+        control::DdsMessage response{};
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_error()) << response.DebugString();
+        EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED);
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_TRUE(stream->Finish().ok());
+    }
 }
 
 }  // namespace

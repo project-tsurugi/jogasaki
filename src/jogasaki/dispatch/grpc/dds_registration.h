@@ -29,14 +29,13 @@ class dds_grpc_service;
 
 /**
  * @brief registration of the data dispatch service to the Tateyama gRPC server (EXPERIMENTAL)
- * @details The service is enabled by the following properties of the sql section:
- * - dev_data_dispatch_enabled: true to publish the data dispatch service on the gRPC server
- * - dev_data_dispatch_dds_id: the data dispatch service ID used in the transfer tickets
- * - dev_data_dispatch_dummy_compiler: true to use the dummy DISPATCH compiler for internal verification
+ * @details The service is enabled by the following properties of the data_dispatch section, which
+ * tateyama-bootstrap declares:
+ * - enabled: true to publish the data dispatch service on the gRPC server
+ * - dds_id: the data dispatch service ID used in the transfer tickets
+ * - dev_dummy_compiler: true to use the dummy DISPATCH compiler for internal verification
  *
- * These are temporary properties in the existing sql section, because the default configuration of
- * tateyama-bootstrap has no section for the data dispatch service yet. The server logs them as unknown
- * properties. They should move to a dedicated section when the configuration is designed in L3.
+ * Clients are authenticated with the authentication section in the same way as the endpoints.
  */
 class dds_registration {
 public:

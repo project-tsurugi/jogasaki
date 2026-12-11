@@ -40,7 +40,10 @@ message Open {
 
 message Accepted {}
 
-message Analyze { string sql = 1; }
+message Analyze {
+  string sql = 1;
+  tsurugi.dispatch.experimental.v1.TypeConversionOptions type_conversion_options = 2;
+}
 
 message Analyzed {
   tsurugi.dispatch.experimental.v1.Metadata metadata = 1;

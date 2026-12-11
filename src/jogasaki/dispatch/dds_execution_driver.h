@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "dds_execution_state.h"
+#include "dds_options.h"
 
 namespace jogasaki::dispatch {
 
@@ -30,6 +31,7 @@ namespace jogasaki::dispatch {
  */
 struct dds_analysis_request {
     std::string sql{};
+    dds_type_conversion type_conversion{};
 };
 
 /**
@@ -57,7 +59,7 @@ struct dds_distribution_metadata {
  */
 struct dds_execution_request {
     std::string transfer_ticket{};
-    std::string transaction_options{};
+    dds_transaction_options transaction_options{};
 };
 
 /**
@@ -137,9 +139,9 @@ public:
 
     /**
      * @brief begins the read transaction used by dispatch execution
-     * @param transaction_options opaque transaction options supplied by the scheduler
+     * @param transaction_options transaction options supplied by the scheduler
      */
-    virtual void begin_transaction(std::string_view transaction_options) noexcept = 0;
+    virtual void begin_transaction(dds_transaction_options const& transaction_options) noexcept = 0;
 
     /**
      * @brief opens the scratchpad transfer for the transaction

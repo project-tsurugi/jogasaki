@@ -85,6 +85,7 @@ private:
 
     std::unique_ptr<api::executable_statement> statement_{};
     std::shared_ptr<arrow::Schema> schema_{};
+    dds_unrepresentable unrepresentable_{dds_unrepresentable::error};
     api::transaction_handle transaction_{};
     std::shared_ptr<dds_transfer> transfer_{};
     std::shared_ptr<dds_arrow_channel> channel_{};
@@ -159,7 +160,7 @@ void jogasaki_dds_runtime::analyze(dds_analysis_request const& request) noexcept
             throw std::runtime_error(diagnostic(result, "DDS SQL resolve requires query output"));
         }
 
-        auto schema = create_dds_arrow_schema(*statement->meta());
+        auto schema = create_dds_arrow_schema(*statement->meta(), request.type_conversion);
         auto const field_count = statement->meta()->field_count();
         for (auto column : compiled.distribution.partition_columns) {
             if (column >= field_count) {
@@ -175,6 +176,7 @@ void jogasaki_dds_runtime::analyze(dds_analysis_request const& request) noexcept
         compiled.distribution.serialized_schema = serialize_dds_arrow_schema(*schema);
         impl_->statement_ = std::move(statement);
         impl_->schema_ = std::move(schema);
+        impl_->unrepresentable_ = request.type_conversion.unrepresentable;
         if (impl_->listener_ != nullptr) {
             impl_->listener_->analysis_succeeded(std::move(compiled.distribution));
         }
@@ -193,23 +195,36 @@ void jogasaki_dds_runtime::report_analysis(dds_distribution_metadata const& meta
     }
 }
 
-void jogasaki_dds_runtime::begin_transaction(std::string_view transaction_options) noexcept {
-    if (!transaction_options.empty() && transaction_options != "rtx") {
-        impl_->fail("DDS phase 1 supports only RTX");
+void jogasaki_dds_runtime::begin_transaction(dds_transaction_options const& transaction_options) noexcept {
+    auto type = transaction_options.type;
+    if (type != transaction_type_kind::occ && type != transaction_type_kind::ltx && type != transaction_type_kind::rtx) {
+        impl_->fail("DDS transaction type is invalid");
         return;
     }
     impl_->cancelled_.store(false);
     auto state = impl_;
-    impl_->database_->create_transaction_async(
-        [state](api::transaction_handle transaction, status result, std::string_view message) {
-            if (result != status::ok || !transaction) {
-                state->fail(diagnostic(result, message));
-                return;
-            }
-            state->transaction_ = transaction;
-            state->notify(dds_execution_event::transaction_started);
-        },
-        api::transaction_option{transaction_type_kind::rtx});
+    try {
+        impl_->database_->create_transaction_async(
+            [state](api::transaction_handle transaction, status result, std::string_view message) {
+                if (result != status::ok || !transaction) {
+                    state->fail(diagnostic(result, message));
+                    return;
+                }
+                state->transaction_ = transaction;
+                state->notify(dds_execution_event::transaction_started);
+            },
+            api::transaction_option{
+                type,
+                {},
+                transaction_options.label,
+                transaction_options.read_areas_inclusive,
+                transaction_options.read_areas_exclusive,
+                false,
+                transaction_options.scan_parallel,
+            });
+    } catch (std::exception const& exception) {
+        impl_->fail(exception.what());
+    }
 }
 
 void jogasaki_dds_runtime::prepare_transfer(
@@ -221,7 +236,11 @@ void jogasaki_dds_runtime::prepare_transfer(
         if (!impl_->transfer_) {
             throw std::runtime_error("DDS scratchpad transfer is unavailable");
         }
-        impl_->channel_ = std::make_shared<dds_arrow_channel>(impl_->schema_, impl_->transfer_, impl_->cancelled_);
+        impl_->channel_ = std::make_shared<dds_arrow_channel>(
+            impl_->schema_,
+            impl_->unrepresentable_,
+            impl_->transfer_,
+            impl_->cancelled_);
         impl_->notify(dds_execution_event::transfer_prepared);
     } catch (std::exception const& exception) {
         impl_->fail(exception.what());

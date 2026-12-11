@@ -278,6 +278,28 @@ TEST_F(dds_execution_driver_test, cancellation_uses_same_best_effort_cleanup) {
         runtime.calls());
 }
 
+TEST_F(dds_execution_driver_test, aborts_transaction_started_after_cancellation) {
+    mock_runtime runtime{};
+    dds_execution_driver driver{runtime};
+    prepare_execution(driver);
+
+    // the job is cancelled while the transaction is being started, and the transaction arrives afterwards
+    driver.cancel();
+    driver.notify(dds_execution_event::transaction_started);
+
+    EXPECT_EQ(
+        (std::vector{
+            runtime_call::analyze,
+            runtime_call::report_analysis,
+            runtime_call::begin_transaction,
+            runtime_call::stop,
+            runtime_call::report_cancelled,
+            runtime_call::abort,
+        }),
+        runtime.calls());
+    EXPECT_EQ(dds_execution_status::cancelled, driver.status());
+}
+
 TEST_F(dds_execution_driver_test, does_not_abort_or_wait_for_cleanup_after_commit_request) {
     mock_runtime runtime{};
     dds_execution_driver driver{runtime};

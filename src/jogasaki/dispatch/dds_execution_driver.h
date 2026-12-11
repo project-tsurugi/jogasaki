@@ -245,6 +245,8 @@ public:
      * @brief accepts a successful asynchronous phase event
      * @param event one of transaction_started, transfer_prepared, execution_succeeded,
      * final_response_succeeded, or commit_succeeded
+     * @details Events after failure or cancellation are ignored, except that a transaction started after them is
+     * aborted.
      */
     void notify(dds_execution_event event) noexcept override;
 

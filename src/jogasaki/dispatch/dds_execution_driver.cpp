@@ -58,6 +58,14 @@ bool dds_execution_driver::execute(dds_execution_request request) noexcept {
 void dds_execution_driver::notify(dds_execution_event event) noexcept {
     switch (event) {
         case dds_execution_event::transaction_started:
+            if (state_.status() == dds_execution_status::failed || state_.status() == dds_execution_status::cancelled) {
+                // The job terminated while the transaction was being started. The transaction is not shared with
+                // any session, so nobody else releases it.
+                runtime_.request_abort();
+                return;
+            }
+            apply(event);
+            return;
         case dds_execution_event::transfer_prepared:
         case dds_execution_event::execution_succeeded:
         case dds_execution_event::final_response_succeeded:

@@ -33,6 +33,7 @@
 #include <jogasaki/api/transaction_option.h>
 
 #include "dds_arrow_channel.h"
+#include "dds_request_source.h"
 
 namespace jogasaki::dispatch {
 namespace {
@@ -249,7 +250,7 @@ void jogasaki_dds_runtime::prepare_transfer(
     }
 }
 
-void jogasaki_dds_runtime::start_execution() noexcept {
+void jogasaki_dds_runtime::start_execution(dds_user const& user) noexcept {
     if (!impl_->transaction_ || !impl_->statement_ || !impl_->channel_) {
         impl_->fail("DDS execution resources are incomplete");
         return;
@@ -279,7 +280,7 @@ void jogasaki_dds_runtime::start_execution() noexcept {
                 }
                 state->notify(dds_execution_event::execution_succeeded);
             },
-            {},
+            request_info{0, create_dds_request_source(user), nullptr},
             false);
         if (!accepted) {
             throw std::runtime_error("DDS SQL execution was not accepted");

@@ -75,7 +75,7 @@ public:
     void prepare_transfer(
         std::string_view transfer_ticket,
         dds_distribution_metadata const& metadata) noexcept override;
-    void start_execution() noexcept override;
+    void start_execution(dds_user const& user) noexcept override;
     void finish_transfer() noexcept override;
     void request_commit() noexcept override;
     void stop() noexcept override;

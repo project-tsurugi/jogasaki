@@ -34,7 +34,16 @@ message Ticket {
 }
 
 // Tsurugi connection options. Intentionally empty: non-default options must not be accepted silently.
-message ConnectionOptions {}
+// Tsurugi connection options of the job (L2: user authentication). All fields are optional.
+// The credential has the same field numbers and meaning as tateyama.proto.endpoint.request.Credential.
+message ConnectionOptions {
+  oneof credential {
+    // the encrypted and base64 encoded user name and password
+    string encrypted_credential = 1;
+    // the token issued by the authentication manager
+    string remember_me_credential = 2;
+  }
+}
 
 // Transaction options of the dispatched query (L2: transaction type). All fields are optional.
 message TransactionOptions {

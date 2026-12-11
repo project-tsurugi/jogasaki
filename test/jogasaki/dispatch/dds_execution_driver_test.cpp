@@ -66,7 +66,7 @@ public:
         calls_.emplace_back(runtime_call::prepare_transfer);
     }
 
-    void start_execution() noexcept override {
+    void start_execution(dds_user const&) noexcept override {
         calls_.emplace_back(runtime_call::start_execution);
     }
 

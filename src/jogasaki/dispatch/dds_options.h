@@ -21,10 +21,36 @@
 #include <utility>
 #include <vector>
 
+#include <tateyama/api/server/session_info.h>
+
 #include <jogasaki/api/field_type_kind.h>
 #include <jogasaki/transaction_type_kind.h>
 
 namespace jogasaki::dispatch {
+
+/**
+ * @brief the kind of the credential in the connection options
+ * @details the same as the credential in the Tateyama endpoint handshake
+ */
+enum class dds_credential_kind {
+    /// @brief no credential
+    none,
+    /// @brief the encrypted and base64 encoded user name and password
+    encrypted,
+    /// @brief the token issued by the authentication manager
+    remember_me,
+};
+
+/**
+ * @brief the authenticated user of a DDS job (L2: Tsurugi connection option)
+ */
+struct dds_user {
+    /// @brief the user name, or empty if authentication is disabled
+    std::optional<std::string> name{};
+
+    /// @brief the user type; table access is authorized only for standard users
+    tateyama::api::server::user_type type{tateyama::api::server::user_type::administrator};
+};
 
 /**
  * @brief transaction options of the dispatched query (EXPERIMENTAL)

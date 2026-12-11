@@ -112,7 +112,7 @@ void dds_execution_driver::perform(dds_execution_action action) noexcept {
         case dds_execution_action::start_execution:
             transfer_opened_ = true;
             execution_started_ = true;
-            runtime_.start_execution();
+            runtime_.start_execution(execution_request_->user);
             return;
         case dds_execution_action::finish_transfer:
             execution_started_ = false;

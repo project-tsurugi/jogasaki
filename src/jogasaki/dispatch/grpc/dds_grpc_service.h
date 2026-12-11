@@ -18,6 +18,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -47,6 +48,20 @@ using dds_transfer_opener = std::function<std::unique_ptr<dds_transfer>(
 using dds_database_provider = std::function<std::shared_ptr<api::database>()>;
 
 /**
+ * @brief authenticates the client of a control stream with its credential in the connection options
+ * @return the authenticated user, or std::nullopt if the credential is missing or invalid
+ * @throws std::runtime_error if authentication failed by an error
+ */
+using dds_authenticator = std::function<std::optional<dds_user>(
+    dds_credential_kind,
+    std::string_view)>;
+
+/**
+ * @brief accepts every client as an administrator, as the endpoints do if authentication is disabled
+ */
+std::optional<dds_user> dds_without_authentication(dds_credential_kind, std::string_view);
+
+/**
  * @brief gRPC adapter of the data dispatch service (EXPERIMENTAL)
  * @details Each control stream handles one job. Messages are validated here, and the job is executed by
  * dds_execution_driver and jogasaki_dds_runtime on a dedicated thread per job. Heartbeats are answered
@@ -62,13 +77,15 @@ public:
      * @param analyzer the DISPATCH compiler boundary
      * @param transfer the scratchpad transfer boundary
      * @param close_timeout how long to wait for the peer to close its sending side after the terminal response
+     * @param authenticator authenticates the client when the control stream is opened
      */
     dds_grpc_service(
         std::string dds_id,
         dds_database_provider database,
         dds_distribution_analyzer analyzer,
         dds_transfer_opener transfer = open_dds_grpc_transfer,
-        std::chrono::milliseconds close_timeout = default_close_timeout);
+        std::chrono::milliseconds close_timeout = default_close_timeout,
+        dds_authenticator authenticator = dds_without_authentication);
 
     /**
      * @brief the default of close_timeout
@@ -90,6 +107,7 @@ public:
         dds_distribution_analyzer analyzer{};
         dds_transfer_opener transfer{};
         std::chrono::milliseconds close_timeout{};
+        dds_authenticator authenticator{};
     };
 
 private:

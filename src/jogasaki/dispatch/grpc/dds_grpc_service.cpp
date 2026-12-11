@@ -26,6 +26,7 @@
 #include <exception>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -100,7 +101,7 @@ public:
     void report_analysis(dds_distribution_metadata const& metadata) noexcept override;
     void begin_transaction(dds_transaction_options const& transaction_options) noexcept override;
     void prepare_transfer(std::string_view transfer_ticket, dds_distribution_metadata const& metadata) noexcept override;
-    void start_execution() noexcept override;
+    void start_execution(dds_user const& user) noexcept override;
     void finish_transfer() noexcept override;
     void request_commit() noexcept override;
     void stop() noexcept override;
@@ -388,9 +389,9 @@ void tracking_runtime::prepare_transfer(
     runtime_->prepare_transfer(transfer_ticket, metadata);
 }
 
-void tracking_runtime::start_execution() noexcept {
+void tracking_runtime::start_execution(dds_user const& user) noexcept {
     owner_.begin_async();
-    runtime_->start_execution();
+    runtime_->start_execution(user);
 }
 
 void tracking_runtime::finish_transfer() noexcept {
@@ -522,6 +523,14 @@ shared::Metadata to_wire(dds_distribution_metadata const& metadata) {
  * the responses, a reader thread reads the requests, and the job thread runs the job. After the terminal response
  * is written, the stream ends when the peer closes its sending side, or when close_timeout elapses.
  */
+/**
+ * @brief the result of authenticating the client of a control stream
+ */
+struct authentication {
+    std::optional<dds_user> user{};
+    std::string error{"Open is required first"};
+};
+
 class session final : public job_observer {
 public:
     using stream_type = ::grpc::ServerReaderWriter<control::DdsMessage, control::SchedulerMessage>;
@@ -609,20 +618,54 @@ private:
     phase phase_{phase::opening};
     std::string job_id_{};
     std::string destination_{};
+    authentication authentication_{};
+    dds_user user_{};
     bool explicit_cancel_{};
     bool closed_{};        // the terminal response is queued
     bool read_done_{};     // the peer closed its sending side
     bool disconnected_{};  // the stream failed or was abandoned
     bool done_{};          // serve() returned; context_ and stream_ are no longer valid
 
+    authentication authenticate(control::Open const& open) const {
+        using credential_kind = dds_credential_kind;
+        auto const& options = open.connection_options();
+        auto kind = credential_kind::none;
+        std::string_view credential{};
+        switch (options.credential_case()) {
+            case shared::ConnectionOptions::kEncryptedCredential:
+                kind = credential_kind::encrypted;
+                credential = options.encrypted_credential();
+                break;
+            case shared::ConnectionOptions::kRememberMeCredential:
+                kind = credential_kind::remember_me;
+                credential = options.remember_me_credential();
+                break;
+            case shared::ConnectionOptions::CREDENTIAL_NOT_SET:
+                break;
+        }
+        try {
+            if (auto user = config_->authenticator(kind, credential); user) {
+                return {std::move(user), {}};
+            }
+            return {std::nullopt, kind == credential_kind::none ? "credential is required" : "credential is incorrect"};
+        } catch (std::exception const& e) {
+            return {std::nullopt, std::string{"authentication failed: "} + e.what()};
+        }
+    }
+
     void read() {
         control::SchedulerMessage message{};
+        bool first = true;
         while (stream_->Read(&message)) {
+            // authentication may take time (e.g. a request to the authentication server), so do it without the lock
+            auto authenticated = first && message.has_open() ? authenticate(message.open()) : authentication{};
+            first = false;
             std::lock_guard lock{mutex_};
             if (closed_ || disconnected_) {
                 // wait for the peer to close its sending side
                 continue;
             }
+            authentication_ = std::move(authenticated);
             handle_locked(message);
         }
         std::lock_guard lock{mutex_};
@@ -712,10 +755,11 @@ private:
             error_locked(control::INVALID_REQUEST, "Open is required first");
             return;
         }
-        if (open.has_connection_options()) {
-            error_locked(control::INVALID_REQUEST, "Tsurugi connection options are not supported yet");
+        if (!authentication_.user) {
+            error_locked(control::AUTHENTICATION_FAILED, authentication_.error);
             return;
         }
+        user_ = std::move(*authentication_.user);
         job_id_ = open.job_id();
         phase_ = phase::opened;
         control::DdsMessage out{};
@@ -759,6 +803,7 @@ private:
         }
         phase_ = phase::executing;
         execution.transfer_ticket = ticket.SerializeAsString();
+        execution.user = user_;
         job_->execute(std::move(execution));
     }
 
@@ -815,9 +860,10 @@ dds_grpc_service::dds_grpc_service(
     dds_database_provider database,
     dds_distribution_analyzer analyzer,
     dds_transfer_opener transfer,
-    std::chrono::milliseconds close_timeout) {
-    if (dds_id.empty() || !database || !analyzer || !transfer || close_timeout.count() < 0) {
-        throw std::invalid_argument("data dispatch service requires an ID, database, analyzer, and transfer");
+    std::chrono::milliseconds close_timeout,
+    dds_authenticator authenticator) {
+    if (dds_id.empty() || !database || !analyzer || !transfer || close_timeout.count() < 0 || !authenticator) {
+        throw std::invalid_argument("data dispatch service requires an ID, database, analyzer, transfer, and authenticator");
     }
     configuration_ = std::make_shared<configuration const>(configuration{
         std::move(dds_id),
@@ -825,7 +871,12 @@ dds_grpc_service::dds_grpc_service(
         std::move(analyzer),
         std::move(transfer),
         close_timeout,
+        std::move(authenticator),
     });
+}
+
+std::optional<dds_user> dds_without_authentication(dds_credential_kind, std::string_view) {
+    return dds_user{};
 }
 
 ::grpc::Status dds_grpc_service::Run(

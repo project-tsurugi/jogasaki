@@ -19,11 +19,18 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <glog/logging.h>
 
 #include <tateyama/api/configuration.h>
+// The credential verifier is a new Tateyama API. Without it (an older Tateyama), the service accepts clients only
+// if authentication is disabled.
+#if __has_include(<tateyama/authentication/credential_verifier.h>)
+#include <tateyama/authentication/credential_verifier.h>
+#define JOGASAKI_DDS_CREDENTIAL_VERIFIER 1
+#endif
 #include <tateyama/framework/repository.h>
 #include <tateyama/grpc/server_resource.h>
 
@@ -35,28 +42,65 @@
 
 namespace jogasaki::dispatch::grpc_adapter {
 
+namespace {
+
+#ifdef JOGASAKI_DDS_CREDENTIAL_VERIFIER
+dds_authenticator create_authenticator(tateyama::framework::environment& env) {
+    using tateyama::authentication::credential_kind;
+    auto verifier = std::make_shared<tateyama::authentication::credential_verifier>(env);
+    return [verifier](dds_credential_kind kind, std::string_view credential) -> std::optional<dds_user> {
+        auto converted = credential_kind::none;
+        switch (kind) {
+            case dds_credential_kind::none: break;
+            case dds_credential_kind::encrypted: converted = credential_kind::encrypted; break;
+            case dds_credential_kind::remember_me: converted = credential_kind::remember_me; break;
+        }
+        auto user = verifier->verify(converted, credential);
+        if (!user) {
+            return std::nullopt;
+        }
+        return dds_user{std::move(user->name), user->type};
+    };
+}
+#else
+dds_authenticator create_authenticator(tateyama::framework::environment& env) {
+    auto* section = env.configuration()->get_section("authentication");
+    if (section == nullptr || !section->get<bool>("enabled").value_or(false)) {
+        return dds_without_authentication;
+    }
+    LOG_LP(ERROR) << "data dispatch service rejects every client: "
+                     "this Tateyama cannot verify credentials outside of the endpoints";
+    return [](dds_credential_kind, std::string_view) -> std::optional<dds_user> {
+        throw std::runtime_error("credential verification is not available");
+    };
+}
+#endif
+
+}  // namespace
+
 dds_registration::~dds_registration() = default;
 
 std::shared_ptr<dds_registration> dds_registration::setup(
     tateyama::framework::environment& env,
     std::shared_ptr<dds_registration> registration) {
-    auto* section = env.configuration()->get_section("sql");
-    if (section == nullptr || !section->get<bool>("dev_data_dispatch_enabled").value_or(false)) {
+    auto* section = env.configuration()->get_section("data_dispatch");
+    if (section == nullptr || !section->get<bool>("enabled").value_or(false)) {
         return {};
     }
     if (registration) {
         // the service was already registered by the previous setup
         return registration;
     }
-    auto id = section->get<std::string>("dev_data_dispatch_dds_id").value_or("");
+    auto id = section->get<std::string>("dds_id").value_or("");
     if (id.empty()) {
-        throw std::invalid_argument("sql.dev_data_dispatch_dds_id is required for the data dispatch service");
+        throw std::invalid_argument("data_dispatch.dds_id is required for the data dispatch service");
     }
     auto server = env.resource_repository().find<tateyama::grpc::grpc_server_resource>();
     if (!server || !server->enabled()) {
         throw std::invalid_argument("the data dispatch service requires grpc_server.enabled=true");
     }
-    auto dummy = section->get<bool>("dev_data_dispatch_dummy_compiler").value_or(false);
+    auto dummy = section->get<bool>("dev_dummy_compiler").value_or(false);
+    auto authenticator = create_authenticator(env);
 
     auto result = std::make_shared<dds_registration>();
     auto slot = result->database_;
@@ -70,7 +114,13 @@ std::shared_ptr<dds_registration> dds_registration::setup(
             throw std::runtime_error("DISPATCH compiler is not integrated");
         };
     }
-    result->service_ = std::make_unique<dds_grpc_service>(std::move(id), std::move(provider), std::move(analyzer));
+    result->service_ = std::make_unique<dds_grpc_service>(
+        std::move(id),
+        std::move(provider),
+        std::move(analyzer),
+        open_dds_grpc_transfer,
+        dds_grpc_service::default_close_timeout,
+        std::move(authenticator));
     server->add_service(result->service_.get());
     LOG_LP(INFO) << "data dispatch service is registered to the gRPC server";
     return result;

@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+// Data transfer from the data dispatch service to the scratchpad (client streaming).
+// EXPERIMENTAL: the scratchpad wire contract is owned by the scratchpad and is not yet agreed in L3.
+package tsurugi.dispatch.experimental.v1;
+
+import "jogasaki/proto/dispatch/common.proto";
+
+service ScratchpadTransfer {
+  // The first frame carries the ticket, and the following frames carry parts of one Arrow IPC stream.
+  rpc Send(stream TransferFrame) returns (TransferResult);
+}
+
+message TransferFrame {
+  oneof body {
+    Ticket ticket = 1;
+    bytes arrow_ipc = 2;
+  }
+}
+
+message TransferResult {
+  bool accepted = 1;
+  string message = 2;
+}

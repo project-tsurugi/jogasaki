@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+// Shared types of the distributed shuffle (data dispatch) 1:1 configuration.
+// EXPERIMENTAL: these types are used for internal verification and are not yet agreed in L3.
+package tsurugi.dispatch.experimental.v1;
+
+// Data distribution metadata reported by the data dispatch service after SQL analysis.
+message Metadata {
+  // Arrow IPC serialized schema of the dispatched records.
+  bytes arrow_schema = 1;
+  // Partition key columns (indices of the output columns).
+  repeated uint32 partition_columns = 2;
+  message SortKey {
+    uint32 column = 1;
+    enum Direction { UNSPECIFIED = 0; ASC = 1; DESC = 2; }
+    enum NullOrder { NULL_UNSPECIFIED = 0; FIRST = 1; LAST = 2; }
+    Direction direction = 2;
+    NullOrder null_order = 3;
+  }
+  // Sort key columns inside each partition.
+  repeated SortKey sort_keys = 3;
+  // Whether the sender already sorted the records. The data dispatch service never sorts.
+  bool sorted = 4;
+  enum Mode { MODE_UNSPECIFIED = 0; UNICAST = 1; SHUFFLE = 2; }
+  Mode mode = 5;
+}
+
+// Data transfer ticket issued by the job scheduler. The scratchpad identifies the transfer session by this ticket.
+message Ticket {
+  string job_id = 1;
+  string source_dds_id = 2;
+  string destination_symbol = 3;
+  string scratchpad_endpoint = 4;
+}
+
+// Tsurugi connection options. Intentionally empty: non-default options must not be accepted silently.
+message ConnectionOptions {}
+
+// Transaction options. Intentionally empty: phase 1 always uses RTX.
+message TransactionOptions {}

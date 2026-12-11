@@ -40,6 +40,37 @@ set(GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS ${DistributedQueryProtobufSources})
 
 set(GENERATED_KVSSERVICE_PROTO_SRCS ${KvsserviceProtobufSources})
 
+# Data dispatch (distributed shuffle) protocol. It contains gRPC services, so it is generated only with gRPC.
+set(DispatchProtoFiles
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/dispatch/common.proto
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/dispatch/control.proto
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/dispatch/transfer.proto
+)
+set(DispatchProtobufGenerated)
+set(GENERATED_DISPATCH_PROTO_SRCS)
+if(ENABLE_GRPC)
+    find_program(DISPATCH_GRPC_CPP_PLUGIN grpc_cpp_plugin REQUIRED)
+    protobuf_generate(
+            LANGUAGE cpp
+            OUT_VAR DispatchProtobufMessages
+            PROTOS ${DispatchProtoFiles}
+            IMPORT_DIRS ${CMAKE_SOURCE_DIR}/src
+            PROTOC_OUT_DIR ${CMAKE_BINARY_DIR}/src
+    )
+    protobuf_generate(
+            LANGUAGE grpc
+            OUT_VAR DispatchProtobufServices
+            PROTOS ${DispatchProtoFiles}
+            IMPORT_DIRS ${CMAKE_SOURCE_DIR}/src
+            PROTOC_OUT_DIR ${CMAKE_BINARY_DIR}/src
+            GENERATE_EXTENSIONS .grpc.pb.h .grpc.pb.cc
+            PLUGIN "protoc-gen-grpc=${DISPATCH_GRPC_CPP_PLUGIN}"
+    )
+    set(DispatchProtobufGenerated ${DispatchProtobufMessages} ${DispatchProtobufServices})
+    set(GENERATED_DISPATCH_PROTO_SRCS ${DispatchProtobufGenerated})
+    list(FILTER GENERATED_DISPATCH_PROTO_SRCS INCLUDE REGEX "\\.cc$")
+endif()
+
 add_custom_target(build_protos
         DEPENDS
         ${SqlProtobufSources}
@@ -50,6 +81,7 @@ add_custom_target(build_protos
         ${DistributedQueryProtobufSources}
         ${KvsserviceProtoFiles}
         ${KvsserviceProtobufSources}
+        ${DispatchProtobufGenerated}
         )
 
 install(DIRECTORY
@@ -125,6 +157,7 @@ file(GLOB SOURCES
 
 file(GLOB GRPC_ENABLED_SOURCES
         "jogasaki/distributed_query/*.cpp"
+        "jogasaki/dispatch/grpc/*.cpp"
         "jogasaki/udf/*.cpp"
         "jogasaki/udf/bridge/*.cpp"
         "jogasaki/udf/data/*.cpp"
@@ -182,6 +215,7 @@ set_source_files_properties(
         ${GENERATED_METADATA_PROTO_SRCS}
         ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
+        ${GENERATED_DISPATCH_PROTO_SRCS}
         PROPERTIES
         GENERATED TRUE
         COMPILE_FLAGS "-Wno-unused-parameter -Wno-array-bounds"
@@ -192,6 +226,7 @@ add_library(${ENGINE}
         ${GENERATED_METADATA_PROTO_SRCS}
         ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
+        ${GENERATED_DISPATCH_PROTO_SRCS}
 )
 
 add_dependencies(${ENGINE}

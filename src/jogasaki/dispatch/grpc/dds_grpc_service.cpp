@@ -15,6 +15,7 @@
  */
 #include "dds_grpc_service.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <condition_variable>
@@ -422,12 +423,9 @@ void tracking_runtime::report(dds_execution_result result, std::string_view diag
 }
 
 bool is_blank(std::string_view text) noexcept {
-    for (char c : text) {
-        if (std::isspace(static_cast<unsigned char>(c)) == 0) {
-            return false;
-        }
-    }
-    return true;
+    return std::all_of(text.begin(), text.end(), [](char c) {
+        return std::isspace(static_cast<unsigned char>(c)) != 0;
+    });
 }
 
 shared::Metadata to_wire(dds_distribution_metadata const& metadata) {

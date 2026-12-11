@@ -626,7 +626,7 @@ private:
     bool disconnected_{};  // the stream failed or was abandoned
     bool done_{};          // serve() returned; context_ and stream_ are no longer valid
 
-    authentication authenticate(control::Open const& open) const {
+    [[nodiscard]] authentication authenticate(control::Open const& open) const {
         using credential_kind = dds_credential_kind;
         auto const& options = open.connection_options();
         auto kind = credential_kind::none;

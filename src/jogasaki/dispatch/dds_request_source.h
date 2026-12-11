@@ -15,9 +15,11 @@
  */
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include <tateyama/api/server/request.h>
+#include <tateyama/api/server/response.h>
 
 #include "dds_user.h"
 
@@ -31,5 +33,15 @@ namespace jogasaki::dispatch {
  * @return the request source
  */
 std::shared_ptr<tateyama::api::server::request> create_dds_request_source(dds_user const& user);
+
+/**
+ * @brief creates the response source of a DDS job's SQL execution
+ * @details The executor checks the cancellation of the request through the response source, as it does for SQL
+ *     requests through the endpoints. The DDS job reports its results by itself, so the response source sends nothing.
+ * @param cancelled the cancellation flag of the job, which the response source keeps alive
+ * @return the response source
+ */
+std::shared_ptr<tateyama::api::server::response> create_dds_response_source(
+    std::shared_ptr<std::atomic_bool const> cancelled);
 
 }  // namespace jogasaki::dispatch

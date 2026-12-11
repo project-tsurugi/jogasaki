@@ -23,6 +23,7 @@
 
 #include "dds_execution_state.h"
 #include "dds_options.h"
+#include "dds_user.h"
 
 namespace jogasaki::dispatch {
 

@@ -19,7 +19,7 @@
 
 #include <tateyama/api/server/request.h>
 
-#include "dds_options.h"
+#include "dds_user.h"
 
 namespace jogasaki::dispatch {
 

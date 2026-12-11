@@ -318,9 +318,7 @@ if(ENABLE_GRPC)
             PRIVATE data-relay-grpc
             PRIVATE ${GRPC_LIBRARIES}
     )
-    # gRPC 1.30 (Ubuntu 22.04) exposes the callback API under grpc::experimental unless this is defined;
-    # newer gRPC ignores it
-    target_compile_definitions(${ENGINE} PRIVATE JOGASAKI_ENABLE_GRPC GRPC_CALLBACK_API_NONEXPERIMENTAL)
+    target_compile_definitions(${ENGINE} PRIVATE JOGASAKI_ENABLE_GRPC)
 endif()
 
 if(LIKWID_ENABLE)
@@ -383,7 +381,7 @@ target_link_libraries(jogasaki-impl
 
 if(ENABLE_GRPC)
     target_link_libraries(jogasaki-impl INTERFACE data-relay-grpc gRPC::grpc++)
-    target_compile_definitions(jogasaki-impl INTERFACE JOGASAKI_ENABLE_GRPC GRPC_CALLBACK_API_NONEXPERIMENTAL)
+    target_compile_definitions(jogasaki-impl INTERFACE JOGASAKI_ENABLE_GRPC)
 endif()
 
 if(MC_QUEUE)

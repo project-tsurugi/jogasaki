@@ -44,9 +44,20 @@
 #include <jogasaki/status.h>
 #include <jogasaki/utils/convert_offset_string.h>
 
+#ifdef JOGASAKI_ENABLE_GRPC
+#include <jogasaki/dispatch/grpc/dds_registration.h>
+#endif
+
 namespace jogasaki::api::resource {
 
 namespace framework = tateyama::framework;
+
+class data_dispatch_holder {
+public:
+#ifdef JOGASAKI_ENABLE_GRPC
+    std::shared_ptr<jogasaki::dispatch::grpc_adapter::dds_registration> registration{};  //NOLINT(misc-non-private-member-variables-in-classes)
+#endif
+};
 
 bridge::bridge() = default;
 
@@ -62,7 +73,22 @@ bool bridge::setup(framework::environment& env) {
         return true;
     }
     cfg_ = convert_config(*env.configuration());
-    return cfg_ != nullptr;
+    if (! cfg_) {
+        return false;
+    }
+#ifdef JOGASAKI_ENABLE_GRPC
+    try {
+        if (! data_dispatch_) {
+            data_dispatch_ = std::make_shared<data_dispatch_holder>();
+        }
+        data_dispatch_->registration =
+            jogasaki::dispatch::grpc_adapter::dds_registration::setup(env, data_dispatch_->registration);
+    } catch (std::exception const& e) {
+        LOG_LP(ERROR) << "failed to set up the data dispatch service: " << e.what();
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool bridge::start(framework::environment& env) {
@@ -86,10 +112,20 @@ bool bridge::start(framework::environment& env) {
 
     auto ret = db_->start() == status::ok;
     started_ = ret;
+#ifdef JOGASAKI_ENABLE_GRPC
+    if (ret && data_dispatch_ && data_dispatch_->registration) {
+        data_dispatch_->registration->database(db_);
+    }
+#endif
     return ret;
 }
 
 bool bridge::shutdown(framework::environment&) {
+#ifdef JOGASAKI_ENABLE_GRPC
+    if (data_dispatch_ && data_dispatch_->registration) {
+        data_dispatch_->registration->database(nullptr);
+    }
+#endif
     if(started_) {
         if(db_->stop() == status::ok) {
             started_ = false;

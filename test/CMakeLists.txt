@@ -111,6 +111,7 @@ file(GLOB SRCS
 
 if(NOT ENABLE_GRPC)
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/distributed_query/")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/dispatch/dds_grpc_")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/udf")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/function_registry_lifecycle_test\.cpp$")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/relay/")
@@ -188,9 +189,11 @@ foreach(file ${SRCS})
     endif()
 endforeach()
 
-if(TARGET dds_jogasaki_runtime_test)
-    target_link_libraries(dds_jogasaki_runtime_test PRIVATE Arrow::arrow_shared arrow_cxx_std)
-endif()
+foreach(arrow_test dds_jogasaki_runtime_test dds_grpc_service_test)
+    if(TARGET ${arrow_test})
+        target_link_libraries(${arrow_test} PRIVATE Arrow::arrow_shared arrow_cxx_std)
+    endif()
+endforeach()
 
 if(ENABLE_GRPC)
 # A real shared library exercises dlopen/dlclose ownership without an RPC server.

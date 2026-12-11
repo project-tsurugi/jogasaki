@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+// Control protocol between the job scheduler and the data dispatch service.
+// EXPERIMENTAL: used for internal verification and not yet agreed in L3.
+package tsurugi.dispatch.control.v1;
+
+import "jogasaki/proto/dispatch/common.proto";
+
+service DataDispatchService {
+  // One bidirectional stream per job.
+  rpc Run(stream SchedulerMessage) returns (stream DdsMessage);
+}
+
+message SchedulerMessage {
+  oneof body {
+    Open open = 1;
+    Analyze analyze = 2;
+    Execute execute = 3;
+    Cancel cancel = 4;
+    Heartbeat heartbeat = 5;
+  }
+}
+
+message DdsMessage {
+  oneof body {
+    Accepted accepted = 1;
+    Analyzed analyzed = 2;
+    Complete complete = 3;
+    Cancelled cancelled = 4;
+    Error error = 5;
+    HeartbeatAck heartbeat_ack = 6;
+  }
+}
+
+message Open {
+  string scheduler_id = 1;
+  string job_id = 2;
+  tsurugi.dispatch.experimental.v1.ConnectionOptions connection_options = 3;
+}
+
+message Accepted {}
+
+message Analyze { string sql = 1; }
+
+message Analyzed {
+  tsurugi.dispatch.experimental.v1.Metadata metadata = 1;
+  repeated string destination_symbols = 2;
+}
+
+message Execute {
+  tsurugi.dispatch.experimental.v1.Ticket ticket = 1;
+  tsurugi.dispatch.experimental.v1.TransactionOptions transaction_options = 2;
+}
+
+message Complete {}
+
+message Cancel {}
+
+message Cancelled {}
+
+message Heartbeat { uint64 sequence = 1; }
+
+message HeartbeatAck { uint64 sequence = 1; }
+
+message Error {
+  DdsErrorCode code = 1;
+  string message = 2;
+}
+
+enum DdsErrorCode {
+  DDS_ERROR_UNSPECIFIED = 0;
+  INVALID_REQUEST = 1;
+  SQL_ANALYSIS_FAILED = 2;
+  EXECUTION_FAILED = 3;
+  INTERNAL_ERROR = 4;
+}

@@ -60,6 +60,7 @@ struct dds_distribution_metadata {
 struct dds_execution_request {
     std::string transfer_ticket{};
     dds_transaction_options transaction_options{};
+    dds_user user{};
 };
 
 /**
@@ -154,8 +155,9 @@ public:
 
     /**
      * @brief starts SQL execution and routes its emitted rows to the prepared transfer
+     * @param user the user whose table access is authorized
      */
-    virtual void start_execution() noexcept = 0;
+    virtual void start_execution(dds_user const& user) noexcept = 0;
 
     /**
      * @brief completes the data stream and waits asynchronously for the scratchpad final response

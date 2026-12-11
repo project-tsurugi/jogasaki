@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -120,7 +122,10 @@ public:
             provider,
             create_dds_dummy_analyzer(provider),
             open_dds_grpc_transfer,
-            close_timeout);
+            close_timeout,
+            [this](dds_credential_kind kind, std::string_view credential) {
+                return authenticate(kind, credential);
+            });
         ::grpc::ServerBuilder builder{};
         builder.AddListeningPort("127.0.0.1:0", ::grpc::InsecureServerCredentials(), &port_);
         builder.RegisterService(service_.get());
@@ -165,6 +170,41 @@ public:
         result.set_scratchpad_endpoint("127.0.0.1:" + std::to_string(port_));
         return result;
     }
+
+    /**
+     * @brief a fake of the Tateyama authentication: tokens "admin", "user1" and "user2" are valid,
+     *     "broken" fails by an error, and no credential is accepted as an administrator unless required
+     */
+    std::optional<dds_user> authenticate(dds_credential_kind kind, std::string_view credential) {
+        using tateyama::api::server::user_type;
+        if (kind == dds_credential_kind::none) {
+            return require_credential_ ? std::nullopt : std::optional<dds_user>{dds_user{}};
+        }
+        if (credential == "broken") {
+            throw std::runtime_error("authentication service is not available");
+        }
+        if (kind == dds_credential_kind::remember_me
+            && (credential == "admin" || credential == "user1" || credential == "user2")) {
+            return dds_user{std::string{credential}, credential == "admin" ? user_type::administrator : user_type::standard};
+        }
+        return std::nullopt;
+    }
+
+    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DdsMessage>> open_with_token(
+        ::grpc::ClientContext& context,
+        std::string token,
+        control::DdsMessage& response) {
+        auto stream = connect(context);
+        control::SchedulerMessage open{};
+        open.mutable_open()->set_scheduler_id("scheduler-1");
+        open.mutable_open()->set_job_id(std::string{job_id});
+        open.mutable_open()->mutable_connection_options()->set_remember_me_credential(std::move(token));
+        EXPECT_TRUE(stream->Write(open));
+        EXPECT_TRUE(stream->Read(&response));
+        return stream;
+    }
+
+    bool require_credential_{};  //NOLINT
 
     [[nodiscard]] memory_scratchpad& scratchpad() {
         return scratchpad_;
@@ -490,6 +530,61 @@ TEST_F(dds_grpc_service_test, rejects_invalid_type_conversion) {
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_error()) << response.DebugString();
         EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED);
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_TRUE(stream->Finish().ok());
+    }
+}
+
+TEST_F(dds_grpc_service_test, rejects_missing_or_incorrect_credential) {
+    require_credential_ = true;
+    {
+        ::grpc::ClientContext context{};
+        auto stream = connect(context);
+        control::SchedulerMessage open{};
+        open.mutable_open()->set_scheduler_id("scheduler-1");
+        open.mutable_open()->set_job_id(std::string{job_id});
+        ASSERT_TRUE(stream->Write(open));
+        control::DdsMessage response{};
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_error()) << response.DebugString();
+        EXPECT_EQ(response.error().code(), control::AUTHENTICATION_FAILED);
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_TRUE(stream->Finish().ok());
+    }
+    for (auto const* token : {"wrong", "broken"}) {
+        ::grpc::ClientContext context{};
+        control::DdsMessage response{};
+        auto stream = open_with_token(context, token, response);
+        ASSERT_TRUE(response.has_error()) << response.DebugString();
+        EXPECT_EQ(response.error().code(), control::AUTHENTICATION_FAILED);
+        EXPECT_EQ(response.error().message().find(token), std::string::npos) << "the credential must not be reported";
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_TRUE(stream->Finish().ok());
+    }
+}
+
+TEST_F(dds_grpc_service_test, authorizes_table_access_of_authenticated_user) {
+    execute_statement("GRANT SELECT ON TABLE orders TO user1");
+    struct expectation {
+        char const* token;
+        bool allowed;
+    };
+    for (auto [token, allowed] : {expectation{"admin", true}, expectation{"user1", true}, expectation{"user2", false}}) {
+        ::grpc::ClientContext context{};
+        control::DdsMessage response{};
+        auto stream = open_with_token(context, token, response);
+        ASSERT_TRUE(response.has_accepted()) << token << ": " << response.DebugString();
+        ASSERT_TRUE(stream->Write(analyze("SELECT order_id FROM orders DISPATCH TO 'compute-1'")));
+        ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_analyzed()) << token << ": " << response.DebugString();
+        ASSERT_TRUE(stream->Write(execute(ticket())));
+        ASSERT_TRUE(stream->Read(&response));
+        if (allowed) {
+            EXPECT_TRUE(response.has_complete()) << token << ": " << response.DebugString();
+        } else {
+            ASSERT_TRUE(response.has_error()) << token << ": " << response.DebugString();
+            EXPECT_EQ(response.error().code(), control::EXECUTION_FAILED);
+        }
         ASSERT_TRUE(stream->WritesDone());
         EXPECT_TRUE(stream->Finish().ok());
     }

@@ -157,7 +157,8 @@ template <class T, arrow::Type::type Typeid>
 static std::enable_if_t<std::is_same_v<T, runtime_t<meta::field_type_kind::boolean>> && Typeid == arrow::Type::BOOL, T>
 read_data(arrow::Array& array, std::size_t offset, details::arrow_reader_column_option const& column_option) {
     (void) column_option;
-    auto& r = static_cast<arrow::BooleanArray&>(array);
+    using array_type = typename arrow::TypeTraits<typename arrow::TypeIdTraits<Typeid>::Type>::ArrayType;
+    auto& r = static_cast<array_type&>(array);
     return static_cast<T>(r.Value(static_cast<std::int64_t>(offset)) ? 1 : 0);
 }
 

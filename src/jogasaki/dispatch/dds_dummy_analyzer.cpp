@@ -85,12 +85,25 @@ enum class token_kind {
     quoted_identifier,
     string_literal,
     comma,
+    period,
+    left_paren,
+    right_paren,
 };
 
 struct token {
     token_kind kind{};
     std::string text{};
 };
+
+std::optional<token_kind> punctuation(char c) noexcept {
+    switch (c) {
+        case ',': return token_kind::comma;
+        case '.': return token_kind::period;
+        case '(': return token_kind::left_paren;
+        case ')': return token_kind::right_paren;
+        default: return std::nullopt;
+    }
+}
 
 std::vector<token> tokenize(std::string_view text) {
     std::vector<token> result{};
@@ -101,8 +114,8 @@ std::vector<token> tokenize(std::string_view text) {
             ++i;
             continue;
         }
-        if (c == ',') {
-            result.push_back(token{token_kind::comma, ","});
+        if (auto kind = punctuation(c)) {
+            result.push_back(token{*kind, std::string(1, c)});
             ++i;
             continue;
         }
@@ -153,17 +166,29 @@ public:
             expect_keyword("BY");
             result.partition = parse_columns(false);
         }
-        if (accept_keyword("SORT")) {
+        if (accept_keyword("ORDER")) {
+            if (result.partition.empty()) {
+                throw std::invalid_argument("DISPATCH ORDER BY requires PARTITION BY");
+            }
             expect_keyword("BY");
             result.sort = parse_columns(true);
         }
         expect_keyword("TO");
+        bool parenthesized = accept(token_kind::left_paren);
         if (position_ >= tokens_.size() || tokens_[position_].kind != token_kind::string_literal
             || tokens_[position_].text.empty()) {
             throw std::invalid_argument("DISPATCH clause requires TO '<destination symbol>'");
         }
         result.destination = tokens_[position_].text;
         ++position_;
+        if (parenthesized) {
+            if (position_ < tokens_.size() && tokens_[position_].kind == token_kind::comma) {
+                throw std::invalid_argument("DISPATCH accepts only one destination in the 1:1 configuration");
+            }
+            if (!accept(token_kind::right_paren)) {
+                throw std::invalid_argument("DISPATCH destination list expects )");
+            }
+        }
         if (position_ != tokens_.size()) {
             throw std::invalid_argument("unexpected tokens after DISPATCH destination");
         }
@@ -173,6 +198,14 @@ public:
 private:
     std::vector<token> tokens_;
     std::size_t position_{};
+
+    bool accept(token_kind kind) {
+        if (position_ < tokens_.size() && tokens_[position_].kind == kind) {
+            ++position_;
+            return true;
+        }
+        return false;
+    }
 
     bool accept_keyword(std::string_view keyword) {
         if (position_ < tokens_.size() && tokens_[position_].kind == token_kind::word
@@ -196,12 +229,21 @@ private:
                 || (tokens_[position_].kind != token_kind::word && tokens_[position_].kind != token_kind::quoted_identifier)) {
                 throw std::invalid_argument("DISPATCH clause expects a column name");
             }
+            ++position_;
+            if (accept(token_kind::period)) {
+                // the correlation name only qualifies the column; the output column is matched by its name
+                if (position_ >= tokens_.size()
+                    || (tokens_[position_].kind != token_kind::word && tokens_[position_].kind != token_kind::quoted_identifier)) {
+                    throw std::invalid_argument("DISPATCH clause expects a column name");
+                }
+                ++position_;
+            }
+            auto const& name = tokens_[position_ - 1];
             column_reference column{
-                tokens_[position_].text,
-                tokens_[position_].kind == token_kind::quoted_identifier,
+                name.text,
+                name.kind == token_kind::quoted_identifier,
                 true,
             };
-            ++position_;
             if (with_direction) {
                 if (accept_keyword("DESC")) {
                     column.ascending = false;

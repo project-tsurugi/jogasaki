@@ -31,9 +31,11 @@ namespace jogasaki::dispatch {
  * @details The SQL compiler extension is owned by another component. Until it is integrated, this dummy accepts the
  * following suffix for internal verification only:
  * @code
- * <query> DISPATCH [PARTITION BY <column>, ...] [SORT BY <column> [ASC|DESC], ...] TO '<destination symbol>'
+ * <query> DISPATCH [PARTITION BY <column>, ... [ORDER BY <column> [ASC|DESC], ...]] TO '<destination symbol>'
+ * <query> DISPATCH [PARTITION BY <column>, ... [ORDER BY <column> [ASC|DESC], ...]] TO ('<destination symbol>')
  * @endcode
- * The columns are names of the query output columns. This is not a production syntax.
+ * This follows the DISPATCH clause of the L1/L2 documents for the 1:1 configuration. The columns are names of the
+ * query output columns and may be qualified by a correlation name, which is not checked.
  * @param database provides the running database used to resolve the output column names
  * @return the analyzer
  */

@@ -284,7 +284,7 @@ TEST_F(dds_grpc_service_test, dispatches_query_result_to_scratchpad) {
 
     ASSERT_TRUE(stream->Write(analyze(
         "SELECT customer_id, order_id, amount FROM orders WHERE amount >= 100"
-        " DISPATCH PARTITION BY customer_id SORT BY order_id DESC TO 'compute-1'")));
+        " DISPATCH PARTITION BY orders.customer_id ORDER BY order_id DESC TO ('compute-1')")));
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
     auto const& analyzed = response.analyzed();
@@ -328,6 +328,27 @@ TEST_F(dds_grpc_service_test, reports_analysis_failure) {
     ASSERT_TRUE(stream->WritesDone());
     EXPECT_FALSE(stream->Read(&response));
     EXPECT_TRUE(stream->Finish().ok());
+}
+
+TEST_F(dds_grpc_service_test, rejects_dispatch_clauses_outside_the_one_to_one_syntax) {
+    for (auto const* sql : {
+             "SELECT customer_id FROM orders DISPATCH ORDER BY customer_id TO 'compute-1'",
+             "SELECT customer_id FROM orders DISPATCH TO ('compute-1', 'compute-2')",
+             "SELECT customer_id FROM orders DISPATCH TO ALL ('compute-1')",
+             "SELECT customer_id FROM orders DISPATCH DISTRIBUTE BY customer_id TO ('compute-1')",
+             "SELECT customer_id FROM orders DISPATCH PARTITION BY customer_id SORT BY customer_id TO 'compute-1'",
+         }) {
+        ::grpc::ClientContext context{};
+        auto stream = open(context);
+        ASSERT_TRUE(stream->Write(analyze(sql))) << sql;
+        control::DdsMessage response{};
+        ASSERT_TRUE(stream->Read(&response)) << sql;
+        ASSERT_TRUE(response.has_error()) << sql << ": " << response.DebugString();
+        EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED) << sql;
+        ASSERT_TRUE(stream->WritesDone());
+        EXPECT_FALSE(stream->Read(&response));
+        EXPECT_TRUE(stream->Finish().ok());
+    }
 }
 
 TEST_F(dds_grpc_service_test, rejects_ticket_for_another_destination) {

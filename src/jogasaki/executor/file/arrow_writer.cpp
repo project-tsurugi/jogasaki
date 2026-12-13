@@ -512,10 +512,15 @@ bool arrow_writer::impl::write_decimal(
     runtime_t<meta::field_type_kind::decimal> v,
     details::writer_column_option const& colopt
 ) {
-    (void) colopt;
+    auto rescaled = rescale_decimal(v, colopt.precision_, colopt.scale_);
+    if(! rescaled) {
+        VLOG_LP(log_error) << "value error: decimal value cannot be represented in the dumped type. src=" << v
+                           << " precision=" << colopt.precision_ << " scale=" << colopt.scale_;
+        return false;
+    }
     auto& builder = static_cast<arrow::Decimal128Builder&>(*array_builders_[colidx]);  //NOLINT
-    arrow::BasicDecimal128 d{arrow::Decimal128::WordArray{v.coefficient_low(), v.coefficient_high()}};
-    if(v.sign() < 0) {
+    arrow::BasicDecimal128 d{arrow::Decimal128::WordArray{rescaled->coefficient_low(), rescaled->coefficient_high()}};
+    if(rescaled->sign() < 0) {
         d.Negate();
     }
     (void) builder.Append(d);
@@ -538,8 +543,13 @@ bool arrow_writer::impl::write_time_of_day(std::size_t colidx, runtime_t<meta::f
 
 bool arrow_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::field_type_kind::time_point> v) {
     auto value = value_in_time_unit(v, option_.time_unit());
+    if(! value) {
+        VLOG_LP(log_error) << "value error: timestamp value cannot be represented in the time unit. src=" << v
+                           << " time_unit=" << option_.time_unit();
+        return false;
+    }
     auto& builder = static_cast<arrow::TimestampBuilder&>(*array_builders_[colidx]);  //NOLINT
-    (void) builder.Append(value);
+    (void) builder.Append(*value);
     return true;
 }
 

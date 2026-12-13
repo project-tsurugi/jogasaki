@@ -154,6 +154,14 @@ read_data(arrow::Array& array, std::size_t offset, details::arrow_reader_column_
 }
 
 template <class T, arrow::Type::type Typeid>
+static std::enable_if_t<std::is_same_v<T, runtime_t<meta::field_type_kind::boolean>> && Typeid == arrow::Type::BOOL, T>
+read_data(arrow::Array& array, std::size_t offset, details::arrow_reader_column_option const& column_option) {
+    (void) column_option;
+    auto& r = static_cast<arrow::BooleanArray&>(array);
+    return static_cast<T>(r.Value(static_cast<std::int64_t>(offset)) ? 1 : 0);
+}
+
+template <class T, arrow::Type::type Typeid>
 static std::enable_if_t<std::is_same_v<T, accessor::text>, T>
 read_data(arrow::Array& array, std::size_t offset, details::arrow_reader_column_option const& column_option) {
     (void) column_option;
@@ -255,6 +263,7 @@ bool arrow_reader::impl::next(accessor::record_ref& ref) {
             ref.set_null(parameter_meta_->nullity_offset(static_cast<int>(i)), null);
             if(null) continue;
             switch(field->type()->id()) {
+                case arrow::Type::BOOL: ref.set_value<runtime_t<meta::field_type_kind::boolean>>(parameter_meta_->value_offset(i), read_data<runtime_t<meta::field_type_kind::boolean>, arrow::Type::BOOL>(array, offset_, column_options_[i])); break;
                 case arrow::Type::INT32: ref.set_value<runtime_t<meta::field_type_kind::int4>>(parameter_meta_->value_offset(i), read_data<runtime_t<meta::field_type_kind::int4>, arrow::Type::INT32>(array, offset_, column_options_[i])); break;
                 case arrow::Type::INT64: ref.set_value<runtime_t<meta::field_type_kind::int8>>(parameter_meta_->value_offset(i), read_data<runtime_t<meta::field_type_kind::int8>, arrow::Type::INT64>(array, offset_, column_options_[i])); break;
                 case arrow::Type::FLOAT: ref.set_value<runtime_t<meta::field_type_kind::float4>>(parameter_meta_->value_offset(i), read_data<runtime_t<meta::field_type_kind::float4>, arrow::Type::FLOAT>(array, offset_, column_options_[i])); break;
@@ -338,6 +347,8 @@ static meta::field_type create_column(
 ) {  //NOLINT(readability-function-cognitive-complexity)
     (void) parameter_type;
     switch(c.type()->id()) {
+        case arrow::Type::BOOL:
+            return meta::field_type{meta::field_enum_tag<meta::field_type_kind::boolean>};
         case arrow::Type::INT8:
             return meta::field_type{meta::field_enum_tag<meta::field_type_kind::int1>};
         case arrow::Type::INT16:

@@ -117,6 +117,7 @@ public:
 private:
 
     std::pair<std::shared_ptr<arrow::Schema>, std::vector<details::writer_column_option>> create_schema();
+    bool write_boolean(std::size_t colidx, std::int8_t v);
     bool write_int1(std::size_t colidx, std::int32_t v);
     bool write_int2(std::size_t colidx, std::int32_t v);
     bool write_int4(std::size_t colidx, std::int32_t v);
@@ -161,6 +162,7 @@ static std::shared_ptr<arrow::ArrayBuilder> create_array_builder(
     using k = meta::field_type_kind;
     arrow::MemoryPool* pool = arrow::default_memory_pool();
     switch(type.kind()) {
+        case k::boolean: return std::make_shared<arrow::BooleanBuilder>(pool);
         case k::int1: return std::make_shared<arrow::Int8Builder>(pool);
         case k::int2: return std::make_shared<arrow::Int16Builder>(pool);
         case k::int4: return std::make_shared<arrow::Int32Builder>(pool);
@@ -257,6 +259,7 @@ std::size_t arrow_writer::impl::estimate_avg_record_size() {
     for(std::size_t i=0, n=meta_->field_count(); i<n; ++i) {
         using k = meta::field_type_kind;
         switch(meta_->at(i).kind()) {
+            case k::boolean: sz += 1; break;
             case k::int1: sz += 1; break;
             case k::int2: sz += 2; break;
             case k::int4: sz += 4; break;
@@ -309,8 +312,39 @@ void arrow_writer::impl::calculate_batch_size() {
     calculated_batch_size_ = std::min(size_from_bytes, size);
 }
 
+static bool is_supported(meta::field_type_kind kind) {
+    using k = meta::field_type_kind;
+    switch(kind) {
+        case k::boolean:
+        case k::int1:
+        case k::int2:
+        case k::int4:
+        case k::int8:
+        case k::float4:
+        case k::float8:
+        case k::character:
+        case k::octet:
+        case k::decimal:
+        case k::date:
+        case k::time_of_day:
+        case k::time_point:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool arrow_writer::impl::init(std::string_view path) {
     try {
+        // check before creating the file, since the schema and the array builders require supported types
+        for(std::size_t i=0, n=meta_->field_count(); i<n; ++i) {
+            if(! is_supported(meta_->at(i).kind())) {
+                throw_exception(std::domain_error{
+                    string_builder{} << "unsupported type for Arrow dump: column=" << i
+                                     << " type=" << meta_->at(i).kind() << string_builder::to_string
+                });
+            }
+        }
         path_ = std::string{path};
         {
             auto res = ::arrow::io::FileOutputStream::Open(path_.string());
@@ -362,6 +396,7 @@ bool arrow_writer::impl::write(accessor::record_ref ref) {
             }
             bool success{false};
             switch(meta_->at(i).kind()) {
+                case k::boolean: success = write_boolean(i, ref.get_value<std::int8_t>(meta_->value_offset(i))); break;
                 case k::int1: success = write_int1(i, ref.get_value<std::int32_t>(meta_->value_offset(i))); break;
                 case k::int2: success = write_int2(i, ref.get_value<std::int32_t>(meta_->value_offset(i))); break;
                 case k::int4: success = write_int4(i, ref.get_value<std::int32_t>(meta_->value_offset(i))); break;
@@ -387,6 +422,12 @@ bool arrow_writer::impl::write(accessor::record_ref ref) {
     }
     ++write_count_;
     ++row_group_write_count_;
+    return true;
+}
+
+bool arrow_writer::impl::write_boolean(std::size_t colidx, std::int8_t v) {
+    auto& builder = static_cast<arrow::BooleanBuilder&>(*array_builders_[colidx]);  //NOLINT
+    (void) builder.Append(v != 0);
     return true;
 }
 
@@ -549,6 +590,10 @@ std::pair<std::shared_ptr<arrow::Schema>, std::vector<details::writer_column_opt
         }
         std::shared_ptr<arrow::DataType> type{};
         switch(meta_->at(i).kind()) {
+            case meta::field_type_kind::boolean: {
+                type = arrow::boolean();
+                break;
+            }
             case meta::field_type_kind::int1: {
                 type = arrow::int8();
                 break;

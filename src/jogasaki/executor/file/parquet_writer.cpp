@@ -20,6 +20,7 @@
 #include <exception>
 #include <optional>
 #include <ostream>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -42,7 +43,9 @@
 #include <takatori/datetime/time_of_day.h>
 #include <takatori/datetime/time_point.h>
 #include <takatori/decimal/triple.h>
+#include <takatori/util/exception.h>
 #include <takatori/util/maybe_shared_ptr.h>
+#include <takatori/util/string_builder.h>
 
 #include <jogasaki/accessor/binary.h>
 #include <jogasaki/accessor/record_ref.h>
@@ -66,6 +69,8 @@
 namespace jogasaki::executor::file {
 
 using takatori::util::maybe_shared_ptr;
+using takatori::util::string_builder;
+using takatori::util::throw_exception;
 
 using parquet::ConvertedType;
 using parquet::LogicalType;
@@ -111,6 +116,7 @@ public:
 private:
 
     std::pair<std::shared_ptr<parquet::schema::GroupNode>, std::vector<details::writer_column_option>> create_schema();
+    bool write_boolean(std::size_t colidx, std::int8_t v, bool null = false);
     bool write_int4(std::size_t colidx, std::int32_t v, bool null = false);
     bool write_int8(std::size_t colidx, std::int64_t v, bool null = false);
     bool write_float4(std::size_t colidx, float v, bool null = false);
@@ -154,8 +160,37 @@ void parquet_writer::impl::new_row_group() {
     }
 }
 
+static bool is_supported(meta::field_type_kind kind) {
+    using k = meta::field_type_kind;
+    switch(kind) {
+        case k::boolean:
+        case k::int4:
+        case k::int8:
+        case k::float4:
+        case k::float8:
+        case k::character:
+        case k::octet:
+        case k::decimal:
+        case k::date:
+        case k::time_of_day:
+        case k::time_point:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool parquet_writer::impl::init(std::string_view path) {
     try {
+        // check before creating the file, since the schema requires supported types
+        for(std::size_t i=0, n=meta_->field_count(); i<n; ++i) {
+            if(! is_supported(meta_->at(i).kind())) {
+                throw_exception(std::domain_error{
+                    string_builder{} << "unsupported type for Parquet dump: column=" << i
+                                     << " type=" << meta_->at(i).kind() << string_builder::to_string
+                });
+            }
+        }
         path_ = std::string{path};
         PARQUET_ASSIGN_OR_THROW(fs_ , ::arrow::io::FileOutputStream::Open(path_.string()));
         auto [schema, colopts] = create_schema();
@@ -178,6 +213,7 @@ bool parquet_writer::impl::write(accessor::record_ref ref) {
             bool null = ref.is_null(meta_->nullity_offset(i)) && meta_->nullable(i);
             bool success{false};
             switch(meta_->at(i).kind()) {
+                case k::boolean: success = write_boolean(i, ref.get_value<std::int8_t>(meta_->value_offset(i)), null); break;
                 case k::int4: success = write_int4(i, ref.get_value<std::int32_t>(meta_->value_offset(i)), null); break;
                 case k::int8: success = write_int8(i, ref.get_value<std::int64_t>(meta_->value_offset(i)), null); break;
                 case k::float4: success = write_float4(i, ref.get_value<float>(meta_->value_offset(i)), null); break;
@@ -207,6 +243,17 @@ template <class T>
 static bool write_null(T* writer) {
     int16_t definition_level = 0;
     writer->WriteBatch(1, &definition_level, nullptr, nullptr);
+    return true;
+}
+
+bool parquet_writer::impl::write_boolean(std::size_t colidx, std::int8_t v, bool null) {
+    auto* writer = static_cast<parquet::BoolWriter*>(column_writers_[colidx]);  //NOLINT
+    if (null) {
+        return write_null(writer);
+    }
+    int16_t definition_level = 1;
+    bool value = v != 0;
+    writer->WriteBatch(1, &definition_level, nullptr, &value);
     return true;
 }
 

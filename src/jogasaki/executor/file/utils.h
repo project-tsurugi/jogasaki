@@ -31,7 +31,8 @@ namespace jogasaki::executor::file {
  * @details the sub-unit part of the value is truncated toward negative infinity.
  * This function does not depend on Apache Arrow so that callers built with any C++ standard can use it.
  * @param v the time point value
- * @param kind the time unit. `unspecified` (and any other value) is treated as nanosecond.
+ * @param kind the time unit: `second`, `millisecond`, `microsecond` or `nanosecond`.
+ * `unspecified` and values other than these four are treated as `nanosecond`.
  * @return the number of the time units since epoch
  * @return std::nullopt if the result cannot be represented in 64-bit signed integer
  */

@@ -593,7 +593,7 @@ remote_catalog_manager::make_published(std::vector<remote_catalog_entry> entries
 error_code remote_catalog_manager::start() {
     std::scoped_lock lock{mutex_};
     if (state_ != state::uninitialized) {
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     state_ = state::initializing;
     try {
@@ -601,7 +601,7 @@ error_code remote_catalog_manager::start() {
     } catch (std::exception const& e) {
         LOG_LP(ERROR) << "remote catalog manager failed to start: " << e.what();
         state_ = state::uninitialized;
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     state_ = state::available;
     return error_code::none;
@@ -677,7 +677,7 @@ error_code remote_catalog_manager::create(  // NOLINT(readability-function-cogni
             if (failure && !*failure) {
                 auto message = rc == error_code::unsupported_runtime_feature_exception
                                    ? "[distributed-query] unsupported remote catalog definition"
-                               : rc == error_code::internal_exception
+                               : rc == error_code::sql_execution_exception
                                    ? "[distributed-query] invalid remote catalog definition"
                                    : "[distributed-query] remote catalog retrieval failed";
                 *failure = create_error_info(rc, message, status::err_unknown);
@@ -687,9 +687,9 @@ error_code remote_catalog_manager::create(  // NOLINT(readability-function-cogni
             diagnostic = "invalid remote catalog: " + error;
             LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
                          << " internal_code:INVALID_REMOTE_CATALOG reason:" << error;
-            st = error_code::internal_exception;
+            st = error_code::sql_execution_exception;
             if (failure) {
-                *failure = create_error_info(error_code::internal_exception,
+                *failure = create_error_info(error_code::sql_execution_exception,
                     "[distributed-query] invalid remote catalog definition", status::err_invalid_state);
             }
         } else if (auto reserved = reserve_function_ids(info, lease, diagnostic); reserved != error_code::none) {
@@ -816,7 +816,7 @@ std::shared_ptr<remote_catalog_snapshot const> remote_catalog_manager::snapshot(
 error_code remote_catalog_manager::stop() noexcept {
     std::scoped_lock lock{mutex_};
     if (state_ != state::uninitialized && state_ != state::available) {
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     state_ = state::stopped;
     published_ = {};

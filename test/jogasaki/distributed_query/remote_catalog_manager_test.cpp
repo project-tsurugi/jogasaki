@@ -135,7 +135,7 @@ TEST_F(remote_catalog_manager_test, remote_definition_ids_are_kept_separate_from
 TEST_F(remote_catalog_manager_test, stopped_instance_cannot_restart_but_new_instance_starts_empty) {
     ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels));
     ASSERT_EQ(error_code::none, manager.stop());
-    EXPECT_EQ(error_code::internal_exception, manager.start());
+    EXPECT_EQ(error_code::sql_execution_exception, manager.start());
     remote_catalog_manager restarted{fetcher};
     EXPECT_EQ(error_code::none, restarted.start());
     ASSERT_TRUE(restarted.entries());
@@ -340,7 +340,7 @@ TEST(remote_function_id_registry_test, never_uses_zero_and_requires_shared_owner
     EXPECT_NE(0, lease->aggregate_functions().front());
     remote_function_id_registry unowned{};
     std::shared_ptr<remote_function_id_lease> orphan{};
-    EXPECT_EQ(error_code::internal_exception, unowned.reserve(1, 0, orphan));
+    EXPECT_EQ(error_code::sql_execution_exception, unowned.reserve(1, 0, orphan));
     EXPECT_EQ(0, unowned.reserved_count());
 }
 
@@ -576,7 +576,7 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         auto before = manager.snapshot();
         fetcher->info = valid;
         entry.edit(fetcher->info);
-        EXPECT_EQ(error_code::internal_exception, manager.create({"invalid", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::sql_execution_exception, manager.create({"invalid", "worker"}, channels, diagnostic));
         EXPECT_NE(std::string::npos, diagnostic.find(entry.diagnostic)) << diagnostic;
         EXPECT_EQ(before, manager.snapshot());
         EXPECT_EQ(existing, manager.find_catalog("existing"));
@@ -770,7 +770,7 @@ TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog
             fetcher->info.functions.push_back(invalid);
             fetcher->info.schemas[0].functions.push_back(valid.functions.size());
         }
-        EXPECT_EQ(error_code::internal_exception, manager.create({"candidate", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::sql_execution_exception, manager.create({"candidate", "worker"}, channels, diagnostic));
         EXPECT_NE(std::string::npos, diagnostic.find(aggregate
             ? "unresolved remote definition ID of aggregate function: unresolved"
             : "unresolved remote definition ID of function: unresolved"));

@@ -30,6 +30,7 @@
 #include <vector>
 #include <gtest/gtest.h>
 
+#include <takatori/type/datetime_interval.h>
 #include <takatori/type/primitive.h>
 #include <takatori/type/table.h>
 #include <yugawara/aggregate/configurable_provider.h>
@@ -42,6 +43,7 @@
 #include <yugawara/storage/configurable_provider.h>
 #include <yugawara/storage/provider.h>
 
+#include <jogasaki/error/error_info.h>
 #include <jogasaki/utils/finally.h>
 #include <jogasaki/distributed_query/remote_catalog_command.h>
 #include <jogasaki/distributed_query/remote_catalog_information.h>
@@ -543,10 +545,6 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         {"no columns", "table has no columns", [](auto& i) {
             i.tables[0].columns.clear(); i.columns.clear(); i.indices.clear(); i.schemas[0].indices.clear();
         }},
-        {"unsupported column type", "unsupported column type", [](auto& i) {
-            i.columns[0].type = std::make_shared<takatori::type::table>(
-                std::vector<takatori::type::table::column_type>{});
-        }},
         {"multiple table owners", "table referenced by multiple owners", [](auto& i) {
             i.schemas.push_back({"other_schema", {0}, {}});
         }},
@@ -587,6 +585,77 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         ASSERT_EQ(error_code::none, manager.create({"invalid", "worker"}, channels, diagnostic)) << diagnostic;
         ASSERT_EQ(error_code::none, manager.drop("invalid"));
     }
+}
+
+TEST_F(remote_catalog_manager_test, unsupported_types_fail_as_unsupported_and_preserve_published_snapshot) {
+    ASSERT_EQ(error_code::none, manager.create({"existing", "worker"}, channels));
+    auto existing = manager.find_catalog("existing");
+    add_functions(fetcher->info);
+    auto const valid = fetcher->info;
+    type_ptr interval = std::make_shared<takatori::type::datetime_interval>();
+    struct unsupported_case {
+        char const* name;
+        char const* diagnostic;
+        std::function<void(remote_catalog_information&)> edit;
+    };
+    std::vector<unsupported_case> cases{
+        {"column type outside local tables", "unsupported column type",
+            [](auto& i) { i.columns[0].type = std::make_shared<takatori::type::boolean>(); }},
+        {"table type column", "unsupported column type",
+            [](auto& i) { i.columns[0].type = std::make_shared<takatori::type::table>(
+                std::vector<takatori::type::table::column_type>{}); }},
+        {"parameter type", "unsupported parameter type of function",
+            [=](auto& i) { i.functions[0].parameter_types = {interval}; }},
+        {"return type", "unsupported return type of aggregate function",
+            [=](auto& i) { i.aggregate_functions[0].return_type = interval; }},
+        {"table type column of a table-valued function", "unsupported table type column type of function",
+            [=](auto& i) {
+                i.functions[0].features = {yugawara::function::function_feature::table_valued_function};
+                std::vector<takatori::type::table::column_type> columns{};
+                columns.emplace_back("c", interval);
+                i.functions[0].return_type = std::make_shared<takatori::type::table>(std::move(columns));
+            }},
+    };
+    for (auto const& entry : cases) {
+        SCOPED_TRACE(entry.name);
+        auto before = manager.snapshot();
+        fetcher->info = valid;
+        entry.edit(fetcher->info);
+        std::shared_ptr<error::error_info> failure{};
+        EXPECT_EQ(error_code::unsupported_runtime_feature_exception,
+            manager.create({"unsupported", "worker"}, channels, diagnostic, &failure));
+        EXPECT_NE(std::string::npos, diagnostic.find(entry.diagnostic)) << diagnostic;
+        ASSERT_TRUE(failure);
+        EXPECT_EQ(error_code::unsupported_runtime_feature_exception, failure->code());
+        EXPECT_NE(std::string::npos, failure->message().find("unsupported remote catalog definition"));
+        EXPECT_EQ(before, manager.snapshot());
+        EXPECT_EQ(existing, manager.find_catalog("existing"));
+        EXPECT_FALSE(manager.find_catalog("unsupported"));
+        EXPECT_EQ(0U, ids->reserved_count());
+    }
+    // types that only function signatures accept stay valid there
+    fetcher->info = valid;
+    fetcher->info.functions[0].parameter_types = {std::make_shared<takatori::type::boolean>()};
+    EXPECT_EQ(error_code::none, manager.create({"signature", "worker"}, channels, diagnostic)) << diagnostic;
+}
+
+TEST_F(remote_catalog_manager_test, reserved_local_catalog_name_is_rejected_before_fetch_and_conditions) {
+    auto before = manager.snapshot();
+    EXPECT_EQ(error_code::sql_execution_exception, manager.create({"local", "worker"}, channels, diagnostic));
+    EXPECT_NE(std::string::npos, diagnostic.find("reserved")) << diagnostic;
+    for (bool if_not_exists : {false, true}) {
+        for (bool if_server_exists : {false, true}) {
+            SCOPED_TRACE(std::to_string(if_not_exists) + std::to_string(if_server_exists));
+            for (auto const* server : {"worker", "missing"}) {
+                EXPECT_EQ(error_code::sql_execution_exception, execute_create_foreign_catalog(
+                    {{"local", server}, if_not_exists, if_server_exists}, manager, channels, diagnostic));
+                EXPECT_NE(std::string::npos, diagnostic.find("reserved")) << diagnostic;
+            }
+        }
+    }
+    EXPECT_EQ(0U, fetcher->calls.load());
+    EXPECT_EQ(before, manager.snapshot());
+    EXPECT_FALSE(manager.find_catalog("local"));
 }
 
 TEST_F(remote_catalog_manager_test, different_name_concurrent_creates_keep_both_catalogs) {

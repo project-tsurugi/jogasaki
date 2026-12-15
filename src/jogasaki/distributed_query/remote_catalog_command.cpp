@@ -36,6 +36,11 @@ error_code execute_create_foreign_catalog(
         diagnostic = "invalid remote catalog or server name";
         return error_code::sql_execution_exception;
     }
+    if (reference.catalog_name == "local") {
+        // the name of the current catalog (L3-03), rejected like an invalid name before the existence checks
+        diagnostic = "remote catalog name 'local' is reserved";
+        return error_code::sql_execution_exception;
+    }
     // As with CREATE TABLE / CREATE INDEX, the existence of the object being created is checked first.
     if (catalogs.find_catalog(reference.catalog_name)) {
         if (command.if_catalog_not_exists) {

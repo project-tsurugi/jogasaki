@@ -157,7 +157,9 @@ using index_type = remote_catalog_information::index_type;
         return "missing return type";
     }
     if (!table_valued) {
-        return supported_signature_type(*type) ? std::string{} : "unsupported return type";
+        return type->kind() == takatori::type::type_kind::table
+                   ? "table type is returned only by a table-valued function"
+                   : std::string{};
     }
     if (type->kind() != takatori::type::type_kind::table) {
         return "table-valued function must return a table type";
@@ -170,9 +172,6 @@ using index_type = remote_catalog_information::index_type;
         if (!names.emplace(column.name()).second) {
             return "duplicate table type column name";
         }
-        if (!supported_signature_type(column.type())) {
-            return "unsupported table type column type";
-        }
     }
     return {};
 }
@@ -182,9 +181,6 @@ validate_parameter_types(std::vector<remote_catalog_information::type_ptr> const
     for (auto const& type : types) {
         if (!type) {
             return "missing parameter type";
-        }
-        if (!supported_signature_type(*type)) {
-            return "unsupported parameter type";
         }
     }
     return {};
@@ -307,9 +303,6 @@ using owners_type = std::vector<std::optional<std::size_t>>;
         if (!column.type) {
             return "missing column type: " + column.name;
         }
-        if (!supported_column_type(*column.type)) {
-            return "unsupported column type: " + column.name;
-        }
     }
     return {};
 }
@@ -411,6 +404,57 @@ using owners_type = std::vector<std::optional<std::size_t>>;
     return {};
 }
 
+/**
+ * @brief finds a data type outside the catalog transfer scope.
+ * @details Such a catalog fails as unsupported rather than invalid (L3-02 data type), so this runs before the
+ * structural validation. It only scans the flat declaration lists, and leaves missing types to validate().
+ * @return empty if every type is supported, or the reason
+ */
+[[nodiscard]] static std::string find_unsupported_type(remote_catalog_information const& info) {
+    for (auto const& column : info.columns) {
+        if (column.type && !supported_column_type(*column.type)) {
+            return "unsupported column type: " + column.name;
+        }
+    }
+    auto signature = [](auto const& function, char const* kind) -> std::string {
+        for (auto const& type : function.parameter_types) {
+            if (type && !supported_signature_type(*type)) {
+                return std::string{"unsupported parameter type of "} + kind + ": " + function.name;
+            }
+        }
+        auto const& type = function.return_type;
+        if (!type) {
+            return {};
+        }
+        if (type->kind() != takatori::type::type_kind::table) {
+            return supported_signature_type(*type)
+                       ? std::string{}
+                       : std::string{"unsupported return type of "} + kind + ": " + function.name;
+        }
+        for (auto const& column : takatori::util::unsafe_downcast<takatori::type::table>(*type).columns()) {
+            if (!supported_signature_type(column.type())) {
+                return std::string{"unsupported table type column type of "} + kind + ": " + function.name;
+            }
+        }
+        return {};
+    };
+    for (auto const& function : info.functions) {
+        if (auto error = signature(function, "function"); !error.empty()) {
+            return error;
+        }
+    }
+    for (auto const& function : info.aggregate_functions) {
+        if (auto error = signature(function, "aggregate function"); !error.empty()) {
+            return error;
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief validates the structure of the fetched catalog.
+ * @pre find_unsupported_type(info) is empty
+ */
 [[nodiscard]] static std::string validate(remote_catalog_information const& info) {
     std::vector<std::optional<std::size_t>> table_owner{};
     std::vector<std::optional<std::size_t>> index_owner{};
@@ -638,6 +682,11 @@ error_code remote_catalog_manager::create(  // NOLINT(readability-function-cogni
             diagnostic = "remote server name 'local' is reserved";
             return error_code::sql_execution_exception;
         }
+        if (reference.catalog_name == "local") {
+            // the name of the current catalog (L3-03)
+            diagnostic = "remote catalog name 'local' is reserved";
+            return error_code::sql_execution_exception;
+        }
         if (!valid_remote_catalog_identifier(reference.catalog_name) ||
             !valid_remote_catalog_identifier(reference.remote_server_name)) {
             diagnostic = "invalid remote catalog or server name";
@@ -681,6 +730,16 @@ error_code remote_catalog_manager::create(  // NOLINT(readability-function-cogni
                                    ? "[distributed-query] invalid remote catalog definition"
                                    : "[distributed-query] remote catalog retrieval failed";
                 *failure = create_error_info(rc, message, status::err_unknown);
+            }
+        } else if (auto unsupported = find_unsupported_type(info); !unsupported.empty()) {
+            // resolve: data types outside the transfer scope
+            diagnostic = "unsupported remote catalog: " + unsupported;
+            LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
+                         << " internal_code:UNSUPPORTED_REMOTE_CATALOG reason:" << unsupported;
+            st = error_code::unsupported_runtime_feature_exception;
+            if (failure) {
+                *failure = create_error_info(error_code::unsupported_runtime_feature_exception,
+                    "[distributed-query] unsupported remote catalog definition", status::err_unsupported);
             }
         } else if (auto error = validate(info); !error.empty()) {
             // resolve: semantic validation

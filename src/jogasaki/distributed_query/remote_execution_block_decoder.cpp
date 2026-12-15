@@ -161,64 +161,65 @@ template <class T> [[nodiscard]] static bool add_unique(std::unordered_set<T>& v
     }
     return {};
 }
-// Checks run in index order and determine both the first error and whether it is unsupported; keep them together.
-std::optional<std::string> validate_remote_scalar_expressions(  // NOLINT(readability-function-cognitive-complexity)
-    remote_execution_block const& block, bool* unsupported) {
-    if (unsupported) *unsupported = false;
-    if (block.scalar_expressions.size() > remote_scalar_expression_limit) {
-        return "too many scalar expressions";
+/**
+ * @brief checks the type and the literal of a scalar expression.
+ */
+[[nodiscard]] static std::optional<std::string> validate_scalar_payload(remote_scalar_expression const& expression,
+                                                                        bool* unsupported) {
+    auto const typed = expression.kind == remote_scalar_expression_kind::immediate ||
+                       expression.kind == remote_scalar_expression_kind::cast;
+    if (typed && expression.type_payload.empty()) return "missing remote scalar type payload";
+    if (expression.type_payload.empty()) return {};
+    auto type = decode_remote_type(expression.type_payload, unsupported);
+    if (!type) return "invalid remote scalar type";
+    if (expression.kind != remote_scalar_expression_kind::immediate) return {};
+    auto value = decode_remote_literal(expression.literal_payload, *type);
+    if (!value || !remote_literal_fits_declared_type(*value, *type)) {
+        return "invalid remote literal";
     }
-    if (auto error = validate_scalar_references(block, unsupported)) return error;
-    for (auto const& expression : block.scalar_expressions) {
-        auto const typed = expression.kind == remote_scalar_expression_kind::immediate ||
-                           expression.kind == remote_scalar_expression_kind::cast;
-        if (typed && expression.type_payload.empty()) return "missing remote scalar type payload";
-        if (!expression.type_payload.empty()) {
-            auto type = decode_remote_type(expression.type_payload, unsupported);
-            if (!type) return "invalid remote scalar type";
-            if (expression.kind == remote_scalar_expression_kind::immediate) {
-                auto value = decode_remote_literal(expression.literal_payload, *type);
-                if (!value || !remote_literal_fits_declared_type(*value, *type)) {
-                    return "invalid remote literal";
-                }
-            }
-        }
-        bool supported{};
-        switch (expression.kind) {
-            case remote_scalar_expression_kind::immediate:
-            case remote_scalar_expression_kind::variable_reference:
-                supported = true;
-                break;
-            case remote_scalar_expression_kind::unary:
-                supported = remote_unary_operator(expression.operator_kind).has_value();
-                break;
-            case remote_scalar_expression_kind::binary:
-                supported = remote_binary_operator(expression.operator_kind).has_value();
-                break;
-            case remote_scalar_expression_kind::compare:
-                supported = remote_comparison_operator(expression.operator_kind).has_value();
-                break;
-            case remote_scalar_expression_kind::cast:
-                supported = remote_cast_loss_policy(expression.operator_kind).has_value();
-                break;
-            default:
-                if (unsupported) *unsupported = true;
-                return "unknown scalar expression kind";
-        }
-        if (!supported) {
-            if (unsupported) *unsupported = !expression.operator_kind.empty();
-            char const* category = "binary operator";
-            switch (expression.kind) {
-                case remote_scalar_expression_kind::unary: category = "unary operator"; break;
-                case remote_scalar_expression_kind::compare: category = "comparison operator"; break;
-                case remote_scalar_expression_kind::cast: category = "cast loss policy"; break;
-                default: break;
-            }
-            return "cannot resolve " + std::string{category} + " " + expression.operator_kind;
-        }
-    }
+    return {};
+}
 
-    // Post-order operands allow one bounded, non-recursive pass. Count tree copies, not distinct nodes.
+/**
+ * @brief checks that the operator of a scalar expression is resolvable.
+ */
+[[nodiscard]] static std::optional<std::string> validate_scalar_operator(remote_scalar_expression const& expression,
+                                                                         bool* unsupported) {
+    bool supported{};
+    char const* category = "binary operator";
+    switch (expression.kind) {
+        case remote_scalar_expression_kind::immediate:
+        case remote_scalar_expression_kind::variable_reference:
+            return {};
+        case remote_scalar_expression_kind::unary:
+            supported = remote_unary_operator(expression.operator_kind).has_value();
+            category = "unary operator";
+            break;
+        case remote_scalar_expression_kind::binary:
+            supported = remote_binary_operator(expression.operator_kind).has_value();
+            break;
+        case remote_scalar_expression_kind::compare:
+            supported = remote_comparison_operator(expression.operator_kind).has_value();
+            category = "comparison operator";
+            break;
+        case remote_scalar_expression_kind::cast:
+            supported = remote_cast_loss_policy(expression.operator_kind).has_value();
+            category = "cast loss policy";
+            break;
+        default:
+            if (unsupported) *unsupported = true;
+            return "unknown scalar expression kind";
+    }
+    if (supported) return {};
+    if (unsupported) *unsupported = !expression.operator_kind.empty();
+    return "cannot resolve " + std::string{category} + " " + expression.operator_kind;
+}
+
+/**
+ * @brief checks that the scalar expressions referenced by the operators stay within the expansion limit.
+ * @details Post-order operands allow one bounded, non-recursive pass. Count tree copies, not distinct nodes.
+ */
+[[nodiscard]] static std::optional<std::string> validate_scalar_expansion(remote_execution_block const& block) {
     constexpr auto overflow = remote_scalar_expression_expansion_limit + 1;
     auto add = [](std::size_t left, std::size_t right) {
         return left >= overflow - right ? overflow : left + right;
@@ -237,24 +238,37 @@ std::optional<std::string> validate_remote_scalar_expressions(  // NOLINT(readab
         if (expanded > remote_scalar_expression_expansion_limit) return "scalar expression expansion limit exceeded";
         return {};
     };
+    std::vector<std::uint64_t> indexes{};
     for (auto const& op : block.operators) {
-        if (op.filter_expression_index) {
-            if (auto error = count(*op.filter_expression_index)) return error;
-        }
-        for (auto const& column : op.project_columns) {
-            if (auto error = count(column.expression_index)) return error;
-        }
+        indexes.clear();
+        if (op.filter_expression_index) indexes.emplace_back(*op.filter_expression_index);
+        for (auto const& column : op.project_columns) indexes.emplace_back(column.expression_index);
         if (op.source) {
             for (auto const* keys : {&op.source->find_key_expression_indexes,
                                     &op.source->lower_key_expression_indexes,
                                     &op.source->upper_key_expression_indexes}) {
-                for (auto index : *keys) {
-                    if (auto error = count(index)) return error;
-                }
+                indexes.insert(indexes.end(), keys->begin(), keys->end());
             }
+        }
+        for (auto index : indexes) {
+            if (auto error = count(index)) return error;
         }
     }
     return {};
+}
+
+// Checks run in index order and determine both the first error and whether it is unsupported; keep them together.
+std::optional<std::string> validate_remote_scalar_expressions(remote_execution_block const& block, bool* unsupported) {
+    if (unsupported) *unsupported = false;
+    if (block.scalar_expressions.size() > remote_scalar_expression_limit) {
+        return "too many scalar expressions";
+    }
+    if (auto error = validate_scalar_references(block, unsupported)) return error;
+    for (auto const& expression : block.scalar_expressions) {
+        if (auto error = validate_scalar_payload(expression, unsupported)) return error;
+        if (auto error = validate_scalar_operator(expression, unsupported)) return error;
+    }
+    return validate_scalar_expansion(block);
 }
 
 namespace {
@@ -518,20 +532,24 @@ private:
         return {};
     }
 
-    // The connection graph checks are order dependent and determine which plan error is reported first.
-    std::optional<std::string> validate_operators() {  // NOLINT(readability-function-cognitive-complexity)
+    /**
+     * @brief indexes the operators by their connections.
+     * @param consumers the operator position of each consumed value
+     * @return the position of the single source, or the error
+     */
+    std::optional<std::string> index_operators(std::unordered_map<std::uint64_t, std::size_t>& consumers,
+                                               std::size_t& source) {
         // Build the single chain from connection IDs, never from operator IDs or array positions.
         std::unordered_set<std::uint64_t> producers{};
-        std::unordered_map<std::uint64_t, std::size_t> consumers{};
-        std::optional<std::size_t> source{};
+        std::optional<std::size_t> found{};
         std::size_t offers{};
         for (std::size_t i = 0; i < block->operators.size(); ++i) {
             auto const& op = block->operators[i];
             if (op.kind == remote_operator_kind::scan || op.kind == remote_operator_kind::find) {
-                if (source) {
+                if (found) {
                     return "operator graph must contain exactly one source";
                 }
-                source = i;
+                found = i;
             }
             if (op.kind == remote_operator_kind::offer) {
                 ++offers;
@@ -543,14 +561,23 @@ private:
                 return "operator graph must not branch";
             }
         }
-        if (!source) {
+        if (!found) {
             return "operator graph must contain exactly one source";
         }
         if (offers != 1) {
             return "operator graph must contain exactly one offer";
         }
+        source = *found;
+        return {};
+    }
+
+    /**
+     * @brief follows the chain from the source to the offer and records the operator order.
+     */
+    std::optional<std::string> build_order(std::unordered_map<std::uint64_t, std::size_t> const& consumers,
+                                           std::size_t source) {
         std::unordered_set<std::size_t> visited{};
-        auto current = *source;
+        auto current = source;
         while (visited.emplace(current).second) {
             order.push_back(current);
             auto const& op = block->operators[current];
@@ -570,21 +597,37 @@ private:
             block->operators[order.back()].kind != remote_operator_kind::offer) {
             return "operator graph contains a cycle or disconnected operators";
         }
+        return {};
+    }
+
+    std::optional<std::string> validate_ordered_operator(remote_operator const& op, std::size_t position) {
+        if (auto error = validate_operator_shape(op, position)) {
+            return error;
+        }
+        if (auto error = validate_connections(op, position)) {
+            return error;
+        }
+        if (auto error = validate_source(op)) {
+            return error;
+        }
+        if (auto error = validate_filter_project(op)) {
+            return error;
+        }
+        return validate_offer(op);
+    }
+
+    // The connection graph checks are order dependent and determine which plan error is reported first.
+    std::optional<std::string> validate_operators() {
+        std::unordered_map<std::uint64_t, std::size_t> consumers{};
+        std::size_t source{};
+        if (auto error = index_operators(consumers, source)) {
+            return error;
+        }
+        if (auto error = build_order(consumers, source)) {
+            return error;
+        }
         for (std::size_t i = 0; i < order.size(); ++i) {
-            auto const& op = block->operators[order[i]];
-            if (auto error = validate_operator_shape(op, i)) {
-                return error;
-            }
-            if (auto error = validate_connections(op, i)) {
-                return error;
-            }
-            if (auto error = validate_source(op)) {
-                return error;
-            }
-            if (auto error = validate_filter_project(op)) {
-                return error;
-            }
-            if (auto error = validate_offer(op)) {
+            if (auto error = validate_ordered_operator(block->operators[order[i]], i)) {
                 return error;
             }
         }
@@ -628,8 +671,52 @@ std::optional<std::string> validate_remote_execution_block(
 }
 
 // Keep field decoding in wire order so the first reported decode error remains stable.
-static std::optional<std::string> decode_operator(  // NOLINT(readability-function-cognitive-complexity)
-    dqproto::Operator const& op, remote_operator& target, bool& unsupported) {
+static std::optional<std::string> decode_source(dqproto::Operator const& op, remote_operator& target,
+                                                bool& unsupported) {
+    auto lower_kind = decode(op.source().lower().kind());
+    auto upper_kind = decode(op.source().upper().kind());
+    if (!lower_kind || !upper_kind) {
+        unsupported = true;
+        return id_error("operator", op.operator_id(), "has unknown endpoint kind");
+    }
+    remote_source decoded_source{};
+    decoded_source.table_name = op.source().storage().table_name();
+    decoded_source.index_name = op.source().storage().index_name();
+    auto const& identity = op.source().storage().remote_definition_id();
+    if (!identity.empty()) {
+        auto value = parse_definition_id(identity);
+        if (!value) {
+            return "invalid remote storage definition ID";
+        }
+        decoded_source.definition_id = value;
+    }
+    decoded_source.lower_endpoint_kind = *lower_kind;
+    decoded_source.upper_endpoint_kind = *upper_kind;
+    decoded_source.lower_key_expression_indexes.assign(op.source().lower().key_expression_indexes().begin(),
+                                                   op.source().lower().key_expression_indexes().end());
+    decoded_source.upper_key_expression_indexes.assign(op.source().upper().key_expression_indexes().begin(),
+                                                   op.source().upper().key_expression_indexes().end());
+    decoded_source.find_key_expression_indexes.assign(op.source().find_key_expression_indexes().begin(),
+                                                  op.source().find_key_expression_indexes().end());
+    decoded_source.lower_key_count = decoded_source.lower_key_expression_indexes.size();
+    decoded_source.upper_key_count = decoded_source.upper_key_expression_indexes.size();
+    decoded_source.find_key_count = decoded_source.find_key_expression_indexes.size();
+    if (op.source().limit_presence_case() == dqproto::Source::kLimit) {
+        decoded_source.limit = op.source().limit();
+    }
+    for (auto const& column : op.source().columns()) {
+        decoded_source.columns.push_back({column.column_name(), column.destination_variable_id(),
+            column.column_index_presence_case() == dqproto::SourceColumn::kColumnIndex
+                ? std::optional<std::uint32_t>{column.column_index()} : std::nullopt,
+            column.type_payload()});
+    }
+    target.source = std::move(decoded_source);
+    return {};
+}
+
+// Keep field decoding in wire order so the first reported decode error remains stable.
+static std::optional<std::string> decode_operator(dqproto::Operator const& op, remote_operator& target,
+                                                  bool& unsupported) {
     auto kind = decode(op.kind());
     if (!kind) {
         unsupported = op.kind() != dqproto::OPERATOR_KIND_UNSPECIFIED;
@@ -644,44 +731,9 @@ static std::optional<std::string> decode_operator(  // NOLINT(readability-functi
         target.output_value_id = op.output_value_id();
     }
     if (op.has_source()) {
-        auto lower_kind = decode(op.source().lower().kind());
-        auto upper_kind = decode(op.source().upper().kind());
-        if (!lower_kind || !upper_kind) {
-            unsupported = true;
-            return id_error("operator", op.operator_id(), "has unknown endpoint kind");
+        if (auto error = decode_source(op, target, unsupported)) {
+            return error;
         }
-        remote_source decoded_source{};
-        decoded_source.table_name = op.source().storage().table_name();
-        decoded_source.index_name = op.source().storage().index_name();
-        auto const& identity = op.source().storage().remote_definition_id();
-        if (!identity.empty()) {
-            auto value = parse_definition_id(identity);
-            if (!value) {
-                return "invalid remote storage definition ID";
-            }
-            decoded_source.definition_id = value;
-        }
-        decoded_source.lower_endpoint_kind = *lower_kind;
-        decoded_source.upper_endpoint_kind = *upper_kind;
-        decoded_source.lower_key_expression_indexes.assign(op.source().lower().key_expression_indexes().begin(),
-                                                       op.source().lower().key_expression_indexes().end());
-        decoded_source.upper_key_expression_indexes.assign(op.source().upper().key_expression_indexes().begin(),
-                                                       op.source().upper().key_expression_indexes().end());
-        decoded_source.find_key_expression_indexes.assign(op.source().find_key_expression_indexes().begin(),
-                                                      op.source().find_key_expression_indexes().end());
-        decoded_source.lower_key_count = decoded_source.lower_key_expression_indexes.size();
-        decoded_source.upper_key_count = decoded_source.upper_key_expression_indexes.size();
-        decoded_source.find_key_count = decoded_source.find_key_expression_indexes.size();
-        if (op.source().limit_presence_case() == dqproto::Source::kLimit) {
-            decoded_source.limit = op.source().limit();
-        }
-        for (auto const& column : op.source().columns()) {
-            decoded_source.columns.push_back({column.column_name(), column.destination_variable_id(),
-                column.column_index_presence_case() == dqproto::SourceColumn::kColumnIndex
-                    ? std::optional<std::uint32_t>{column.column_index()} : std::nullopt,
-                column.type_payload()});
-        }
-        target.source = std::move(decoded_source);
     }
     if (op.filter_expression_index_presence_case() == dqproto::Operator::kFilterExpressionIndex) {
         target.filter_expression_index = op.filter_expression_index();

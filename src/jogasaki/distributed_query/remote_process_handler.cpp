@@ -703,9 +703,51 @@ dq::remote_process_result remote_process_handler::execute_stream(std::string_vie
     return execute_impl(payload, is_cancelled, sink);
 }
 
+/**
+ * @brief classifies a failure to build the execution graph of a remote execution block.
+ */
+[[nodiscard]] static dq::remote_process_result graph_build_failure(remote_execution_graph_build_result& graph,
+                                                                   catalog_graph_resolver const& resolver) {
+    if (graph.unsupported) {
+        return {false, {}, std::move(graph.error), remote_error::unsupported};
+    }
+    if (graph.invalid_request) {
+        return {false, {}, std::move(graph.error), remote_error::invalid_request};
+    }
+    if (resolver.catalog_mismatch()) {
+        return {false, {}, "remote index definition does not match worker catalog", remote_error::failed_precondition};
+    }
+    return {false,
+            {},
+            std::move(graph.error),
+            resolver.unsupported_column() ? remote_error::unsupported : remote_error::failed_precondition};
+}
+
+/**
+ * @brief checks that the compiled output matches the result schema of the remote execution block.
+ * @return the failure, or empty if they match
+ */
+[[nodiscard]] static std::optional<dq::remote_process_result>
+validate_result_schema(remote_execution_block const& block, meta::record_meta const& output) {
+    if (!remote_output_supported(output)) {
+        return dq::remote_process_result{false, {}, "unsupported remote output type", remote_error::unsupported};
+    }
+    if (block.result_schema.size() != output.field_count()) {
+        return dq::remote_process_result{
+            false, {}, "remote result schema width mismatch", remote_error::invalid_request};
+    }
+    for (std::size_t i = 0; i < block.result_schema.size(); ++i) {
+        auto expected = decode_remote_type(block.result_schema[i].type_payload);
+        if (!expected || utils::type_for(*expected) != output.at(i)) {
+            return dq::remote_process_result{
+                false, {}, "remote result schema type mismatch", remote_error::invalid_request};
+        }
+    }
+    return std::nullopt;
+}
+
 // Decode, validation, transaction setup, and result streaming intentionally share one ordered failure path.
-dq::remote_process_result remote_process_handler::execute_impl(  // NOLINT(readability-function-cognitive-complexity)
-                                                               std::string_view payload,
+dq::remote_process_result remote_process_handler::execute_impl(std::string_view payload,
                                                                cancellation_check const& is_cancelled,
                                                                result_sink const& sink,
                                                                record_sink const& records) {
@@ -731,17 +773,7 @@ dq::remote_process_result remote_process_handler::execute_impl(  // NOLINT(reada
     catalog_graph_resolver resolver{*database_, *decoded.block, decoded.operator_order};
     auto graph = build_remote_execution_graph(*decoded.block, resolver);
     if (!graph) {
-        if (graph.unsupported) {
-            return {false, {}, std::move(graph.error), remote_error::unsupported};
-        }
-        if (!graph.invalid_request && resolver.catalog_mismatch()) {
-            return {false, {}, "remote index definition does not match worker catalog", remote_error::failed_precondition};
-        }
-        return {false,
-                {},
-                std::move(graph.error),
-                graph.invalid_request ? remote_error::invalid_request
-                                      : (resolver.unsupported_column() ? remote_error::unsupported : remote_error::failed_precondition)};
+        return graph_build_failure(graph, resolver);
     }
 
     auto compiled = compile_remote_execution_graph(*graph.graph);
@@ -753,18 +785,8 @@ dq::remote_process_result remote_process_handler::execute_impl(  // NOLINT(reada
     }
 
     auto forward = plan::impl::create(resolver.output(), *compiled.compiled_info);
-    if (!remote_output_supported(*forward.output_meta())) {
-        return {false, {}, "unsupported remote output type", remote_error::unsupported};
-    }
-    if (decoded.block->result_schema.size() != forward.output_meta()->field_count()) {
-        return {false, {}, "remote result schema width mismatch", remote_error::invalid_request};
-    }
-    for (std::size_t i = 0; i < decoded.block->result_schema.size(); ++i) {
-        auto const& column = decoded.block->result_schema[i];
-        auto expected = decode_remote_type(column.type_payload);
-        if (!expected || utils::type_for(*expected) != forward.output_meta()->at(i)) {
-            return {false, {}, "remote result schema type mismatch", remote_error::invalid_request};
-        }
+    if (auto error = validate_result_schema(*decoded.block, *forward.output_meta())) {
+        return std::move(*error);
     }
     dq::remote_process_observation observed{};
     dq::remote_process_result result{};

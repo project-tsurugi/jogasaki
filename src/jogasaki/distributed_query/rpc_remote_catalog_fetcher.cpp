@@ -43,9 +43,62 @@ namespace wire = ::tateyama::grpc::proto;
     return "catalog-" + reference.catalog_name + "-" + std::to_string(++sequence);
 }
 
+/**
+ * @brief reads every response of GetRemoteCatalog into the assembler.
+ * @details After the assembler rejects a response, the call is cancelled and the rest of the stream is drained.
+ * @param wire_status the first rejection by the assembler, or error_code::none
+ * @param wire_error the diagnostic of the rejection
+ * @return the final status of the call
+ * @throws std::exception if the transport fails unexpectedly
+ */
+[[nodiscard]] static grpc::Status read_catalog_stream(std::shared_ptr<grpc::ChannelInterface> const& channel,
+                                                      std::chrono::system_clock::time_point deadline,
+                                                      wire::RemoteCatalogRequest const& request,
+                                                      remote_catalog_fragment_assembler& assembler,
+                                                      error_code& wire_status, std::string& wire_error) {
+    grpc::ClientContext context{};
+    context.set_deadline(deadline);
+    auto stub = wire::DistributedQueryService::NewStub(channel);
+    auto reader = stub->GetRemoteCatalog(&context, request);
+    wire::RemoteCatalogResponse response{};
+    while (reader->Read(&response)) {
+        if (wire_status != error_code::none) {
+            continue; // drain after cancellation
+        }
+        if (auto rc = assembler.accept(response, wire_error); rc != error_code::none) {
+            wire_status = rc;
+            context.TryCancel();
+        }
+    }
+    return reader->Finish();
+}
+
+/**
+ * @brief decodes the assembled catalog of a successful call.
+ * @return error_code::none and the catalog in result, or the decoding error with its diagnostic
+ */
+[[nodiscard]] static error_code finish_catalog(remote_catalog_reference const& reference,
+                                               remote_catalog_fragment_assembler& assembler,
+                                               remote_catalog_information& result, std::string& diagnostic) {
+    remote_catalog_information decoded{};
+    auto rc = assembler.finish(decoded, diagnostic);
+    if (rc == error_code::none) {
+        result = std::move(decoded);
+        return rc;
+    }
+    if (rc == error_code::sql_execution_exception || rc == error_code::unsupported_runtime_feature_exception) {
+        bool unsupported = rc == error_code::unsupported_runtime_feature_exception;
+        LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
+                     << " internal_code:" << (unsupported ? "UNSUPPORTED_REMOTE_CATALOG" : "INVALID_REMOTE_CATALOG")
+                     << " reason:" << diagnostic;
+        diagnostic = unsupported ? "[distributed-query] unsupported remote catalog definition"
+                                 : "[distributed-query] invalid remote catalog definition";
+    }
+    return rc;
+}
+
 // The RPC lifecycle and its SQL-error mapping must preserve their current diagnostic order.
-error_code rpc_remote_catalog_fetcher::fetch(  // NOLINT(readability-function-cognitive-complexity)
-                                             remote_catalog_reference const& reference,
+error_code rpc_remote_catalog_fetcher::fetch(remote_catalog_reference const& reference,
                                              std::shared_ptr<grpc::ChannelInterface> const& channel,
                                              std::chrono::system_clock::time_point deadline,
                                              remote_catalog_information& result, std::string& diagnostic,
@@ -72,21 +125,7 @@ error_code rpc_remote_catalog_fetcher::fetch(  // NOLINT(readability-function-co
     std::string wire_error{};
     grpc::Status final{};
     try {
-        grpc::ClientContext context{};
-        context.set_deadline(deadline);
-        auto stub = wire::DistributedQueryService::NewStub(channel);
-        auto reader = stub->GetRemoteCatalog(&context, request);
-        wire::RemoteCatalogResponse response{};
-        while (reader->Read(&response)) {
-            if (wire_status != error_code::none) {
-                continue; // drain after cancellation
-            }
-            if (auto rc = assembler.accept(response, wire_error); rc != error_code::none) {
-                wire_status = rc;
-                context.TryCancel();
-            }
-        }
-        final = reader->Finish();
+        final = read_catalog_stream(channel, deadline, request, assembler, wire_status, wire_error);
     } catch (std::exception const& e) {
         assembler.reset();
         LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
@@ -112,20 +151,7 @@ error_code rpc_remote_catalog_fetcher::fetch(  // NOLINT(readability-function-co
         rc = mapped.code;
         diagnostic = remote_rpc_message("GetRemoteCatalog", mapped);
     } else {
-        remote_catalog_information decoded{};
-        rc = assembler.finish(decoded, diagnostic);
-        if (rc == error_code::sql_execution_exception || rc == error_code::unsupported_runtime_feature_exception) {
-            LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
-                         << " internal_code:" << (rc == error_code::unsupported_runtime_feature_exception
-                              ? "UNSUPPORTED_REMOTE_CATALOG" : "INVALID_REMOTE_CATALOG")
-                         << " reason:" << diagnostic;
-            diagnostic = rc == error_code::unsupported_runtime_feature_exception
-                ? "[distributed-query] unsupported remote catalog definition"
-                : "[distributed-query] invalid remote catalog definition";
-        }
-        if (rc == error_code::none) {
-            result = std::move(decoded);
-        }
+        rc = finish_catalog(reference, assembler, result, diagnostic);
     }
     if (failure && !*failure && rc != error_code::none) {
         *failure = create_error_info(rc, diagnostic, status::err_unknown);

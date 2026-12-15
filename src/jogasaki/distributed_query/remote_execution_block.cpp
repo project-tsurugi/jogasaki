@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -36,6 +37,7 @@
 #include <takatori/scalar/immediate.h>
 #include <takatori/scalar/unary.h>
 #include <takatori/scalar/variable_reference.h>
+#include <takatori/util/optional_ptr.h>
 #include <yugawara/binding/external_relation_info.h>
 #include <yugawara/binding/extract.h>
 #include <yugawara/compiled_info.h>
@@ -324,8 +326,54 @@ public:
         return index;
     }
 
+    using external_relation_ptr =
+        takatori::util::optional_ptr<yugawara::binding::external_relation_info const>;
+
+    /**
+     * @brief resolves the result column position of an output mapping.
+     * @param position the position in offer order, used without a result order or an external relation
+     * @return the result column position, or empty after reporting the mismatch
+     */
+    [[nodiscard]] std::optional<std::size_t> output_column_id(relation::step::offer::column const& mapping,
+                                                              external_relation_ptr external, std::size_t position) {
+        if (result_order_ != nullptr &&
+            std::find(result_order_->begin(), result_order_->end(), mapping.destination()) == result_order_->end()) {
+            fail(error_code::compile_exception, "unresolved output column order");
+            return std::nullopt;
+        }
+        auto column_id = result_order_ ? result_order_->index(mapping.destination()) : position;
+        if (!external) {
+            return column_id;
+        }
+        // Native external columns define the output layout, independent of offer order.
+        auto const& columns = external->columns();
+        auto it = std::find(columns.begin(), columns.end(), mapping.destination());
+        if (it == columns.end()) {
+            fail(error_code::compile_exception, "unresolved external output column");
+            return std::nullopt;
+        }
+        auto external_position = static_cast<std::size_t>(it - columns.begin());
+        if (result_order_ && column_id != external_position) {
+            fail(error_code::compile_exception, "output column order mismatch");
+            return std::nullopt;
+        }
+        return external_position;
+    }
+
+    [[nodiscard]] remote_result_column result_column_of(relation::step::offer::column const& mapping,
+                                                        std::size_t column_id) const {
+        remote_result_column result{column_id, {}, result_meta_ ? result_meta_->nullable(column_id) : false};
+        if (compiled_info_) {
+            std::ostringstream type{};
+            type << compiled_info_->type_of(mapping.destination());
+            result.type = type.str();
+            result.type_payload = encode_remote_type(compiled_info_->type_of(mapping.destination()));
+        }
+        return result;
+    }
+
     // Output mapping checks are ordered to keep the first reported mismatch stable.
-    [[nodiscard]] bool create_offer_payload(relation::step::offer const& offer, remote_operator& op) {  // NOLINT(readability-function-cognitive-complexity)
+    [[nodiscard]] bool create_offer_payload(relation::step::offer const& offer, remote_operator& op) {
         auto external = yugawara::binding::extract_if<yugawara::binding::external_relation_info>(offer.destination());
         auto external_relation_id = external ? static_cast<std::uint64_t>(external->relation_id()) : 0;
         if (external && external->columns().size() != offer.columns().size()) {
@@ -347,26 +395,11 @@ public:
                 return false;
             }
             destinations.emplace_back(mapping.destination());
-            if (result_order_ != nullptr && std::find(result_order_->begin(), result_order_->end(), mapping.destination()) == result_order_->end()) {
-                fail(error_code::compile_exception, "unresolved output column order");
+            auto resolved = output_column_id(mapping, external, op.offer->columns.size());
+            if (!resolved) {
                 return false;
             }
-            auto column_id = result_order_ ? result_order_->index(mapping.destination()) : op.offer->columns.size();
-            if (external) {
-                // Native external columns define the output layout, independent of offer order.
-                auto const& columns = external->columns();
-                auto it = std::find(columns.begin(), columns.end(), mapping.destination());
-                if (it == columns.end()) {
-                    fail(error_code::compile_exception, "unresolved external output column");
-                    return false;
-                }
-                auto position = static_cast<std::size_t>(it - columns.begin());
-                if (result_order_ && column_id != position) {
-                    fail(error_code::compile_exception, "output column order mismatch");
-                    return false;
-                }
-                column_id = position;
-            }
+            auto column_id = *resolved;
             if (column_id >= assigned.size() || assigned[column_id]) {
                 fail(error_code::compile_exception, "invalid or duplicate output column mapping");
                 return false;
@@ -375,14 +408,7 @@ public:
             auto source = referenced_variable(mapping.source());
             if (!source) return false;
             op.offer->columns.emplace_back(remote_offer_column{*source, column_id});
-            remote_result_column result_column{column_id, {}, result_meta_ ? result_meta_->nullable(column_id) : false};
-            if (compiled_info_) {
-                std::ostringstream type{};
-                type << compiled_info_->type_of(mapping.destination());
-                result_column.type = type.str();
-                result_column.type_payload = encode_remote_type(compiled_info_->type_of(mapping.destination()));
-            }
-            block_->result_schema[column_id] = std::move(result_column);
+            block_->result_schema[column_id] = result_column_of(mapping, column_id);
         }
         return true;
     }

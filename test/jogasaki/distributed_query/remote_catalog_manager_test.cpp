@@ -149,7 +149,10 @@ TEST_F(remote_catalog_manager_test, failed_fetch_preserves_published_view) {
     ASSERT_EQ(error_code::none, manager.create({"first", "worker"}, channels));
     auto before = manager.snapshot();
     fetcher->result = error_code::sql_execution_exception;
-    EXPECT_NE(error_code::none, manager.create({"second", "worker"}, channels, diagnostic));
+    std::shared_ptr<error::error_info> failure{};
+    EXPECT_EQ(error_code::sql_execution_exception, manager.create({"second", "worker"}, channels, diagnostic, &failure));
+    ASSERT_TRUE(failure);
+    EXPECT_EQ("[distributed-query] remote catalog retrieval failed", failure->message());
     EXPECT_EQ(before, manager.snapshot());
     EXPECT_FALSE(manager.find_catalog("second"));
     EXPECT_FALSE(diagnostic.empty());

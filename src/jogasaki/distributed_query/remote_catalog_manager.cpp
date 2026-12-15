@@ -434,8 +434,8 @@ template <class Function>
 
 /**
  * @brief finds a data type outside the catalog transfer scope.
- * @details Such a catalog fails as unsupported rather than invalid (L3-02 data type), so this runs before the
- * structural validation. It only scans the flat declaration lists, and leaves missing types to validate().
+ * @details Such a catalog fails as unsupported rather than invalid (L3-02 data type). This runs after the structural
+ * validation, so a malformed catalog is reported as invalid even if it also has such a type.
  * @return empty if every type is supported, or the reason
  */
 [[nodiscard]] static std::string find_unsupported_type(remote_catalog_information const& info) {
@@ -459,7 +459,7 @@ template <class Function>
 
 /**
  * @brief validates the structure of the fetched catalog.
- * @pre find_unsupported_type(info) is empty
+ * @details Whether each type is in the transfer scope is checked separately by find_unsupported_type().
  */
 [[nodiscard]] static std::string validate(remote_catalog_information const& info) {
     std::vector<std::optional<std::size_t>> table_owner{};
@@ -716,10 +716,9 @@ error_code remote_catalog_manager::fetch(remote_catalog_reference const& referen
     }
     diagnostic = "remote catalog fetch failed (" + std::string{to_string_view(rc)} + "): " + diagnostic;
     if (failure && !*failure) {
+        // A fetcher reports an invalid catalog with its own failure; the code alone cannot tell it from an RPC error.
         auto message = rc == error_code::unsupported_runtime_feature_exception
                            ? "[distributed-query] unsupported remote catalog definition"
-                       : rc == error_code::sql_execution_exception
-                           ? "[distributed-query] invalid remote catalog definition"
                            : "[distributed-query] remote catalog retrieval failed";
         *failure = create_error_info(rc, message, status::err_unknown);
     }
@@ -732,17 +731,6 @@ error_code remote_catalog_manager::resolve(remote_catalog_reference const& refer
                                            std::shared_ptr<remote_catalog_snapshot const>& part,
                                            std::string& diagnostic,
                                            std::shared_ptr<error::error_info>* failure) const {
-    // data types outside the transfer scope
-    if (auto unsupported = find_unsupported_type(info); !unsupported.empty()) {
-        diagnostic = "unsupported remote catalog: " + unsupported;
-        LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
-                     << " internal_code:UNSUPPORTED_REMOTE_CATALOG reason:" << unsupported;
-        if (failure) {
-            *failure = create_error_info(error_code::unsupported_runtime_feature_exception,
-                "[distributed-query] unsupported remote catalog definition", status::err_unsupported);
-        }
-        return error_code::unsupported_runtime_feature_exception;
-    }
     // semantic validation
     if (auto error = validate(info); !error.empty()) {
         diagnostic = "invalid remote catalog: " + error;
@@ -753,6 +741,17 @@ error_code remote_catalog_manager::resolve(remote_catalog_reference const& refer
                 "[distributed-query] invalid remote catalog definition", status::err_invalid_state);
         }
         return error_code::sql_execution_exception;
+    }
+    // data types outside the transfer scope
+    if (auto unsupported = find_unsupported_type(info); !unsupported.empty()) {
+        diagnostic = "unsupported remote catalog: " + unsupported;
+        LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
+                     << " internal_code:UNSUPPORTED_REMOTE_CATALOG reason:" << unsupported;
+        if (failure) {
+            *failure = create_error_info(error_code::unsupported_runtime_feature_exception,
+                "[distributed-query] unsupported remote catalog definition", status::err_unsupported);
+        }
+        return error_code::unsupported_runtime_feature_exception;
     }
     // coordinator-side definition IDs
     if (auto reserved = reserve_function_ids(info, lease, diagnostic); reserved != error_code::none) {

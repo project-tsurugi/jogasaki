@@ -19,6 +19,8 @@
 
 #include <jogasaki/datastore/get_datastore.h>
 #include <jogasaki/error/error_info_factory.h>
+#include <jogasaki/logging.h>
+#include <jogasaki/logging_helper.h>
 
 namespace jogasaki::datastore {
 
@@ -50,9 +52,15 @@ static status register_lob_impl(
             out = tx->blob_pool()->duplicate_data(in);
         }
     } catch (limestone::api::limestone_blob_exception const& e) {
-        // assuming only the possible scenario is IO error with register_file
+        // the exception message is for server logs and may contain internal details (e.g. file paths),
+        // so it is logged here and not returned to the client
+        LOG_LP(ERROR) << "failed to register lob data: " << e.what();
         status res = status::err_io_error;
-        error = create_error_info(error_code::lob_file_io_error, e.what(), res);
+        error = create_error_info(
+            error_code::lob_file_io_error,
+            "I/O error occurred while accessing BLOB/CLOB data. See the server log for details.",
+            res
+        );
         return res;
     }
     return status::ok;

@@ -456,7 +456,7 @@ TEST(remote_catalog_codec_test, decoder_rejects_malformed_and_unknown_wire_value
     };
     std::vector<invalid_case> cases{
         {"missing oneof", [](auto& c) { c.mutable_column_list(0)->mutable_data_type()->Clear(); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"unknown oneof case", [](auto& c) {
             // field 21 of RemoteDataType: a case added by a later minor version
             ASSERT_TRUE(c.mutable_column_list(0)->mutable_data_type()->ParseFromString(std::string{"\xaa\x01\x00", 3}));
@@ -466,50 +466,50 @@ TEST(remote_catalog_codec_test, decoder_rejects_malformed_and_unknown_wire_value
         {"interval", [](auto& c) { c.mutable_column_list(0)->mutable_data_type()->mutable_datetime_interval_type(); },
             error_code::unsupported_runtime_feature_exception},
         {"missing column type", [](auto& c) { c.mutable_column_list(0)->clear_data_type(); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"missing return type", [](auto& c) { c.mutable_function_list(0)->clear_return_type(); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"nested table column without type", [](auto& c) {
             for (auto& f : *c.mutable_function_list()) {
                 if (f.return_type().has_table_type()) f.mutable_return_type()->mutable_table_type()->mutable_columns(0)->clear_data_type();
             }
-        }, error_code::internal_exception},
+        }, error_code::sql_execution_exception},
         {"zero precision", [](auto& c) { c.mutable_column_list(1)->mutable_data_type()->mutable_decimal_type()->set_precision(0); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"unspecified index feature", [](auto& c) { c.mutable_index_list(0)->add_features(wire::REMOTE_INDEX_FEATURE_UNSPECIFIED); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"duplicate index feature", [](auto& c) {
             auto* i = c.mutable_index_list(0);
             i->add_features(i->features(0)); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"unknown index feature", [](auto& c) {
             c.mutable_index_list(0)->add_features(static_cast<wire::RemoteIndexFeature>(99)); },
             error_code::unsupported_runtime_feature_exception},
         {"unspecified function feature", [](auto& c) {
             c.mutable_function_list(0)->add_features(wire::REMOTE_FUNCTION_FEATURE_UNSPECIFIED); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"duplicate function feature", [](auto& c) {
             auto* f = c.mutable_function_list(0);
             f->add_features(f->features(0)); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"unknown function feature", [](auto& c) {
             c.mutable_function_list(0)->add_features(static_cast<wire::RemoteFunctionFeature>(99)); },
             error_code::unsupported_runtime_feature_exception},
         {"unspecified sort direction", [](auto& c) {
             c.mutable_index_list(0)->mutable_keys(0)->set_direction(wire::REMOTE_SORT_DIRECTION_UNSPECIFIED); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"unknown sort direction", [](auto& c) {
             c.mutable_index_list(0)->mutable_keys(0)->set_direction(static_cast<wire::RemoteSortDirection>(99)); },
             error_code::unsupported_runtime_feature_exception},
         {"schema table out of range", [](auto& c) { c.mutable_schema_list(0)->add_table_index_list(1); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"table column out of range", [](auto& c) {
             c.mutable_table_list(0)->add_column_index_list(static_cast<std::uint64_t>(c.column_list_size())); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"index table out of range", [](auto& c) { c.mutable_index_list(0)->set_table_index(1); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
         {"key column out of range", [](auto& c) { c.mutable_index_list(0)->mutable_keys(0)->set_column_index(1000); },
-            error_code::internal_exception},
+            error_code::sql_execution_exception},
     };
     for (auto const& entry : cases) {
         auto message = base;
@@ -763,7 +763,7 @@ TEST(remote_catalog_codec_test, enumeration_failure_preserves_destination) {
     wire::RemoteCatalog message{};
     message.add_schema_list()->set_schema_name("previous");
     std::string diagnostic{};
-    EXPECT_EQ(error_code::internal_exception, remote_catalog_encoder{}.encode(*source, message, diagnostic));
+    EXPECT_EQ(error_code::sql_execution_exception, remote_catalog_encoder{}.encode(*source, message, diagnostic));
     ASSERT_EQ(1, message.schema_list_size());
     EXPECT_EQ("previous", message.schema_list(0).schema_name());
     EXPECT_EQ(0, message.table_list_size());

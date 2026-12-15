@@ -84,7 +84,7 @@ process_locations_result capture_process_locations(
             continue;
         }
         if (ids.size() != 1) {
-            return {{}, "remote execution requires exactly one executable location per process", error_code::compile_exception};
+            return {{}, "a process has multiple remote executable locations", error_code::compile_exception};
         }
         auto id = *ids.begin();
         std::string server{};

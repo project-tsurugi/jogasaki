@@ -36,8 +36,8 @@ public:
      * @return error_code::none,
      * error_code::unsupported_runtime_feature_exception for an unknown oneof case or enum value, or a remote execution
      * excluded type (BIT, INTERVAL),
-     * error_code::internal_exception for a missing oneof value or required message, an unspecified or duplicate enum
-     * value, an invalid type parameter, or an index out of range;
+     * error_code::sql_execution_exception for a missing oneof value or required message, an unspecified or duplicate
+     * enum value, an invalid type parameter, or an index out of range;
      * destination is unchanged on failure
      */
     [[nodiscard]] error_code decode(

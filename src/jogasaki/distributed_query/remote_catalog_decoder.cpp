@@ -162,7 +162,7 @@ private:
     error_code result_{error_code::none};
     std::string error_{};
 
-    bool corrupt(std::string message) { return fail(error_code::internal_exception, std::move(message)); }
+    bool corrupt(std::string message) { return fail(error_code::sql_execution_exception, std::move(message)); }
     bool unsupported(std::string message) { return fail(error_code::unsupported_runtime_feature_exception, std::move(message)); }
     bool context(std::string const& where) {
         error_ += " in " + where;
@@ -343,7 +343,7 @@ error_code remote_catalog_decoder::decode(
     } catch (std::exception const& e) {
         // Takatori rejects invalid type parameters by throwing
         diagnostic = std::string{"invalid RemoteCatalog: "} + e.what();
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     destination = std::move(result);
     return error_code::none;

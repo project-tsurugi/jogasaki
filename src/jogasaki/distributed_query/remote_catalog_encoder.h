@@ -35,7 +35,7 @@ public:
     /**
      * @return error_code::none, error_code::unsupported_runtime_feature_exception for a declaration or data type
      * outside remote execution (BIT, INTERVAL, array, record, row_reference, declared, extension, or an unknown
-     * feature), or error_code::internal_exception for any other failure; destination is unchanged on failure
+     * feature), or error_code::sql_execution_exception for any other failure; destination is unchanged on failure
      */
     [[nodiscard]] error_code encode(
         ::yugawara::schema::catalog const& source,

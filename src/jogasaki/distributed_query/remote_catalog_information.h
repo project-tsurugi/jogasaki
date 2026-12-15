@@ -108,7 +108,7 @@ struct remote_catalog_information {
  * ownership, order and 0-origin transfer indices are fixed here. Tests also use it to
  * exercise the same encoding path as a real fetch. An absent table/index definition_id remains absent; the valid ID zero is not a sentinel.
  * @return error_code::none on success, error_code::unsupported_runtime_feature_exception for a declaration outside
- * remote execution, or error_code::internal_exception if enumeration fails; destination is unchanged on failure
+ * remote execution, or error_code::sql_execution_exception if enumeration fails; destination is unchanged on failure
  */
 [[nodiscard]] error_code describe_remote_catalog(
     yugawara::schema::catalog const& source,

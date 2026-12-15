@@ -145,7 +145,7 @@ namespace wire = ::tateyama::grpc::proto;
                                             std::string& error) {
     if (!type) {
         error = "missing data type";
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     return encode_type(*type, out, error);
 }
@@ -358,7 +358,7 @@ error_code remote_catalog_encoder::encode(::yugawara::schema::catalog const& sou
         rc = encode_message(plan, message, error);
     } catch (std::exception const& e) {
         error = e.what();
-        rc = error_code::internal_exception;
+        rc = error_code::sql_execution_exception;
     }
     if (rc != error_code::none) {
         diagnostic = "cannot encode remote catalog: " + error;

@@ -213,7 +213,7 @@ public:
             LOG_LP(INFO) << "distributed query job_id:" << (context()->job() ? std::to_string(context()->job()->id()) : "none")
                      << " execution_id:" << (state_->execution_id().empty() ? "none" : state_->execution_id().c_str())
                          << " server:" << server_ << " internal_code:REMOTE_TRANSPORT_EXCEPTION reason:" << e.what();
-            return fail(create_error_info(error_code::internal_exception,
+            return fail(create_error_info(error_code::sql_execution_exception,
                 "[distributed-query] unexpected remote transport error", status::err_unknown));
         }
     }
@@ -299,7 +299,7 @@ private:
         LOG_LP(INFO) << "distributed query job_id:" << (context()->job() ? std::to_string(context()->job()->id()) : "none")
                      << " execution_id:" << (state_->execution_id().empty() ? "none" : state_->execution_id().c_str())
                      << " server:" << server_ << " internal_code:INVALID_REMOTE_RESULT reason:" << reason;
-        return fail(create_error_info(error_code::internal_exception,
+        return fail(create_error_info(error_code::sql_execution_exception,
             "[distributed-query] failed to decode remote result record", status::err_invalid_state));
     }
     model::task_result complete_rpc() {
@@ -325,11 +325,11 @@ private:
                     status::err_resource_limit_reached));
             case local_failure::response_shape:
                 diagnose("INVALID_REMOTE_RESULT");
-                return fail(create_error_info(error_code::internal_exception,
+                return fail(create_error_info(error_code::sql_execution_exception,
                     "[distributed-query] invalid remote response sequence or size", status::err_invalid_state));
             case local_failure::exception:
                 diagnose("REMOTE_TRANSPORT_EXCEPTION");
-                return fail(create_error_info(error_code::internal_exception,
+                return fail(create_error_info(error_code::sql_execution_exception,
                     "[distributed-query] unexpected remote transport error", status::err_unknown));
             case local_failure::none:
                 break;
@@ -487,7 +487,7 @@ std::shared_ptr<model::task> make_remote_process_task(request_context& context, 
     if (server.empty() || !context.remote_catalogs()) {
         LOG_LP(INFO) << "distributed query job_id:" << (context.job() ? std::to_string(context.job()->id()) : "none") << " internal_code:REMOTE_METADATA_MISSING";
         return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
-            error_code::internal_exception, "[distributed-query] required remote execution metadata is missing",
+            error_code::sql_execution_exception, "[distributed-query] required remote execution metadata is missing",
             status::err_invalid_state));
     }
     try {
@@ -509,7 +509,7 @@ std::shared_ptr<model::task> make_remote_process_task(request_context& context, 
             LOG_LP(INFO) << "distributed query server:" << server
                          << " internal_code:REMOTE_IR_GENERATION_FAILED reason:" << error.message;
             return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
-                error_code::internal_exception, "[distributed-query] failed to generate remote execution plan",
+                error_code::sql_execution_exception, "[distributed-query] failed to generate remote execution plan",
                 status::err_invalid_state));
         }
         auto payload = serialize_remote_execution_block_proto(*block);
@@ -523,7 +523,7 @@ std::shared_ptr<model::task> make_remote_process_task(request_context& context, 
     } catch (std::exception const& e) {
         LOG_LP(INFO) << "distributed query internal_code:REMOTE_TRANSPORT_EXCEPTION reason:" << e.what();
         return std::make_shared<failed_remote_process_task>(context, step, create_error_info(
-            error_code::internal_exception, "[distributed-query] unexpected remote transport error",
+            error_code::sql_execution_exception, "[distributed-query] unexpected remote transport error",
             status::err_unknown));
     }
 }

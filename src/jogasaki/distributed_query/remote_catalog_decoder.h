@@ -61,7 +61,7 @@ public:
     /**
      * @param response the next response; its elements are moved out
      * @return error_code::none,
-     * error_code::internal_exception for a sequence gap or an absent or empty fragment, or after a failure,
+     * error_code::sql_execution_exception for a sequence gap or an absent or empty fragment, or after a failure,
      * error_code::sql_execution_exception for a response over the message limit
      */
     [[nodiscard]] error_code accept(::tateyama::grpc::proto::RemoteCatalogResponse& response, std::string& diagnostic);

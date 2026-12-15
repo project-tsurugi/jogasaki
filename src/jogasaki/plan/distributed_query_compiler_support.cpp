@@ -115,7 +115,7 @@ bool process_remote_table(
     auto catalog = catalogs->catalog_for(table);
     if (!catalog) {
         throw_exception(plan_exception(create_error_info(
-            error_code::internal_exception,
+            error_code::sql_execution_exception,
             "Remote table has no owning catalog.", status::err_invalid_state)));
     }
     container->add_remote_catalog_dependency(catalog);
@@ -213,7 +213,7 @@ void apply_remote_process_location(
     auto const* location = locations->find(process);
     if (!location) {
         throw_exception(plan_exception(create_error_info(
-            error_code::internal_exception,
+            error_code::sql_execution_exception,
             "process has no captured operation location",
             status::err_invalid_state
         )));

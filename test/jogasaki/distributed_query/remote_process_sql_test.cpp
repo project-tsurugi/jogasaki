@@ -693,7 +693,7 @@ TEST_F(remote_process_sql_test, task_generation_preserves_failures_without_sendi
                 EXPECT_NE(status::ok, result);
                 ASSERT_TRUE(error);
                 EXPECT_EQ(failure == 2 ? error_code::unsupported_runtime_feature_exception
-                    : error_code::internal_exception, error->code());
+                    : error_code::sql_execution_exception, error->code());
                 EXPECT_EQ(failure == 2 ? "[distributed-query] unsupported remote execution plan"
                     : "[distributed-query] failed to generate remote execution plan", error->message());
             }, true));
@@ -823,7 +823,7 @@ TEST_F(remote_process_sql_test, typed_record_batches_cross_dummy_rpc_without_fra
         EXPECT_EQ(batches++, response.sequence_number());
         ASSERT_EQ(error_code::none, stream.accept(response.SerializeAsString(), [&](auto bytes) {
             data::small_record_store record{meta}; std::string error{};
-            if (!distributed_query::decode_remote_record(bytes, *meta, record.ref(), error)) return error_code::internal_exception;
+            if (!distributed_query::decode_remote_record(bytes, *meta, record.ref(), error)) return error_code::sql_execution_exception;
             values.push_back(record.ref().get_value<std::int64_t>(meta->value_offset(0))); return error_code::none;
         }));
     }
@@ -836,7 +836,7 @@ TEST_F(remote_process_sql_test, response_sequence_gap_fails_sql) {
     builder().text("SELECT C0 FROM remote.worker_schema.T ORDER BY C0").tx(*tx).expect_error(true).st(st).error(info).run();
     EXPECT_EQ(status::err_invalid_state, st);
     ASSERT_TRUE(info);
-    EXPECT_EQ(error_code::internal_exception, info->code());
+    EXPECT_EQ(error_code::sql_execution_exception, info->code());
     EXPECT_EQ("[distributed-query] invalid remote response sequence or size", info->message());
 }
 TEST_F(remote_process_sql_test, response_sequence_duplicate_fails_sql) {
@@ -851,7 +851,7 @@ TEST_F(remote_process_sql_test, response_sequence_duplicate_fails_sql) {
     builder().text("SELECT C0 FROM remote.worker_schema.T ORDER BY C0").tx(*tx).expect_error(true).st(st).error(info).run();
     EXPECT_EQ(status::err_invalid_state, st);
     ASSERT_TRUE(info);
-    EXPECT_EQ(error_code::internal_exception, info->code());
+    EXPECT_EQ(error_code::sql_execution_exception, info->code());
     EXPECT_EQ("[distributed-query] invalid remote response sequence or size", info->message());
 }
 TEST_F(remote_process_sql_test, ok_without_result_message_returns_no_rows) {
@@ -928,7 +928,7 @@ TEST_F(remote_process_sql_test, invalid_row_in_batch_publishes_no_rows_to_forwar
                 EXPECT_EQ(invalid_suffix ? status::err_invalid_state : status::ok, result);
                 if (invalid_suffix) {
                     ASSERT_TRUE(info);
-                    EXPECT_EQ(error_code::internal_exception, info->code());
+                    EXPECT_EQ(error_code::sql_execution_exception, info->code());
                 }
             }, true));
         ASSERT_TRUE(scheduler.injected);

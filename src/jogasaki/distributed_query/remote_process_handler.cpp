@@ -243,8 +243,8 @@ public:
     [[nodiscard]] bool internal_error() const noexcept { return internal_error_; }
     [[nodiscard]] dq::remote_process_result failure() const {
         if (overflow_) return remote_output_failure(error_code::sql_limit_reached_exception);
-        if (internal_error_) return remote_output_failure(error_code::internal_exception);
-        return remote_output_failure(failed_ ? error_code::request_canceled : error_code::internal_exception);
+        if (internal_error_) return remote_output_failure(error_code::sql_execution_exception);
+        return remote_output_failure(failed_ ? error_code::request_canceled : error_code::sql_execution_exception);
     }
     std::string release() { return sink_ || records_ ? std::string{} : std::move(payload_); }
 

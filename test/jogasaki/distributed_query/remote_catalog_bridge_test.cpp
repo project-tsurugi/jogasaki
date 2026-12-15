@@ -193,7 +193,7 @@ TEST_F(remote_catalog_bridge_test, framework_executes_native_external_output_wit
         EXPECT_EQ(error_code::none, stream.accept(response.SerializeAsString(), [&](auto bytes) {
             data::small_record_store record{meta};
             std::string error{};
-            if (!distributed_query::decode_remote_record(bytes, *meta, record.ref(), error)) return error_code::internal_exception;
+            if (!distributed_query::decode_remote_record(bytes, *meta, record.ref(), error)) return error_code::sql_execution_exception;
             values.push_back(record.ref().get_value<std::int64_t>(meta->value_offset(0)));
             return error_code::none;
         }));

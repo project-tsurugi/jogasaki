@@ -48,7 +48,7 @@ error_code remote_record_stream_writer::append(std::string_view record) {
         return failed_;
     }
     if (finished_) {
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     if (cancelled_ && cancelled_()) {
         return failed_ = error_code::request_canceled;
@@ -74,7 +74,7 @@ error_code remote_record_stream_writer::append(std::string_view record) {
 }
 error_code remote_record_stream_writer::flush() {
     if (failed_ != error_code::none) return failed_;
-    if (finished_) return error_code::internal_exception;
+    if (finished_) return error_code::sql_execution_exception;
     if (batch_.record_list().empty()) {
         return error_code::none;
     }
@@ -97,7 +97,7 @@ error_code remote_record_stream_writer::finish() {
         return failed_;
     }
     if (finished_) {
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     if (cancelled_ && cancelled_()) {
         return failed_ = error_code::request_canceled;
@@ -119,13 +119,13 @@ error_code remote_record_stream_reader::accept(std::string_view bytes,
     if (!receive || !batch.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())) ||
         batch.sequence_number() != next_) {
         diagnostic_ = "invalid remote record batch or sequence";
-        return failed_ = error_code::internal_exception;
+        return failed_ = error_code::sql_execution_exception;
     }
     auto meta = std::make_shared<meta::record_meta>(*meta_);
     data::small_record_store record{meta};
     for (auto const& row : batch.record_list()) {
         if (!decode_remote_record(row, *meta_, record.ref(), diagnostic_)) {
-            return failed_ = error_code::internal_exception;
+            return failed_ = error_code::sql_execution_exception;
         }
     }
     for (auto const& row : batch.record_list()) {

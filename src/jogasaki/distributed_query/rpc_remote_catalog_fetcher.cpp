@@ -93,9 +93,9 @@ error_code rpc_remote_catalog_fetcher::fetch(  // NOLINT(readability-function-co
                      << " internal_code:REMOTE_TRANSPORT_EXCEPTION reason:" << e.what();
         diagnostic = "[distributed-query] unexpected remote transport error";
         if (failure) {
-            *failure = create_error_info(error_code::internal_exception, diagnostic, status::err_unknown);
+            *failure = create_error_info(error_code::sql_execution_exception, diagnostic, status::err_unknown);
         }
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
     auto fragments = assembler.fragments();
@@ -114,7 +114,7 @@ error_code rpc_remote_catalog_fetcher::fetch(  // NOLINT(readability-function-co
     } else {
         remote_catalog_information decoded{};
         rc = assembler.finish(decoded, diagnostic);
-        if (rc == error_code::internal_exception || rc == error_code::unsupported_runtime_feature_exception) {
+        if (rc == error_code::sql_execution_exception || rc == error_code::unsupported_runtime_feature_exception) {
             LOG_LP(INFO) << "GetRemoteCatalog server:" << reference.remote_server_name
                          << " internal_code:" << (rc == error_code::unsupported_runtime_feature_exception
                               ? "UNSUPPORTED_REMOTE_CATALOG" : "INVALID_REMOTE_CATALOG")

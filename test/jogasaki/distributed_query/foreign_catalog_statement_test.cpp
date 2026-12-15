@@ -177,7 +177,6 @@ TEST_F(foreign_catalog_statement_test, fetch_sql_error_survives_statement_schedu
     for (auto code : {
             error_code::sql_request_timeout_exception,
             error_code::unsupported_runtime_feature_exception,
-            error_code::internal_exception,
             error_code::sql_execution_exception}) {
         SCOPED_TRACE(code);
         fetcher_->result = code;
@@ -223,7 +222,7 @@ TEST_F(foreign_catalog_statement_test, statement_owns_command_after_caller_chang
     EXPECT_FALSE(catalogs_->find_catalog("changed"));
 }
 
-TEST_F(foreign_catalog_statement_test, unpublished_name_reservation_reports_cc_exception) {
+TEST_F(foreign_catalog_statement_test, unpublished_name_reservation_reports_already_exists) {
     std::promise<void> entered{}, resume{};
     auto entered_future = entered.get_future();
     auto proceed = resume.get_future().share();
@@ -248,9 +247,10 @@ TEST_F(foreign_catalog_statement_test, unpublished_name_reservation_reports_cc_e
     fetcher_->before_fetch = {};
     EXPECT_EQ(std::future_status::ready, duplicate_ready);
     EXPECT_TRUE(still_unpublished);
-    EXPECT_EQ(status::err_serialization_failure, request->status_code());
+    // As with CREATE TABLE, a catalog being created already exists even with IF NOT EXISTS.
+    EXPECT_EQ(status::err_already_exists, request->status_code());
     ASSERT_TRUE(request->error_info());
-    EXPECT_EQ(error_code::cc_exception, request->error_info()->code());
+    EXPECT_EQ(error_code::target_already_exists_exception, request->error_info()->code());
     EXPECT_EQ(error_code::none, result);
     EXPECT_TRUE(catalogs_->find_catalog("remote"));
     EXPECT_EQ(1U, fetcher_->calls.load());

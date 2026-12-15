@@ -30,6 +30,7 @@
 #include <vector>
 #include <gtest/gtest.h>
 
+#include <takatori/type/datetime_interval.h>
 #include <takatori/type/primitive.h>
 #include <takatori/type/table.h>
 #include <yugawara/aggregate/configurable_provider.h>
@@ -42,6 +43,7 @@
 #include <yugawara/storage/configurable_provider.h>
 #include <yugawara/storage/provider.h>
 
+#include <jogasaki/error/error_info.h>
 #include <jogasaki/utils/finally.h>
 #include <jogasaki/distributed_query/remote_catalog_command.h>
 #include <jogasaki/distributed_query/remote_catalog_information.h>
@@ -135,7 +137,7 @@ TEST_F(remote_catalog_manager_test, remote_definition_ids_are_kept_separate_from
 TEST_F(remote_catalog_manager_test, stopped_instance_cannot_restart_but_new_instance_starts_empty) {
     ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels));
     ASSERT_EQ(error_code::none, manager.stop());
-    EXPECT_EQ(error_code::internal_exception, manager.start());
+    EXPECT_EQ(error_code::sql_execution_exception, manager.start());
     remote_catalog_manager restarted{fetcher};
     EXPECT_EQ(error_code::none, restarted.start());
     ASSERT_TRUE(restarted.entries());
@@ -340,7 +342,7 @@ TEST(remote_function_id_registry_test, never_uses_zero_and_requires_shared_owner
     EXPECT_NE(0, lease->aggregate_functions().front());
     remote_function_id_registry unowned{};
     std::shared_ptr<remote_function_id_lease> orphan{};
-    EXPECT_EQ(error_code::internal_exception, unowned.reserve(1, 0, orphan));
+    EXPECT_EQ(error_code::sql_execution_exception, unowned.reserve(1, 0, orphan));
     EXPECT_EQ(0, unowned.reserved_count());
 }
 
@@ -382,14 +384,14 @@ TEST_F(remote_catalog_manager_test, conditional_commands_skip_only_existing_obje
     EXPECT_EQ(error_code::none, execute_create_foreign_catalog({{"skip", "missing"}, false, true}, manager, channels, diagnostic));
     EXPECT_FALSE(manager.find_catalog("skip"));
 }
-TEST_F(remote_catalog_manager_test, conditional_create_does_not_report_success_for_unpublished_reservation) {
+TEST_F(remote_catalog_manager_test, conditional_create_reports_unpublished_reservation_as_existing) {
     std::promise<void> entered{}, resume{};
     auto wait = resume.get_future().share();
     fetcher->before_fetch = [&] { entered.set_value(); wait.wait(); };
     fetcher->result = error_code::sql_execution_exception;
     auto create = std::async(std::launch::async, [&] { return manager.create({"remote", "worker"}, channels); });
     EXPECT_EQ(std::future_status::ready, entered.get_future().wait_for(std::chrono::seconds(5)));
-    EXPECT_EQ(error_code::cc_exception,
+    EXPECT_EQ(error_code::target_already_exists_exception,
         execute_create_foreign_catalog({{"remote", "worker"}, true, false}, manager, channels, diagnostic));
     resume.set_value();
     EXPECT_NE(error_code::none, create.get());
@@ -543,10 +545,6 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         {"no columns", "table has no columns", [](auto& i) {
             i.tables[0].columns.clear(); i.columns.clear(); i.indices.clear(); i.schemas[0].indices.clear();
         }},
-        {"unsupported column type", "unsupported column type", [](auto& i) {
-            i.columns[0].type = std::make_shared<takatori::type::table>(
-                std::vector<takatori::type::table::column_type>{});
-        }},
         {"multiple table owners", "table referenced by multiple owners", [](auto& i) {
             i.schemas.push_back({"other_schema", {0}, {}});
         }},
@@ -576,7 +574,7 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         auto before = manager.snapshot();
         fetcher->info = valid;
         entry.edit(fetcher->info);
-        EXPECT_EQ(error_code::internal_exception, manager.create({"invalid", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::sql_execution_exception, manager.create({"invalid", "worker"}, channels, diagnostic));
         EXPECT_NE(std::string::npos, diagnostic.find(entry.diagnostic)) << diagnostic;
         EXPECT_EQ(before, manager.snapshot());
         EXPECT_EQ(existing, manager.find_catalog("existing"));
@@ -587,6 +585,77 @@ TEST_F(remote_catalog_manager_test, malformed_table_index_and_schema_metadata_pr
         ASSERT_EQ(error_code::none, manager.create({"invalid", "worker"}, channels, diagnostic)) << diagnostic;
         ASSERT_EQ(error_code::none, manager.drop("invalid"));
     }
+}
+
+TEST_F(remote_catalog_manager_test, unsupported_types_fail_as_unsupported_and_preserve_published_snapshot) {
+    ASSERT_EQ(error_code::none, manager.create({"existing", "worker"}, channels));
+    auto existing = manager.find_catalog("existing");
+    add_functions(fetcher->info);
+    auto const valid = fetcher->info;
+    type_ptr interval = std::make_shared<takatori::type::datetime_interval>();
+    struct unsupported_case {
+        char const* name;
+        char const* diagnostic;
+        std::function<void(remote_catalog_information&)> edit;
+    };
+    std::vector<unsupported_case> cases{
+        {"column type outside local tables", "unsupported column type",
+            [](auto& i) { i.columns[0].type = std::make_shared<takatori::type::boolean>(); }},
+        {"table type column", "unsupported column type",
+            [](auto& i) { i.columns[0].type = std::make_shared<takatori::type::table>(
+                std::vector<takatori::type::table::column_type>{}); }},
+        {"parameter type", "unsupported parameter type of function",
+            [=](auto& i) { i.functions[0].parameter_types = {interval}; }},
+        {"return type", "unsupported return type of aggregate function",
+            [=](auto& i) { i.aggregate_functions[0].return_type = interval; }},
+        {"table type column of a table-valued function", "unsupported table type column type of function",
+            [=](auto& i) {
+                i.functions[0].features = {yugawara::function::function_feature::table_valued_function};
+                std::vector<takatori::type::table::column_type> columns{};
+                columns.emplace_back("c", interval);
+                i.functions[0].return_type = std::make_shared<takatori::type::table>(std::move(columns));
+            }},
+    };
+    for (auto const& entry : cases) {
+        SCOPED_TRACE(entry.name);
+        auto before = manager.snapshot();
+        fetcher->info = valid;
+        entry.edit(fetcher->info);
+        std::shared_ptr<error::error_info> failure{};
+        EXPECT_EQ(error_code::unsupported_runtime_feature_exception,
+            manager.create({"unsupported", "worker"}, channels, diagnostic, &failure));
+        EXPECT_NE(std::string::npos, diagnostic.find(entry.diagnostic)) << diagnostic;
+        ASSERT_TRUE(failure);
+        EXPECT_EQ(error_code::unsupported_runtime_feature_exception, failure->code());
+        EXPECT_NE(std::string::npos, failure->message().find("unsupported remote catalog definition"));
+        EXPECT_EQ(before, manager.snapshot());
+        EXPECT_EQ(existing, manager.find_catalog("existing"));
+        EXPECT_FALSE(manager.find_catalog("unsupported"));
+        EXPECT_EQ(0U, ids->reserved_count());
+    }
+    // types that only function signatures accept stay valid there
+    fetcher->info = valid;
+    fetcher->info.functions[0].parameter_types = {std::make_shared<takatori::type::boolean>()};
+    EXPECT_EQ(error_code::none, manager.create({"signature", "worker"}, channels, diagnostic)) << diagnostic;
+}
+
+TEST_F(remote_catalog_manager_test, reserved_local_catalog_name_is_rejected_before_fetch_and_conditions) {
+    auto before = manager.snapshot();
+    EXPECT_EQ(error_code::sql_execution_exception, manager.create({"local", "worker"}, channels, diagnostic));
+    EXPECT_NE(std::string::npos, diagnostic.find("reserved")) << diagnostic;
+    for (bool if_not_exists : {false, true}) {
+        for (bool if_server_exists : {false, true}) {
+            SCOPED_TRACE(std::to_string(if_not_exists) + std::to_string(if_server_exists));
+            for (auto const* server : {"worker", "missing"}) {
+                EXPECT_EQ(error_code::sql_execution_exception, execute_create_foreign_catalog(
+                    {{"local", server}, if_not_exists, if_server_exists}, manager, channels, diagnostic));
+                EXPECT_NE(std::string::npos, diagnostic.find("reserved")) << diagnostic;
+            }
+        }
+    }
+    EXPECT_EQ(0U, fetcher->calls.load());
+    EXPECT_EQ(before, manager.snapshot());
+    EXPECT_FALSE(manager.find_catalog("local"));
 }
 
 TEST_F(remote_catalog_manager_test, different_name_concurrent_creates_keep_both_catalogs) {
@@ -676,7 +745,7 @@ TEST_F(remote_catalog_manager_test, zero_storage_ids_and_all_index_feature_combi
     }
 }
 
-TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_server_before_catalog) {
+TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_catalog_before_server) {
     for (bool existing : {false, true}) {
         for (bool server : {false, true}) {
             for (bool if_catalog_not_exists : {false, true}) {
@@ -688,9 +757,9 @@ TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_serve
                     if (existing) ASSERT_EQ(error_code::none, catalogs.create({"remote", "worker"}, channels));
                     auto before = catalogs.snapshot();
                     auto calls = fetcher->calls.load();
-                    auto expected = !server
-                        ? (if_server_exists ? error_code::none : error_code::target_not_found_exception)
-                        : existing ? (if_catalog_not_exists ? error_code::none : error_code::target_already_exists_exception)
+                    auto expected = existing
+                        ? (if_catalog_not_exists ? error_code::none : error_code::target_already_exists_exception)
+                        : !server ? (if_server_exists ? error_code::none : error_code::target_not_found_exception)
                         : error_code::none;
                     EXPECT_EQ(expected, execute_create_foreign_catalog(
                         {{"remote", server ? "worker" : "missing"}, if_catalog_not_exists, if_server_exists},
@@ -770,7 +839,7 @@ TEST_F(remote_catalog_manager_test, unresolved_function_ids_reject_whole_catalog
             fetcher->info.functions.push_back(invalid);
             fetcher->info.schemas[0].functions.push_back(valid.functions.size());
         }
-        EXPECT_EQ(error_code::internal_exception, manager.create({"candidate", "worker"}, channels, diagnostic));
+        EXPECT_EQ(error_code::sql_execution_exception, manager.create({"candidate", "worker"}, channels, diagnostic));
         EXPECT_NE(std::string::npos, diagnostic.find(aggregate
             ? "unresolved remote definition ID of aggregate function: unresolved"
             : "unresolved remote definition ID of function: unresolved"));

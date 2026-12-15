@@ -50,8 +50,6 @@ static bool report_catalog_result(request_context& context, error_code code, std
         st = status::err_already_exists;
     } else if (code == error_code::target_not_found_exception) {
         st = status::err_not_found;
-    } else if (code == error_code::cc_exception) {
-        st = status::err_serialization_failure;
     }
     set_error_context(context, code,
         diagnostic.empty() ? "foreign catalog operation failed" : diagnostic, st);

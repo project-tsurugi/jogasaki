@@ -585,11 +585,11 @@ TEST(remote_catalog_fragment_test, stream_violations_discard_received_fragments)
         error_code expected;
     };
     std::vector<violation> cases{
-        {"sequence gap", [](auto& r) { r[1].set_sequence_number(2); }, error_code::internal_exception},
+        {"sequence gap", [](auto& r) { r[1].set_sequence_number(2); }, error_code::sql_execution_exception},
         {"sequence not from zero", [](auto& r) { for (auto& e : r) e.set_sequence_number(e.sequence_number() + 1); },
-            error_code::internal_exception},
-        {"missing fragment", [](auto& r) { r[1].clear_catalog_fragment(); }, error_code::internal_exception},
-        {"empty fragment", [](auto& r) { r[1].mutable_catalog_fragment()->Clear(); }, error_code::internal_exception},
+            error_code::sql_execution_exception},
+        {"missing fragment", [](auto& r) { r[1].clear_catalog_fragment(); }, error_code::sql_execution_exception},
+        {"empty fragment", [](auto& r) { r[1].mutable_catalog_fragment()->Clear(); }, error_code::sql_execution_exception},
         {"oversized response", [](auto& r) {
             r[1].mutable_catalog_fragment()->mutable_column_list(0)->set_column_name(
                 std::string(remote_catalog_max_message_size, 'x')); }, error_code::sql_execution_exception},
@@ -615,7 +615,7 @@ TEST(remote_catalog_fragment_test, stream_violations_discard_received_fragments)
         // nothing received before the violation can be used
         remote_catalog_information destination{};
         destination.schemas.push_back({"previous", {}, {}, {}, {}});
-        EXPECT_EQ(error_code::internal_exception, assembler.finish(destination, diagnostic)) << entry.name;
+        EXPECT_EQ(error_code::sql_execution_exception, assembler.finish(destination, diagnostic)) << entry.name;
         ASSERT_EQ(1U, destination.schemas.size());
         EXPECT_EQ("previous", destination.schemas[0].name);
     }

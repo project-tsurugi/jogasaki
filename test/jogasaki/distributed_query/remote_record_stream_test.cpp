@@ -49,7 +49,7 @@ TEST(remote_record_stream_test, preserves_order_duplicates_and_complete_records)
         ASSERT_EQ(error_code::none, reader.accept(sent[i].SerializeAsString(), [&](auto value) { received.emplace_back(value); return error_code::none; }));
     }
     EXPECT_EQ(rows, received);
-    EXPECT_EQ(error_code::internal_exception, writer.append(row(1)));
+    EXPECT_EQ(error_code::sql_execution_exception, writer.append(row(1)));
 }
 TEST(remote_record_stream_test, explicit_flush_keeps_stream_open_and_contiguous) {
     std::vector<std::string> records{};
@@ -66,7 +66,7 @@ TEST(remote_record_stream_test, explicit_flush_keeps_stream_open_and_contiguous)
     ASSERT_EQ(error_code::none, writer.finish());
     EXPECT_EQ((std::vector<std::uint64_t>{0, 1}), sequences);
     EXPECT_EQ((std::vector<std::string>{"first", "second"}), records);
-    EXPECT_EQ(error_code::internal_exception, writer.flush());
+    EXPECT_EQ(error_code::sql_execution_exception, writer.flush());
 }
 
 TEST(remote_record_stream_test, empty_result_sends_no_message) {
@@ -118,14 +118,14 @@ TEST(remote_record_stream_test, rejects_malformed_missing_and_duplicate_sequence
         distributed_query::remote_record_stream_reader reader{meta}; batch message{};
         message.set_sequence_number(sequence); message.add_record_list(row(1));
         int delivered{};
-        EXPECT_EQ(error_code::internal_exception, reader.accept(message.SerializeAsString(), [&](auto) { ++delivered; return error_code::none; }));
+        EXPECT_EQ(error_code::sql_execution_exception, reader.accept(message.SerializeAsString(), [&](auto) { ++delivered; return error_code::none; }));
         EXPECT_EQ(0, delivered);
     }
     distributed_query::remote_record_stream_reader reader{meta}; batch first{}; first.add_record_list(row(1));
     EXPECT_EQ(error_code::none, reader.accept(first.SerializeAsString(), [](auto) { return error_code::none; }));
-    EXPECT_EQ(error_code::internal_exception, reader.accept(first.SerializeAsString(), [](auto) { return error_code::none; }));
+    EXPECT_EQ(error_code::sql_execution_exception, reader.accept(first.SerializeAsString(), [](auto) { return error_code::none; }));
     distributed_query::remote_record_stream_reader malformed{meta};
-    EXPECT_EQ(error_code::internal_exception, malformed.accept("\xff", [](auto) { return error_code::none; }));
+    EXPECT_EQ(error_code::sql_execution_exception, malformed.accept("\xff", [](auto) { return error_code::none; }));
 }
 TEST(remote_record_stream_test, incomplete_or_wrong_width_record_is_not_delivered) {
     auto meta = int_meta();
@@ -133,7 +133,7 @@ TEST(remote_record_stream_test, incomplete_or_wrong_width_record_is_not_delivere
         distributed_query::remote_record_stream_reader reader{meta}; batch message{};
         message.add_record_list(row(2)); message.add_record_list(value);
         int delivered{};
-        EXPECT_EQ(error_code::internal_exception, reader.accept(message.SerializeAsString(), [&](auto) { ++delivered; return error_code::none; }));
+        EXPECT_EQ(error_code::sql_execution_exception, reader.accept(message.SerializeAsString(), [&](auto) { ++delivered; return error_code::none; }));
         EXPECT_EQ(0, delivered);
     }
 }
@@ -212,9 +212,9 @@ TEST(remote_record_stream_test, reader_callback_failure_stops_remaining_rows_and
 TEST(remote_record_stream_test, reader_rejects_missing_callback_before_delivery_and_keeps_error) {
     auto meta = int_meta();
     distributed_query::remote_record_stream_reader reader{meta}; batch message{}; message.add_record_list(row(205));
-    EXPECT_EQ(error_code::internal_exception, reader.accept(message.SerializeAsString(), {}));
+    EXPECT_EQ(error_code::sql_execution_exception, reader.accept(message.SerializeAsString(), {}));
     EXPECT_FALSE(reader.diagnostic().empty());
-    EXPECT_EQ(error_code::internal_exception, reader.accept(message.SerializeAsString(), [](auto) {
+    EXPECT_EQ(error_code::sql_execution_exception, reader.accept(message.SerializeAsString(), [](auto) {
         ADD_FAILURE() << "failed reader must not deliver rows"; return error_code::none;
     }));
 }

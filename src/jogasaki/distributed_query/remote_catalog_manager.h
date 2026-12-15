@@ -177,6 +177,33 @@ private:
         std::vector<remote_catalog_entry> entries,
         std::vector<std::shared_ptr<remote_catalog_snapshot const>> parts);
 
+    /**
+     * @brief checks the reference and the state, and reserves the catalog name for create().
+     * @return error_code::none if the name is reserved
+     */
+    [[nodiscard]] error_code reserve_name(remote_catalog_reference const& reference, std::string& diagnostic);
+
+    /**
+     * @brief fetches the catalog from the remote server.
+     */
+    [[nodiscard]] error_code fetch(
+        remote_catalog_reference const& reference,
+        remote_server_channel_manager const& channel_manager,
+        remote_catalog_information& info,
+        std::string& diagnostic,
+        std::shared_ptr<error::error_info>* failure) const;
+
+    /**
+     * @brief checks the fetched catalog and builds its unpublished snapshot.
+     */
+    [[nodiscard]] error_code resolve(
+        remote_catalog_reference const& reference,
+        remote_catalog_information const& info,
+        std::shared_ptr<remote_function_id_lease>& lease,
+        std::shared_ptr<remote_catalog_snapshot const>& part,
+        std::string& diagnostic,
+        std::shared_ptr<error::error_info>* failure) const;
+
     [[nodiscard]] error_code reserve_function_ids(
         remote_catalog_information const& info,
         std::shared_ptr<remote_function_id_lease>& lease,

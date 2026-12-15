@@ -75,7 +75,7 @@ error_code remote_function_id_registry::reserve(std::size_t functions, std::size
     auto owner = weak_from_this();
     if (owner.expired()) {
         // a lease could not release its IDs without a shared owner
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     std::shared_ptr<remote_function_id_lease> lease{};
     {

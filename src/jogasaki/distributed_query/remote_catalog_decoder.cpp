@@ -359,23 +359,23 @@ error_code remote_catalog_fragment_assembler::fail(error_code rc, std::string me
 error_code remote_catalog_fragment_assembler::accept(wire::RemoteCatalogResponse& response, std::string& diagnostic) {
     if (failed_) {
         diagnostic = "remote catalog stream already failed";
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     auto size = response.ByteSizeLong();
     if (size > remote_catalog_max_message_size) {
         return fail(error_code::sql_execution_exception, "remote catalog response exceeds 64 MiB", diagnostic);
     }
     if (response.sequence_number() != next_) {
-        return fail(error_code::internal_exception, "remote catalog response sequence " +
+        return fail(error_code::sql_execution_exception, "remote catalog response sequence " +
             std::to_string(response.sequence_number()) + " where " + std::to_string(next_) + " was expected", diagnostic);
     }
     if (!response.has_catalog_fragment()) {
-        return fail(error_code::internal_exception, "remote catalog response has no fragment", diagnostic);
+        return fail(error_code::sql_execution_exception, "remote catalog response has no fragment", diagnostic);
     }
     auto& f = *response.mutable_catalog_fragment();
     if (f.schema_list_size() + f.table_list_size() + f.column_list_size() + f.index_list_size() +
             f.function_list_size() + f.aggregate_function_list_size() == 0) {
-        return fail(error_code::internal_exception, "remote catalog response has an empty fragment", diagnostic);
+        return fail(error_code::sql_execution_exception, "remote catalog response has an empty fragment", diagnostic);
     }
     // fragments are concatenated field by field in sequence order
     for (auto& e : *f.mutable_schema_list()) catalog_.add_schema_list()->Swap(&e);
@@ -393,7 +393,7 @@ error_code remote_catalog_fragment_assembler::finish(remote_catalog_information&
     if (failed_) {
         diagnostic = "remote catalog stream already failed";
         reset();
-        return error_code::internal_exception;
+        return error_code::sql_execution_exception;
     }
     auto rc = remote_catalog_decoder{}.decode(catalog_, destination, diagnostic);
     reset();

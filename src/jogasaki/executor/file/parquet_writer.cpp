@@ -365,8 +365,16 @@ bool parquet_writer::impl::write_time_of_day(std::size_t colidx, runtime_t<meta:
 }
 
 bool parquet_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::field_type_kind::time_point> v, bool null) {
+    if(null) {
+        return write_int8(colidx, 0, null);
+    }
     auto value = value_in_time_unit(v, option_.time_unit());
-    return write_int8(colidx, value, null);
+    if(! value) {
+        VLOG_LP(log_error) << "value error: timestamp value cannot be represented in the time unit. src=" << v
+                           << " time_unit=" << option_.time_unit();
+        return false;
+    }
+    return write_int8(colidx, *value, null);
 }
 
 bool parquet_writer::impl::close() {

@@ -56,6 +56,7 @@
 #include <jogasaki/executor/common/graph.h>
 #include <jogasaki/executor/common/write_statement.h>
 #include <jogasaki/executor/file/loader.h>
+#include <jogasaki/executor/file/utils.h>
 #include <jogasaki/executor/global.h>
 #include <jogasaki/executor/io/dump_channel.h>
 #include <jogasaki/executor/io/dump_config.h>
@@ -463,6 +464,35 @@ bool execute_async(
     );
 }
 
+// returns the error for the first output column whose type the dump format cannot write, or nullptr
+static std::shared_ptr<error::error_info> check_dump_column_types(
+    plan::executable_statement const& exec,
+    io::dump_file_format_kind format
+) {
+    auto const& meta = exec.mirrors()->external_writer_meta();
+    if(! meta) {
+        // the statement has no result records, which is reported by validate_statement
+        return {};
+    }
+    // the dump writes parquet unless arrow is specified
+    bool arrow = format == io::dump_file_format_kind::arrow;
+    for(std::size_t i = 0, n = meta->field_count(); i < n; ++i) {
+        auto kind = meta->at(i).kind();
+        if(arrow ? file::arrow_dump_supported(kind) : file::parquet_dump_supported(kind)) {
+            continue;
+        }
+        auto name = meta->field_name(i);
+        auto msg = string_builder{} << (arrow ? "Arrow" : "Parquet")
+                                    << " dump does not support the type of the output column (column="
+                                    << i << " name=" << (name ? *name : std::string_view{"<anonymous>"})
+                                    << " type=" << kind << ")" << string_builder::to_string;
+        VLOG_LP(log_error) << msg;
+        auto res = status::err_unsupported;
+        return create_error_info(error_code::unsupported_runtime_feature_exception, msg, res);
+    }
+    return {};
+}
+
 bool execute_dump(
     api::impl::database& database,
     std::shared_ptr<transaction_context> tx,
@@ -473,6 +503,13 @@ bool execute_dump(
     io::dump_config const& cfg,
     request_info const& req_info
 ) {
+    // check before execution, so that the transaction is not aborted and an empty result is rejected as well
+    auto& s = unsafe_downcast<api::impl::executable_statement&>(*statement);
+    if(auto err = check_dump_column_types(*s.body(), cfg.file_format_); err) {
+        auto st = err->status();
+        on_completion(st, std::move(err));
+        return true;  // false is for unrecoverable abnormal error. This case is normal error.
+    }
     auto dump_ch = std::make_shared<executor::io::dump_channel>(
         std::make_shared<executor::io::record_channel_adapter>(channel),
         directory,

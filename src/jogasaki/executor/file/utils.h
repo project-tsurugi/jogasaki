@@ -58,4 +58,24 @@ namespace jogasaki::executor::file {
     std::size_t scale
 );
 
+/**
+ * @brief returns whether the Arrow dump can write columns of the given field type kind
+ * @details this is the single list of the types supported by the Arrow dump. The dump checks the output columns
+ * with this before execution, and the Arrow writer can rely on it.
+ * This function does not depend on Apache Arrow so that callers built with any C++ standard can use it.
+ * @param kind the field type kind of the column
+ * @return true if the Arrow dump supports the kind
+ */
+[[nodiscard]] bool arrow_dump_supported(meta::field_type_kind kind) noexcept;
+
+/**
+ * @brief returns whether the Parquet dump can write columns of the given field type kind
+ * @details this is the single list of the types supported by the Parquet dump. The dump checks the output columns
+ * with this before execution, and the Parquet writer can rely on it.
+ * This function does not depend on Apache Arrow so that callers built with any C++ standard can use it.
+ * @param kind the field type kind of the column
+ * @return true if the Parquet dump supports the kind
+ */
+[[nodiscard]] bool parquet_dump_supported(meta::field_type_kind kind) noexcept;
+
 }  // namespace jogasaki::executor::file

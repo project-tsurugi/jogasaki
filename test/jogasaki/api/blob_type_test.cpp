@@ -1078,7 +1078,14 @@ TEST_F(blob_type_test, insert_file_io_error) {
     auto ps = api::create_parameter_set();
     ps->set_int4("p0", 1);
     ps->set_blob("p1", lob::blob_locator{path1, false});
-    test_stmt_err("INSERT INTO t VALUES (:p0, :p1)", variables, *ps, error_code::lob_file_io_error);
+    // limestone exception message contains server internal details such as file paths, so it must not be returned
+    test_stmt_err(
+        "INSERT INTO t VALUES (:p0, :p1)",
+        variables,
+        *ps,
+        error_code::lob_file_io_error,
+        "I/O error occurred while accessing BLOB/CLOB data. See the server log for details."
+    );
 }
 
 TEST_F(blob_type_test, read_file_error) {

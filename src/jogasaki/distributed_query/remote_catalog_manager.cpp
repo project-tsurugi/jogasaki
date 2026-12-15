@@ -405,6 +405,34 @@ using owners_type = std::vector<std::optional<std::size_t>>;
 }
 
 /**
+ * @brief finds a parameter or return type of a function declaration outside the catalog transfer scope.
+ * @return empty if every type is supported, or the reason
+ */
+template <class Function>
+[[nodiscard]] static std::string find_unsupported_signature_type(Function const& function, char const* kind) {
+    for (auto const& type : function.parameter_types) {
+        if (type && !supported_signature_type(*type)) {
+            return std::string{"unsupported parameter type of "} + kind + ": " + function.name;
+        }
+    }
+    auto const& type = function.return_type;
+    if (!type) {
+        return {};
+    }
+    if (type->kind() != takatori::type::type_kind::table) {
+        return supported_signature_type(*type) ? std::string{}
+                                               : std::string{"unsupported return type of "} + kind + ": " +
+                                                     function.name;
+    }
+    for (auto const& column : takatori::util::unsafe_downcast<takatori::type::table>(*type).columns()) {
+        if (!supported_signature_type(column.type())) {
+            return std::string{"unsupported table type column type of "} + kind + ": " + function.name;
+        }
+    }
+    return {};
+}
+
+/**
  * @brief finds a data type outside the catalog transfer scope.
  * @details Such a catalog fails as unsupported rather than invalid (L3-02 data type), so this runs before the
  * structural validation. It only scans the flat declaration lists, and leaves missing types to validate().
@@ -416,35 +444,13 @@ using owners_type = std::vector<std::optional<std::size_t>>;
             return "unsupported column type: " + column.name;
         }
     }
-    auto signature = [](auto const& function, char const* kind) -> std::string {
-        for (auto const& type : function.parameter_types) {
-            if (type && !supported_signature_type(*type)) {
-                return std::string{"unsupported parameter type of "} + kind + ": " + function.name;
-            }
-        }
-        auto const& type = function.return_type;
-        if (!type) {
-            return {};
-        }
-        if (type->kind() != takatori::type::type_kind::table) {
-            return supported_signature_type(*type)
-                       ? std::string{}
-                       : std::string{"unsupported return type of "} + kind + ": " + function.name;
-        }
-        for (auto const& column : takatori::util::unsafe_downcast<takatori::type::table>(*type).columns()) {
-            if (!supported_signature_type(column.type())) {
-                return std::string{"unsupported table type column type of "} + kind + ": " + function.name;
-            }
-        }
-        return {};
-    };
     for (auto const& function : info.functions) {
-        if (auto error = signature(function, "function"); !error.empty()) {
+        if (auto error = find_unsupported_signature_type(function, "function"); !error.empty()) {
             return error;
         }
     }
     for (auto const& function : info.aggregate_functions) {
-        if (auto error = signature(function, "aggregate function"); !error.empty()) {
+        if (auto error = find_unsupported_signature_type(function, "aggregate function"); !error.empty()) {
             return error;
         }
     }

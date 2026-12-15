@@ -441,7 +441,7 @@ TEST_F(operation_location_test, rejects_empty_multiple_and_unknown_locations) {
 
     EXPECT_NE(std::string::npos, error_for({}).find("no executable location"));
     EXPECT_TRUE(error_for({0, 7}).empty());
-    EXPECT_NE(std::string::npos, error_for({7, 8}).find("exactly one"));
+    EXPECT_NE(std::string::npos, error_for({7, 8}).find("multiple remote executable locations"));
     EXPECT_NE(std::string::npos, error_for({9}).find("unknown location ID 9"));
     EXPECT_TRUE(error_for({7}).empty());
 }

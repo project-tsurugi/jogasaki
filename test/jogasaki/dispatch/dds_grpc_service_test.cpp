@@ -295,9 +295,8 @@ TEST_F(dds_grpc_service_test, dispatches_query_result_to_scratchpad) {
     EXPECT_EQ(analyzed.metadata().partition_columns(0), 0);
     ASSERT_EQ(analyzed.metadata().sort_keys_size(), 1);
     EXPECT_EQ(analyzed.metadata().sort_keys(0).column(), 1);
-    EXPECT_EQ(analyzed.metadata().sort_keys(0).direction(), shared::Metadata::SortKey::DESC);
-    EXPECT_EQ(analyzed.metadata().mode(), shared::Metadata::SHUFFLE);
-    EXPECT_FALSE(analyzed.metadata().sorted());
+    EXPECT_EQ(analyzed.metadata().sort_keys(0).direction(), shared::Metadata::SortKey::DIRECTION_DESC);
+    EXPECT_EQ(analyzed.metadata().sort_keys(0).null_order(), shared::Metadata::SortKey::NULL_ORDER_UNSPECIFIED);
 
     ASSERT_TRUE(stream->Write(execute(ticket())));
     ASSERT_TRUE(stream->Read(&response));
@@ -337,6 +336,9 @@ TEST_F(dds_grpc_service_test, rejects_dispatch_clauses_outside_the_one_to_one_sy
              "SELECT customer_id FROM orders DISPATCH TO ALL ('compute-1')",
              "SELECT customer_id FROM orders DISPATCH DISTRIBUTE BY customer_id TO ('compute-1')",
              "SELECT customer_id FROM orders DISPATCH PARTITION BY customer_id SORT BY customer_id TO 'compute-1'",
+             "SELECT customer_id FROM orders DISPATCH PARTITION BY customer_id, customer_id TO 'compute-1'",
+             "SELECT customer_id, order_id FROM orders"
+             " DISPATCH PARTITION BY customer_id ORDER BY order_id, order_id DESC TO 'compute-1'",
          }) {
         ::grpc::ClientContext context{};
         auto stream = open(context);
@@ -358,7 +360,8 @@ TEST_F(dds_grpc_service_test, rejects_ticket_for_another_destination) {
     control::DdsMessage response{};
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
-    EXPECT_EQ(response.analyzed().metadata().mode(), shared::Metadata::UNICAST);
+    EXPECT_EQ(response.analyzed().metadata().partition_columns_size(), 0);
+    EXPECT_EQ(response.analyzed().metadata().sort_keys_size(), 0);
     ASSERT_TRUE(stream->Write(execute(ticket("compute-2"))));
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_error()) << response.DebugString();
@@ -471,89 +474,56 @@ TEST_F(dds_grpc_service_test, rejects_invalid_transaction_type) {
     EXPECT_TRUE(stream->Finish().ok());
 }
 
-TEST_F(dds_grpc_service_test, converts_types) {
-    conversion options{};
-    auto* mapping = options.add_type_mappings();
-    mapping->set_sql_type(conversion::INT8);
-    mapping->set_arrow_type(conversion::INT32);
-    auto* column = options.add_column_mappings();
-    column->set_column("amount");
-    column->set_arrow_type(conversion::INT64);
-
-    ::grpc::ClientContext context{};
-    auto stream = open(context);
-    ASSERT_TRUE(stream->Write(analyze(
-        "SELECT customer_id, amount FROM orders WHERE order_id = 10 DISPATCH TO 'compute-1'", options)));
-    control::DdsMessage response{};
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
-    auto schema = decode_schema(response.analyzed().metadata().arrow_schema());
-    EXPECT_TRUE(schema->field(0)->type()->Equals(arrow::int32()));
-    EXPECT_TRUE(schema->field(1)->type()->Equals(arrow::int64()));
-    ASSERT_TRUE(stream->Write(execute(ticket())));
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_complete()) << response.DebugString();
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
-
-    auto batches = decode(scratchpad().bytes());
-    ASSERT_EQ(batches.size(), 1);
-    ASSERT_EQ(batches[0]->num_rows(), 1);
-    EXPECT_EQ(std::static_pointer_cast<arrow::Int32Array>(batches[0]->column(0))->Value(0), 1);
-    EXPECT_EQ(std::static_pointer_cast<arrow::Int64Array>(batches[0]->column(1))->Value(0), 150);
-}
-
-TEST_F(dds_grpc_service_test, handles_unrepresentable_values) {
-    execute_statement("INSERT INTO orders VALUES (10000000000, 50, 1)");
-    for (auto handling : {conversion::ERROR, conversion::NULL_VALUE}) {
+TEST_F(dds_grpc_service_test, converts_character_types) {
+    execute_statement("CREATE TABLE texts(id BIGINT PRIMARY KEY, code CHAR(4), note VARCHAR(4))");
+    execute_statement("INSERT INTO texts VALUES (1, 'ab', 'cd')");
+    for (auto type : {conversion::CHARACTER_FIELD_TYPE_UNSPECIFIED, conversion::CHARACTER_FIELD_TYPE_FIXED_SIZE_BINARY}) {
         conversion options{};
-        auto* mapping = options.add_type_mappings();
-        mapping->set_sql_type(conversion::INT8);
-        mapping->set_arrow_type(conversion::INT32);
-        options.set_unrepresentable(handling);
+        options.set_character_field_type(type);
+        options.set_timestamp_unit(conversion::TIMESTAMP_UNIT_MILLISECOND);
 
         ::grpc::ClientContext context{};
         auto stream = open(context);
-        ASSERT_TRUE(stream->Write(analyze(
-            "SELECT customer_id FROM orders WHERE order_id = 50 DISPATCH TO 'compute-1'", options)));
+        ASSERT_TRUE(stream->Write(analyze("SELECT code, note FROM texts DISPATCH TO 'compute-1'", options)));
         control::DdsMessage response{};
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
+        auto schema = decode_schema(response.analyzed().metadata().arrow_schema());
+        bool fixed = type == conversion::CHARACTER_FIELD_TYPE_FIXED_SIZE_BINARY;
+        EXPECT_TRUE(schema->field(0)->type()->Equals(fixed ? arrow::fixed_size_binary(4) : arrow::utf8()));
+        EXPECT_TRUE(schema->field(1)->type()->Equals(arrow::utf8()));
         ASSERT_TRUE(stream->Write(execute(ticket())));
         ASSERT_TRUE(stream->Read(&response));
+        ASSERT_TRUE(response.has_complete()) << response.DebugString();
         ASSERT_TRUE(stream->WritesDone());
         EXPECT_TRUE(stream->Finish().ok());
-        if (handling == conversion::ERROR) {
-            ASSERT_TRUE(response.has_error()) << response.DebugString();
-            EXPECT_EQ(response.error().code(), control::EXECUTION_FAILED);
-            continue;
-        }
-        ASSERT_TRUE(response.has_complete()) << response.DebugString();
+
         auto batches = decode(scratchpad().bytes());
         ASSERT_EQ(batches.size(), 1);
         ASSERT_EQ(batches[0]->num_rows(), 1);
-        EXPECT_TRUE(batches[0]->column(0)->IsNull(0));
+        if (fixed) {
+            EXPECT_EQ(std::static_pointer_cast<arrow::FixedSizeBinaryArray>(batches[0]->column(0))->GetView(0), "ab  ");
+        } else {
+            EXPECT_EQ(std::static_pointer_cast<arrow::StringArray>(batches[0]->column(0))->GetView(0), "ab  ");
+        }
+        EXPECT_EQ(std::static_pointer_cast<arrow::StringArray>(batches[0]->column(1))->GetView(0), "cd");
     }
 }
 
-TEST_F(dds_grpc_service_test, rejects_invalid_type_conversion) {
-    conversion unsupported{};
-    auto* mapping = unsupported.add_type_mappings();
-    mapping->set_sql_type(conversion::INT8);
-    mapping->set_arrow_type(conversion::UTF8);
-    conversion unknown_column{};
-    auto* column = unknown_column.add_column_mappings();
-    column->set_column("missing");
-    column->set_arrow_type(conversion::INT64);
+TEST_F(dds_grpc_service_test, rejects_unknown_type_conversion_values) {
+    conversion character{};
+    character.set_character_field_type(static_cast<conversion::CharacterFieldType>(99));
+    conversion timestamp{};
+    timestamp.set_timestamp_unit(static_cast<conversion::TimestampUnit>(99));
 
-    for (auto const& options : {unsupported, unknown_column}) {
+    for (auto const& options : {character, timestamp}) {
         ::grpc::ClientContext context{};
         auto stream = open(context);
         ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'", options)));
         control::DdsMessage response{};
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_error()) << response.DebugString();
-        EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED);
+        EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
         ASSERT_TRUE(stream->WritesDone());
         EXPECT_TRUE(stream->Finish().ok());
     }

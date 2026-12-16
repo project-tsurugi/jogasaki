@@ -18,6 +18,7 @@
 #include <atomic>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include <takatori/util/maybe_shared_ptr.h>
 
@@ -68,6 +69,34 @@ private:
     api::statement_handle handle_{};
 };
 
+// The rules of the metadata (nt-tsurugi-internal#238): the keys are output columns without duplicates, and
+// unicast has no sort keys.
+void validate_keys(dds_distribution_metadata const& metadata, std::size_t field_count) {
+    std::vector<bool> partition(field_count);
+    for (auto column : metadata.partition_columns) {
+        if (column >= field_count) {
+            throw std::invalid_argument("DDS partition column is outside query output");
+        }
+        if (partition[column]) {
+            throw std::invalid_argument("DDS partition column is duplicated");
+        }
+        partition[column] = true;
+    }
+    if (metadata.partition_columns.empty() && !metadata.sort_keys.empty()) {
+        throw std::invalid_argument("DDS unicast cannot have sort keys");
+    }
+    std::vector<bool> sort(field_count);
+    for (auto const& key : metadata.sort_keys) {
+        if (key.column >= field_count) {
+            throw std::invalid_argument("DDS sort column is outside query output");
+        }
+        if (sort[key.column]) {
+            throw std::invalid_argument("DDS sort column is duplicated");
+        }
+        sort[key.column] = true;
+    }
+}
+
 }  // namespace
 
 class jogasaki_dds_runtime::impl {
@@ -86,7 +115,6 @@ private:
 
     std::unique_ptr<api::executable_statement> statement_{};
     std::shared_ptr<arrow::Schema> schema_{};
-    dds_unrepresentable unrepresentable_{dds_unrepresentable::error};
     api::transaction_handle transaction_{};
     std::shared_ptr<dds_transfer> transfer_{};
     std::shared_ptr<dds_arrow_channel> channel_{};
@@ -162,22 +190,11 @@ void jogasaki_dds_runtime::analyze(dds_analysis_request const& request) noexcept
         }
 
         auto schema = create_dds_arrow_schema(*statement->meta(), request.type_conversion);
-        auto const field_count = statement->meta()->field_count();
-        for (auto column : compiled.distribution.partition_columns) {
-            if (column >= field_count) {
-                throw std::invalid_argument("DDS partition column is outside query output");
-            }
-        }
-        for (auto const& key : compiled.distribution.sort_keys) {
-            if (key.column >= field_count) {
-                throw std::invalid_argument("DDS sort column is outside query output");
-            }
-        }
+        validate_keys(compiled.distribution, statement->meta()->field_count());
 
         compiled.distribution.serialized_schema = serialize_dds_arrow_schema(*schema);
         impl_->statement_ = std::move(statement);
         impl_->schema_ = std::move(schema);
-        impl_->unrepresentable_ = request.type_conversion.unrepresentable;
         if (impl_->listener_ != nullptr) {
             impl_->listener_->analysis_succeeded(std::move(compiled.distribution));
         }
@@ -239,7 +256,6 @@ void jogasaki_dds_runtime::prepare_transfer(
         }
         impl_->channel_ = std::make_shared<dds_arrow_channel>(
             impl_->schema_,
-            impl_->unrepresentable_,
             impl_->transfer_,
             impl_->cancelled_);
         impl_->notify(dds_execution_event::transfer_prepared);

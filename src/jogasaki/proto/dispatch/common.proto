@@ -2,27 +2,44 @@ syntax = "proto3";
 
 // Shared types of the distributed shuffle (data dispatch) 1:1 configuration.
 // EXPERIMENTAL: these types are used for internal verification and are not yet agreed in L3.
+// Metadata follows the proposal in nt-tsurugi-internal#238.
 package tsurugi.dispatch.experimental.v1;
 
 // Data distribution metadata reported by the data dispatch service after SQL analysis.
+// The receiver rejects unknown values and values that break the rules below when the connection starts.
 message Metadata {
-  // Arrow IPC serialized schema of the dispatched records.
-  bytes arrow_schema = 1;
-  // Partition key columns (indices of the output columns).
-  repeated uint32 partition_columns = 2;
   message SortKey {
+    enum Direction {
+      DIRECTION_ASC = 0;
+      DIRECTION_DESC = 1;
+    }
+    enum NullOrder {
+      // unspecified (the smallest value). The data dispatch service sends only this value for now.
+      NULL_ORDER_UNSPECIFIED = 0;
+      NULL_ORDER_FIRST = 1;
+      NULL_ORDER_LAST = 2;
+    }
+    // The column index (0-origin).
     uint32 column = 1;
-    enum Direction { UNSPECIFIED = 0; ASC = 1; DESC = 2; }
-    enum NullOrder { NULL_UNSPECIFIED = 0; FIRST = 1; LAST = 2; }
+    // The sort direction.
     Direction direction = 2;
+    // The null order. It applies to each sort key.
     NullOrder null_order = 3;
   }
-  // Sort key columns inside each partition.
+
+  // The schema. The same bytes as the Schema message at the head of the data stream.
+  bytes arrow_schema = 1;
+
+  // The partition key: column indices (0-origin) without duplicates.
+  // The rows with the same combination of values form a partition (the same as GROUP BY).
+  // Values are compared in the same way as Tsurugi SQL.
+  // Unicast if empty, shuffle otherwise.
+  repeated uint32 partition_columns = 2;
+
+  // The sort keys inside each partition, without duplicate columns.
+  // Values are compared in the same way as Tsurugi SQL.
+  // Empty for unicast.
   repeated SortKey sort_keys = 3;
-  // Whether the sender already sorted the records. The data dispatch service never sorts.
-  bool sorted = 4;
-  enum Mode { MODE_UNSPECIFIED = 0; UNICAST = 1; SHUFFLE = 2; }
-  Mode mode = 5;
 }
 
 // Data transfer ticket issued by the job scheduler. The scratchpad identifies the transfer session by this ticket.
@@ -60,48 +77,27 @@ message TransactionOptions {
   uint32 scan_parallel = 5;
 }
 
-// Type conversion options (L2: representation of each type on Arrow IPC, and handling of unrepresentable values).
-// DUMMY: the details belong to the Arrow IPC data format L3. This covers only the conversions between the types
-// that the data dispatch service supports now.
+// Type conversion options (L2: representation of each type on Arrow IPC). All fields are optional.
+// The values of the enums are the same as the Arrow dump options of Jogasaki.
+// A value that the Arrow type cannot represent makes the job fail, as the dump does.
 message TypeConversionOptions {
-  enum SqlType {
-    SQL_TYPE_UNSPECIFIED = 0;
-    INT4 = 1;
-    INT8 = 2;
-    FLOAT4 = 3;
-    FLOAT8 = 4;
-    CHARACTER = 5;
-    OCTET = 6;
+  // The Arrow type of CHAR columns (the same values as ArrowCharacterFieldType of the dump).
+  enum CharacterFieldType {
+    // Utf8
+    CHARACTER_FIELD_TYPE_UNSPECIFIED = 0;
+    // Utf8
+    CHARACTER_FIELD_TYPE_STRING = 1;
+    // FixedSizeBinary(n)
+    CHARACTER_FIELD_TYPE_FIXED_SIZE_BINARY = 2;
   }
-  enum ArrowType {
-    ARROW_TYPE_UNSPECIFIED = 0;
-    INT32 = 1;
-    INT64 = 2;
-    FLOAT32 = 3;
-    FLOAT64 = 4;
-    UTF8 = 5;
-    LARGE_UTF8 = 6;
-    BINARY = 7;
-    LARGE_BINARY = 8;
+  // The unit of TIMESTAMP columns (the same values as TimeUnit of the dump).
+  enum TimestampUnit {
+    // nanosecond
+    TIMESTAMP_UNIT_UNSPECIFIED = 0;
+    TIMESTAMP_UNIT_NANOSECOND = 1;
+    TIMESTAMP_UNIT_MICROSECOND = 2;
+    TIMESTAMP_UNIT_MILLISECOND = 3;
   }
-  // The Arrow type of every column of a SQL type.
-  message TypeMapping {
-    SqlType sql_type = 1;
-    ArrowType arrow_type = 2;
-  }
-  // The Arrow type of a column. This takes precedence over the type mappings.
-  message ColumnMapping {
-    string column = 1;
-    ArrowType arrow_type = 2;
-  }
-  enum Unrepresentable {
-    // The job fails.
-    ERROR = 0;
-    // The value becomes null.
-    NULL_VALUE = 1;
-  }
-  repeated TypeMapping type_mappings = 1;
-  repeated ColumnMapping column_mappings = 2;
-  // How to handle a value that the Arrow type cannot represent (e.g. an INT8 value out of the INT32 range).
-  Unrepresentable unrepresentable = 3;
+  CharacterFieldType character_field_type = 1;
+  TimestampUnit timestamp_unit = 2;
 }

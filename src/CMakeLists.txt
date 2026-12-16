@@ -40,6 +40,37 @@ set(GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS ${DistributedQueryProtobufSources})
 
 set(GENERATED_KVSSERVICE_PROTO_SRCS ${KvsserviceProtobufSources})
 
+# Data dispatch (distributed shuffle) protocol. It contains gRPC services, so it is generated only with gRPC.
+set(DispatchProtoFiles
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/dispatch/common.proto
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/dispatch/control.proto
+        ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/dispatch/transfer.proto
+)
+set(DispatchProtobufGenerated)
+set(GENERATED_DISPATCH_PROTO_SRCS)
+if(ENABLE_GRPC)
+    find_program(DISPATCH_GRPC_CPP_PLUGIN grpc_cpp_plugin REQUIRED)
+    protobuf_generate(
+            LANGUAGE cpp
+            OUT_VAR DispatchProtobufMessages
+            PROTOS ${DispatchProtoFiles}
+            IMPORT_DIRS ${CMAKE_SOURCE_DIR}/src
+            PROTOC_OUT_DIR ${CMAKE_BINARY_DIR}/src
+    )
+    protobuf_generate(
+            LANGUAGE grpc
+            OUT_VAR DispatchProtobufServices
+            PROTOS ${DispatchProtoFiles}
+            IMPORT_DIRS ${CMAKE_SOURCE_DIR}/src
+            PROTOC_OUT_DIR ${CMAKE_BINARY_DIR}/src
+            GENERATE_EXTENSIONS .grpc.pb.h .grpc.pb.cc
+            PLUGIN "protoc-gen-grpc=${DISPATCH_GRPC_CPP_PLUGIN}"
+    )
+    set(DispatchProtobufGenerated ${DispatchProtobufMessages} ${DispatchProtobufServices})
+    set(GENERATED_DISPATCH_PROTO_SRCS ${DispatchProtobufGenerated})
+    list(FILTER GENERATED_DISPATCH_PROTO_SRCS INCLUDE REGEX "\\.cc$")
+endif()
+
 add_custom_target(build_protos
         DEPENDS
         ${SqlProtobufSources}
@@ -50,6 +81,7 @@ add_custom_target(build_protos
         ${DistributedQueryProtobufSources}
         ${KvsserviceProtoFiles}
         ${KvsserviceProtobufSources}
+        ${DispatchProtobufGenerated}
         )
 
 install(DIRECTORY
@@ -78,6 +110,7 @@ file(GLOB SOURCES
         "jogasaki/auth/*.cpp"
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
+        "jogasaki/dispatch/*.cpp"
         "jogasaki/error/*.cpp"
         "jogasaki/external_log/*.cpp"
         "jogasaki/executor/*.cpp"
@@ -124,6 +157,7 @@ file(GLOB SOURCES
 
 file(GLOB GRPC_ENABLED_SOURCES
         "jogasaki/distributed_query/*.cpp"
+        "jogasaki/dispatch/grpc/*.cpp"
         "jogasaki/udf/*.cpp"
         "jogasaki/udf/bridge/*.cpp"
         "jogasaki/udf/data/*.cpp"
@@ -137,11 +171,13 @@ list(APPEND GRPC_ENABLED_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/data_dispatch_support.cpp"
 )
 set(GRPC_DISABLED_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/data_dispatch_support_disabled.cpp"
 )
 list(REMOVE_ITEM SOURCES ${GRPC_ENABLED_SOURCES} ${GRPC_DISABLED_SOURCES})
 
@@ -161,6 +197,7 @@ list(APPEND SOURCES
 
 # Sources that directly depend on Apache Arrow / Parquet headers.
 set(ARROW_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/dispatch/dds_arrow_channel.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_reader.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/arrow_writer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/file/parquet_reader.cpp"
@@ -180,6 +217,7 @@ set_source_files_properties(
         ${GENERATED_METADATA_PROTO_SRCS}
         ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
+        ${GENERATED_DISPATCH_PROTO_SRCS}
         PROPERTIES
         GENERATED TRUE
         COMPILE_FLAGS "-Wno-unused-parameter -Wno-array-bounds"
@@ -190,6 +228,7 @@ add_library(${ENGINE}
         ${GENERATED_METADATA_PROTO_SRCS}
         ${GENERATED_DISTRIBUTED_QUERY_PROTO_SRCS}
         ${GENERATED_KVSSERVICE_PROTO_SRCS}
+        ${GENERATED_DISPATCH_PROTO_SRCS}
 )
 
 add_dependencies(${ENGINE}

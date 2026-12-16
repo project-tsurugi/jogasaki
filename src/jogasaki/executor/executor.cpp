@@ -463,6 +463,26 @@ bool execute_async(
     );
 }
 
+bool execute_async_on_channel(
+    api::impl::database& database,
+    std::shared_ptr<transaction_context> tx,
+    maybe_shared_ptr<api::executable_statement> const& statement,
+    maybe_shared_ptr<executor::io::record_channel> const& channel,
+    error_info_stats_callback on_completion,
+    request_info const& req_info,
+    bool sync
+) {
+    return details::execute_internal(
+        database,
+        std::move(tx),
+        statement,
+        channel,
+        std::move(on_completion),
+        sync,
+        req_info
+    );
+}
+
 bool execute_dump(
     api::impl::database& database,
     std::shared_ptr<transaction_context> tx,

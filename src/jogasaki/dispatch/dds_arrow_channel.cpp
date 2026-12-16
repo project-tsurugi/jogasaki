@@ -16,13 +16,10 @@
 #include "dds_arrow_channel.h"
 
 #include <atomic>
-#include <cmath>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -91,95 +88,43 @@ private:
 
 namespace {
 
-dds_arrow_type default_arrow_type(api::field_type_kind kind) {
+std::shared_ptr<arrow::DataType> character_type(api::field_type const& type, dds_type_conversion const& conversion) {
+    auto const& option = type.character_option();
+    if (!option || option->varying() || conversion.character_field_type != dds_character_field_type::fixed_size_binary) {
+        return arrow::utf8();
+    }
+    if (!option->length()) {
+        throw std::invalid_argument("no length for CHAR column");
+    }
+    return arrow::fixed_size_binary(static_cast<std::int32_t>(*option->length()));
+}
+
+// the Arrow types are the same as the Arrow dump
+std::shared_ptr<arrow::DataType> to_arrow(api::field_type const& type, dds_type_conversion const& conversion) {
     using kind_type = api::field_type_kind;
-    switch (kind) {
-        case kind_type::int4: return dds_arrow_type::int32;
-        case kind_type::int8: return dds_arrow_type::int64;
-        case kind_type::float4: return dds_arrow_type::float32;
-        case kind_type::float8: return dds_arrow_type::float64;
-        case kind_type::character: return dds_arrow_type::utf8;
-        case kind_type::octet: return dds_arrow_type::binary;
+    switch (type.kind()) {
+        case kind_type::int4: return arrow::int32();
+        case kind_type::int8: return arrow::int64();
+        case kind_type::float4: return arrow::float32();
+        case kind_type::float8: return arrow::float64();
+        case kind_type::character: return character_type(type, conversion);
+        case kind_type::octet: return arrow::binary();
         default: throw std::invalid_argument("unsupported DDS Arrow column type");
     }
 }
 
-bool convertible(api::field_type_kind kind, dds_arrow_type type) {
+// whether the Arrow type of the schema holds values of the kind
+bool matches(api::field_type_kind kind, arrow::DataType const& type) {
     using kind_type = api::field_type_kind;
     switch (kind) {
-        case kind_type::int4:
-        case kind_type::int8:
-            return type == dds_arrow_type::int32 || type == dds_arrow_type::int64;
-        case kind_type::float4:
-        case kind_type::float8:
-            return type == dds_arrow_type::float32 || type == dds_arrow_type::float64;
+        case kind_type::int4: return type.id() == arrow::Type::INT32;
+        case kind_type::int8: return type.id() == arrow::Type::INT64;
+        case kind_type::float4: return type.id() == arrow::Type::FLOAT;
+        case kind_type::float8: return type.id() == arrow::Type::DOUBLE;
         case kind_type::character:
-            return type == dds_arrow_type::utf8 || type == dds_arrow_type::large_utf8;
-        case kind_type::octet:
-            return type == dds_arrow_type::binary || type == dds_arrow_type::large_binary;
-        default:
-            return false;
-    }
-}
-
-// whether some values of the kind are not representable in the type
-bool narrowing(api::field_type_kind kind, dds_arrow_type type) {
-    return (kind == api::field_type_kind::int8 && type == dds_arrow_type::int32)
-        || (kind == api::field_type_kind::float8 && type == dds_arrow_type::float32);
-}
-
-std::shared_ptr<arrow::DataType> to_arrow(dds_arrow_type type) {
-    switch (type) {
-        case dds_arrow_type::int32: return arrow::int32();
-        case dds_arrow_type::int64: return arrow::int64();
-        case dds_arrow_type::float32: return arrow::float32();
-        case dds_arrow_type::float64: return arrow::float64();
-        case dds_arrow_type::utf8: return arrow::utf8();
-        case dds_arrow_type::large_utf8: return arrow::large_utf8();
-        case dds_arrow_type::binary: return arrow::binary();
-        case dds_arrow_type::large_binary: return arrow::large_binary();
-        case dds_arrow_type::unspecified: break;
-    }
-    throw std::invalid_argument("unsupported DDS Arrow type");
-}
-
-dds_arrow_type select_arrow_type(
-    api::field_type_kind kind,
-    std::string_view name,
-    dds_type_conversion const& conversion,
-    std::vector<bool>& used_columns) {
-    auto result = default_arrow_type(kind);
-    for (auto const& [sql_type, arrow_type] : conversion.type_mappings) {
-        if (sql_type == kind && arrow_type != dds_arrow_type::unspecified) {
-            result = arrow_type;
-        }
-    }
-    for (std::size_t index = 0; index < conversion.column_mappings.size(); ++index) {
-        auto const& [column, arrow_type] = conversion.column_mappings[index];
-        if (column == name) {
-            used_columns[index] = true;
-            if (arrow_type != dds_arrow_type::unspecified) {
-                result = arrow_type;
-            }
-        }
-    }
-    if (!convertible(kind, result)) {
-        throw std::invalid_argument("unsupported DDS type conversion for column " + std::string{name});
-    }
-    return result;
-}
-
-dds_arrow_type from_arrow(arrow::DataType const& type) {
-    switch (type.id()) {
-        case arrow::Type::INT32: return dds_arrow_type::int32;
-        case arrow::Type::INT64: return dds_arrow_type::int64;
-        case arrow::Type::FLOAT: return dds_arrow_type::float32;
-        case arrow::Type::DOUBLE: return dds_arrow_type::float64;
-        case arrow::Type::STRING: return dds_arrow_type::utf8;
-        case arrow::Type::LARGE_STRING: return dds_arrow_type::large_utf8;
-        case arrow::Type::BINARY: return dds_arrow_type::binary;
-        case arrow::Type::LARGE_BINARY: return dds_arrow_type::large_binary;
-        default: return dds_arrow_type::unspecified;
+            return type.id() == arrow::Type::STRING || type.id() == arrow::Type::FIXED_SIZE_BINARY;
+        case kind_type::octet: return type.id() == arrow::Type::BINARY;
+        default: return false;
     }
 }
 
@@ -190,20 +135,9 @@ std::shared_ptr<arrow::Schema> create_dds_arrow_schema(
     dds_type_conversion const& conversion) {
     std::vector<std::shared_ptr<arrow::Field>> fields{};
     fields.reserve(metadata.field_count());
-    std::vector<bool> used_columns(conversion.column_mappings.size());
     for (std::size_t index = 0; index < metadata.field_count(); ++index) {
-        auto kind = metadata.at(index).kind();
         auto name = std::string{metadata.field_name(index).value_or("")};
-        auto type = select_arrow_type(kind, name, conversion, used_columns);
-        bool nullable = metadata.nullable(index)
-            || (narrowing(kind, type) && conversion.unrepresentable == dds_unrepresentable::null);
-        fields.emplace_back(arrow::field(name, to_arrow(type), nullable));
-    }
-    for (std::size_t index = 0; index < used_columns.size(); ++index) {
-        if (!used_columns[index]) {
-            throw std::invalid_argument(
-                "DDS type conversion refers to an unknown column " + conversion.column_mappings[index].first);
-        }
+        fields.emplace_back(arrow::field(name, to_arrow(metadata.at(index), conversion), metadata.nullable(index)));
     }
     return arrow::schema(std::move(fields));
 }
@@ -219,11 +153,9 @@ class dds_arrow_channel::impl {
 public:
     impl(
         std::shared_ptr<arrow::Schema> schema,
-        dds_unrepresentable unrepresentable,
         std::shared_ptr<dds_transfer> transfer,
         std::atomic_bool const& cancelled) :
         schema_(std::move(schema)),
-        unrepresentable_(unrepresentable),
         stream_(std::make_shared<transfer_output_stream>(std::move(transfer))),
         cancelled_(cancelled)
     {
@@ -256,50 +188,10 @@ private:
         bytes_ = 0;
     }
 
-    void unrepresentable(arrow::ArrayBuilder& builder) {
-        if (unrepresentable_ == dds_unrepresentable::error) {
-            throw std::runtime_error("DDS value is not representable in the Arrow type");
-        }
-        check(builder.AppendNull());
-    }
-
     template <class Builder, class T>
     void append_as(arrow::ArrayBuilder& builder, T value) {
         check(dynamic_cast<Builder&>(builder).Append(value));
         bytes_ += sizeof(T);
-    }
-
-    template <class T>
-    void append_number(arrow::ArrayBuilder& builder, T value) {
-        switch (builder.type()->id()) {
-            case arrow::Type::INT32:
-                if constexpr (std::is_integral_v<T>) {
-                    if (value < std::numeric_limits<std::int32_t>::min()
-                        || value > std::numeric_limits<std::int32_t>::max()) {
-                        unrepresentable(builder);
-                        return;
-                    }
-                }
-                append_as<arrow::Int32Builder>(builder, static_cast<std::int32_t>(value));
-                return;
-            case arrow::Type::INT64:
-                append_as<arrow::Int64Builder>(builder, static_cast<std::int64_t>(value));
-                return;
-            case arrow::Type::FLOAT:
-                if constexpr (std::is_floating_point_v<T>) {
-                    if (std::isfinite(value) && std::fabs(value) > std::numeric_limits<float>::max()) {
-                        unrepresentable(builder);
-                        return;
-                    }
-                }
-                append_as<arrow::FloatBuilder>(builder, static_cast<float>(value));
-                return;
-            case arrow::Type::DOUBLE:
-                append_as<arrow::DoubleBuilder>(builder, static_cast<double>(value));
-                return;
-            default:
-                throw std::runtime_error("unsupported DDS Arrow column type");
-        }
     }
 
     void append_bytes(arrow::ArrayBuilder& builder, std::string_view value) {
@@ -307,15 +199,18 @@ private:
             case arrow::Type::STRING:
                 check(dynamic_cast<arrow::StringBuilder&>(builder).Append(value));
                 break;
-            case arrow::Type::LARGE_STRING:
-                check(dynamic_cast<arrow::LargeStringBuilder&>(builder).Append(value));
-                break;
             case arrow::Type::BINARY:
                 check(dynamic_cast<arrow::BinaryBuilder&>(builder).Append(value));
                 break;
-            case arrow::Type::LARGE_BINARY:
-                check(dynamic_cast<arrow::LargeBinaryBuilder&>(builder).Append(value));
+            case arrow::Type::FIXED_SIZE_BINARY: {
+                auto& fixed = dynamic_cast<arrow::FixedSizeBinaryBuilder&>(builder);
+                // Arrow reads the fixed width from the buffer, so check the length first
+                if (value.size() != static_cast<std::size_t>(fixed.byte_width())) {
+                    throw std::runtime_error("DDS value length does not match the fixed size binary width");
+                }
+                check(fixed.Append(value));
                 break;
+            }
             default:
                 throw std::runtime_error("unsupported DDS Arrow column type");
         }
@@ -325,10 +220,10 @@ private:
     void append_value(arrow::ArrayBuilder& builder, std::size_t index, accessor::record_ref record, std::size_t offset) {
         using kind = meta::field_type_kind;
         switch (metadata_->at(index).kind()) {
-            case kind::int4: append_number(builder, record.get_value<std::int32_t>(offset)); break;
-            case kind::int8: append_number(builder, record.get_value<std::int64_t>(offset)); break;
-            case kind::float4: append_number(builder, record.get_value<float>(offset)); break;
-            case kind::float8: append_number(builder, record.get_value<double>(offset)); break;
+            case kind::int4: append_as<arrow::Int32Builder>(builder, record.get_value<std::int32_t>(offset)); break;
+            case kind::int8: append_as<arrow::Int64Builder>(builder, record.get_value<std::int64_t>(offset)); break;
+            case kind::float4: append_as<arrow::FloatBuilder>(builder, record.get_value<float>(offset)); break;
+            case kind::float8: append_as<arrow::DoubleBuilder>(builder, record.get_value<double>(offset)); break;
             case kind::character: {
                 auto text = record.get_value<accessor::text>(offset);
                 append_bytes(builder, std::string_view{text});
@@ -397,7 +292,6 @@ private:
     };
 
     std::shared_ptr<arrow::Schema> schema_{};
-    dds_unrepresentable unrepresentable_{};
     takatori::util::maybe_shared_ptr<meta::external_record_meta> metadata_{};
     std::shared_ptr<transfer_output_stream> stream_{};
     std::shared_ptr<arrow::ipc::RecordBatchWriter> ipc_{};
@@ -412,10 +306,9 @@ private:
 
 dds_arrow_channel::dds_arrow_channel(
     std::shared_ptr<arrow::Schema> schema,
-    dds_unrepresentable unrepresentable,
     std::shared_ptr<dds_transfer> transfer,
     std::atomic_bool const& cancelled) :
-    impl_(std::make_shared<impl>(std::move(schema), unrepresentable, std::move(transfer), cancelled))
+    impl_(std::make_shared<impl>(std::move(schema), std::move(transfer), cancelled))
 {}
 
 dds_arrow_channel::~dds_arrow_channel() = default;
@@ -433,7 +326,7 @@ status dds_arrow_channel::meta(takatori::util::maybe_shared_ptr<meta::external_r
         api::impl::record_meta actual{metadata};
         for (std::size_t index = 0; index < actual.field_count(); ++index) {
             auto const& expected = *impl_->schema_->field(static_cast<int>(index));
-            if (!convertible(actual.at(index).kind(), from_arrow(*expected.type()))
+            if (!matches(actual.at(index).kind(), *expected.type())
                 || (actual.nullable(index) && !expected.nullable())) {
                 return status::err_invalid_argument;
             }

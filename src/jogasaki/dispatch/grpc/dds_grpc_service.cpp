@@ -447,53 +447,28 @@ bool from_wire(shared::TransactionOptions const& wire, dds_transaction_options& 
     return true;
 }
 
-bool from_wire(shared::TypeConversionOptions::SqlType wire, api::field_type_kind& result) {
-    using kind = api::field_type_kind;
-    switch (wire) {
-        case shared::TypeConversionOptions::INT4: result = kind::int4; return true;
-        case shared::TypeConversionOptions::INT8: result = kind::int8; return true;
-        case shared::TypeConversionOptions::FLOAT4: result = kind::float4; return true;
-        case shared::TypeConversionOptions::FLOAT8: result = kind::float8; return true;
-        case shared::TypeConversionOptions::CHARACTER: result = kind::character; return true;
-        case shared::TypeConversionOptions::OCTET: result = kind::octet; return true;
-        default: return false;
-    }
-}
-
-bool from_wire(shared::TypeConversionOptions::ArrowType wire, dds_arrow_type& result) {
-    switch (wire) {
-        case shared::TypeConversionOptions::ARROW_TYPE_UNSPECIFIED: result = dds_arrow_type::unspecified; return true;
-        case shared::TypeConversionOptions::INT32: result = dds_arrow_type::int32; return true;
-        case shared::TypeConversionOptions::INT64: result = dds_arrow_type::int64; return true;
-        case shared::TypeConversionOptions::FLOAT32: result = dds_arrow_type::float32; return true;
-        case shared::TypeConversionOptions::FLOAT64: result = dds_arrow_type::float64; return true;
-        case shared::TypeConversionOptions::UTF8: result = dds_arrow_type::utf8; return true;
-        case shared::TypeConversionOptions::LARGE_UTF8: result = dds_arrow_type::large_utf8; return true;
-        case shared::TypeConversionOptions::BINARY: result = dds_arrow_type::binary; return true;
-        case shared::TypeConversionOptions::LARGE_BINARY: result = dds_arrow_type::large_binary; return true;
-        default: return false;
-    }
-}
-
 bool from_wire(shared::TypeConversionOptions const& wire, dds_type_conversion& result) {
-    for (auto const& mapping : wire.type_mappings()) {
-        api::field_type_kind kind{};
-        dds_arrow_type type{};
-        if (!from_wire(mapping.sql_type(), kind) || !from_wire(mapping.arrow_type(), type)) {
-            return false;
-        }
-        result.type_mappings.emplace_back(kind, type);
+    switch (wire.character_field_type()) {
+        case shared::TypeConversionOptions::CHARACTER_FIELD_TYPE_UNSPECIFIED:
+        case shared::TypeConversionOptions::CHARACTER_FIELD_TYPE_STRING:
+            result.character_field_type = dds_character_field_type::string;
+            break;
+        case shared::TypeConversionOptions::CHARACTER_FIELD_TYPE_FIXED_SIZE_BINARY:
+            result.character_field_type = dds_character_field_type::fixed_size_binary;
+            break;
+        default: return false;
     }
-    for (auto const& mapping : wire.column_mappings()) {
-        dds_arrow_type type{};
-        if (mapping.column().empty() || !from_wire(mapping.arrow_type(), type)) {
-            return false;
-        }
-        result.column_mappings.emplace_back(mapping.column(), type);
-    }
-    switch (wire.unrepresentable()) {
-        case shared::TypeConversionOptions::ERROR: result.unrepresentable = dds_unrepresentable::error; break;
-        case shared::TypeConversionOptions::NULL_VALUE: result.unrepresentable = dds_unrepresentable::null; break;
+    switch (wire.timestamp_unit()) {
+        case shared::TypeConversionOptions::TIMESTAMP_UNIT_UNSPECIFIED:
+        case shared::TypeConversionOptions::TIMESTAMP_UNIT_NANOSECOND:
+            result.timestamp_unit = dds_timestamp_unit::nanosecond;
+            break;
+        case shared::TypeConversionOptions::TIMESTAMP_UNIT_MICROSECOND:
+            result.timestamp_unit = dds_timestamp_unit::microsecond;
+            break;
+        case shared::TypeConversionOptions::TIMESTAMP_UNIT_MILLISECOND:
+            result.timestamp_unit = dds_timestamp_unit::millisecond;
+            break;
         default: return false;
     }
     return true;
@@ -508,12 +483,11 @@ shared::Metadata to_wire(dds_distribution_metadata const& metadata) {
     for (auto const& key : metadata.sort_keys) {
         auto* out = result.add_sort_keys();
         out->set_column(static_cast<std::uint32_t>(key.column));
-        out->set_direction(key.ascending ? shared::Metadata::SortKey::ASC : shared::Metadata::SortKey::DESC);
-        out->set_null_order(shared::Metadata::SortKey::NULL_UNSPECIFIED);
+        out->set_direction(
+            key.ascending ? shared::Metadata::SortKey::DIRECTION_ASC : shared::Metadata::SortKey::DIRECTION_DESC);
+        // L2: the null order is always unspecified (the smallest value) for now.
+        out->set_null_order(shared::Metadata::SortKey::NULL_ORDER_UNSPECIFIED);
     }
-    // The data dispatch service never sorts. The scratchpad reorganizes the records.
-    result.set_sorted(false);
-    result.set_mode(metadata.partition_columns.empty() ? shared::Metadata::UNICAST : shared::Metadata::SHUFFLE);
     return result;
 }
 

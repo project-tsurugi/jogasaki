@@ -18,10 +18,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include <jogasaki/api/field_type_kind.h>
 #include <jogasaki/transaction_type_kind.h>
 
 namespace jogasaki::dispatch {
@@ -38,36 +36,30 @@ struct dds_transaction_options {
 };
 
 /**
- * @brief Arrow type of a dispatched column
+ * @brief Arrow type of CHAR columns of the dispatched query
  */
-enum class dds_arrow_type {
-    unspecified,
-    int32,
-    int64,
-    float32,
-    float64,
-    utf8,
-    large_utf8,
-    binary,
-    large_binary,
+enum class dds_character_field_type {
+    string,
+    fixed_size_binary,
 };
 
 /**
- * @brief how to handle a value that the Arrow type cannot represent
+ * @brief unit of TIMESTAMP columns of the dispatched query
  */
-enum class dds_unrepresentable {
-    error,
-    null,
+enum class dds_timestamp_unit {
+    nanosecond,
+    microsecond,
+    millisecond,
 };
 
 /**
- * @brief type conversion options of the dispatched query (EXPERIMENTAL, DUMMY)
- * @details The details belong to the Arrow IPC data format L3. A column mapping takes precedence over a type mapping.
+ * @brief type conversion options of the dispatched query (EXPERIMENTAL)
+ * @details The same as the type-related options of the Arrow dump. A value that the Arrow type cannot represent
+ * makes the job fail.
  */
 struct dds_type_conversion {
-    std::vector<std::pair<api::field_type_kind, dds_arrow_type>> type_mappings{};
-    std::vector<std::pair<std::string, dds_arrow_type>> column_mappings{};
-    dds_unrepresentable unrepresentable{dds_unrepresentable::error};
+    dds_character_field_type character_field_type{dds_character_field_type::string};
+    dds_timestamp_unit timestamp_unit{dds_timestamp_unit::nanosecond};
 };
 
 }  // namespace jogasaki::dispatch

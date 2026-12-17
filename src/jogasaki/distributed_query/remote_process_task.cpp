@@ -18,7 +18,6 @@
 #include <atomic>
 #include <chrono>
 #include <iterator>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -237,7 +236,7 @@ public:
             started_ = true;
         }
         // Cancellation already observed by wait() must not become success even if the RPC finished OK.
-        if (client_cancelled_.load(std::memory_order_acquire)) {
+        if (client_cancelled_) {
             return cancelled();
         }
         if (auto payload = state_->take_result()) {
@@ -359,7 +358,7 @@ private:
                     "[distributed-query] remote SQL status code or message mismatch", status::err_invalid_state));
             }
             if (state_->status().error_code() == grpc::StatusCode::CANCELLED &&
-                client_cancelled_.load(std::memory_order_acquire)) {
+                client_cancelled_) {
                 return cancelled();
             }
             // remote_rpc_error carries no status; the request reports err_unknown as for a restored SQL error
@@ -406,7 +405,7 @@ private:
             [self] {
                 auto response = self->context()->req_info().response_source();
                 if (utils::request_cancel_enabled(self->cancel_kind_) && response && response->check_cancel()) {
-                    self->client_cancelled_.store(true, std::memory_order_release);
+                    self->client_cancelled_ = true;
                     self->state_->cancel();
                 } else if (self->context()->status_code() != status::ok) {
                     self->state_->cancel();
@@ -452,7 +451,9 @@ private:
     bool started_{};
     bool finished_{};
     request_cancel_kind cancel_kind_{request_cancel_kind::scan};
-    std::atomic_bool client_cancelled_{};
+    // written by the conditional task check and read by this task after the check schedules it again,
+    // so the scheduler queue orders the accesses and no synchronization is needed
+    bool client_cancelled_{};
 };
 class failed_remote_process_task final : public executor::common::task {
 public:

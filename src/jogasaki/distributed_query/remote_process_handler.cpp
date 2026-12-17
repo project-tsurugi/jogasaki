@@ -15,12 +15,10 @@
  */
 #include "remote_process_handler.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -169,17 +167,15 @@ private:
 };
 
 // Expose transport cancellation through the executor's existing response check.
+// Checked only on the RPC calling thread that runs the remote job, so the flag needs no synchronization.
 class remote_cancellation_response final : public tateyama::api::server::response {
 public:
     explicit remote_cancellation_response(std::function<bool()> check) : check_(std::move(check)) {}
     bool check_cancel() const override {
-        if (cancelled_.load(std::memory_order_acquire)) {
-            return true;
+        if (!cancelled_ && check_ && check_()) {
+            cancelled_ = true;
         }
-        if (check_ && check_()) {
-            cancelled_.store(true, std::memory_order_release);
-        }
-        return cancelled_.load(std::memory_order_acquire);
+        return cancelled_;
     }
     void session_id(std::size_t) override {}
     void error(tateyama::proto::diagnostics::Record const&) override {}
@@ -198,10 +194,12 @@ public:
 
 private:
     std::function<bool()> check_{};
-    mutable std::atomic_bool cancelled_{};
+    mutable bool cancelled_{};
 };
 
 // Encode at the output boundary instead of accumulating an unbounded forward partition.
+// Every task of the remote job runs on the RPC calling thread through its serial_task_scheduler,
+// so this object is accessed by one thread only and needs no lock.
 class bounded_remote_result {
 public:
     bounded_remote_result(remote_execution_result const& result, meta::record_meta const& meta,
@@ -221,7 +219,6 @@ public:
         try {
             return write_impl(record);
         } catch (...) {
-            std::scoped_lock<std::mutex> lock{mutex_};
             internal_error_ = true;
             failed_ = true;
             return false;
@@ -229,10 +226,8 @@ public:
     }
     bool finish() {
         try {
-            std::scoped_lock<std::mutex> lock{mutex_};
-            return !overflow_ && !failed_ && (records_ ? update_status(records_->finish()) : (!sink_ || flush_locked()));
+            return !overflow_ && !failed_ && (records_ ? update_status(records_->finish()) : (!sink_ || flush_payload()));
         } catch (...) {
-            std::scoped_lock<std::mutex> lock{mutex_};
             internal_error_ = true;
             failed_ = true;
             return false;
@@ -256,7 +251,6 @@ private:
     }
     bool write_impl(accessor::record_ref record) {
         auto row = encode_remote_record(record, meta_);
-        std::scoped_lock<std::mutex> lock{mutex_};
         if (records_) {
             if (!update_status(records_->append(row))) return false;
             record_bytes_ += row.size();
@@ -282,7 +276,7 @@ private:
         }
         if (sink_ && payload_.size() > header_.size() &&
             (payload_.size() >= std::size_t{1024} * 1024U || row.size() + overhead > limit - payload_.size())) {
-            if (!flush_locked()) {
+            if (!flush_payload()) {
                 return false;
             }
         }
@@ -295,7 +289,7 @@ private:
         wire::WriteBytes(field, row, &out);
         return true;
     }
-    bool flush_locked() {
+    bool flush_payload() {
         try {
             if (!sink_(payload_)) {
                 failed_ = true;
@@ -315,7 +309,6 @@ private:
     std::string payload_{};
     meta::record_meta const& meta_;
     dq::remote_process_handler::result_sink sink_{};
-    std::mutex mutex_{};
     bool overflow_{};
     bool failed_{};
     bool internal_error_{};

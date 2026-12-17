@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -621,7 +622,7 @@ remote_catalog_manager::remote_catalog_manager(std::shared_ptr<remote_catalog_fe
                                                std::shared_ptr<remote_function_id_registry> const& function_ids)
     : fetcher_(std::move(fetcher)), fetch_timeout_(fetch_timeout), function_ids_(function_ids) {}
 
-remote_catalog_manager::published
+std::shared_ptr<remote_catalog_manager::published const>
 remote_catalog_manager::make_published(std::vector<remote_catalog_entry> entries,
                                        std::vector<std::shared_ptr<remote_catalog_snapshot const>> parts) {
     remote_catalog_snapshot::catalogs_type catalogs{};
@@ -632,28 +633,29 @@ remote_catalog_manager::make_published(std::vector<remote_catalog_entry> entries
         locations.insert(part->locations().begin(), part->locations().end());
         definitions.insert(part->definitions().begin(), part->definitions().end());
     }
-    published result{};
-    result.entries = std::make_shared<entry_list_type const>(std::move(entries));
-    result.parts = std::move(parts);
-    result.snapshot = std::make_shared<remote_catalog_snapshot const>(std::move(catalogs), std::move(locations),
-                                                                      std::move(definitions));
+    auto result = std::make_shared<published>();
+    result->entries = std::make_shared<entry_list_type const>(std::move(entries));
+    result->parts = std::move(parts);
+    result->snapshot = std::make_shared<remote_catalog_snapshot const>(std::move(catalogs), std::move(locations),
+                                                                       std::move(definitions));
     return result;
 }
 
+std::shared_ptr<remote_catalog_manager::published const> remote_catalog_manager::current() const noexcept {
+    return std::atomic_load(std::addressof(published_));
+}
+
 error_code remote_catalog_manager::start() {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::uninitialized) {
+    if (started_) {
         return error_code::sql_execution_exception;
     }
-    state_ = state::initializing;
     try {
-        published_ = make_published({}, {});
+        std::atomic_store(std::addressof(published_), make_published({}, {}));
     } catch (std::exception const& e) {
         LOG_LP(ERROR) << "remote catalog manager failed to start: " << e.what();
-        state_ = state::uninitialized;
         return error_code::sql_execution_exception;
     }
-    state_ = state::available;
+    started_ = true;
     return error_code::none;
 }
 
@@ -664,8 +666,7 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
 }
 
 error_code remote_catalog_manager::reserve_name(remote_catalog_reference const& reference, std::string& diagnostic) {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::available) {
+    if (!current()) {
         diagnostic = "remote catalog manager is not available";
         return error_code::sql_execution_exception;
     }
@@ -683,16 +684,12 @@ error_code remote_catalog_manager::reserve_name(remote_catalog_reference const& 
         diagnostic = "invalid remote catalog or server name";
         return error_code::sql_execution_exception;
     }
-    bool registered = creating_.count(reference.catalog_name) != 0;
-    for (auto const& entry : *published_.entries) {
-        registered = registered || entry.reference.catalog_name == reference.catalog_name;
-    }
-    if (registered) {
+    // reserves the name so that concurrent create() of the same name fails without RPC.
+    // The name stays reserved while the catalog is published.
+    if (decltype(names_)::const_accessor acc{}; !names_.insert(acc, reference.catalog_name)) {
         diagnostic = "remote catalog already exists: " + reference.catalog_name;
         return error_code::target_already_exists_exception;
     }
-    // reserves the name so that concurrent create() of the same name fails without RPC
-    creating_.emplace(reference.catalog_name);
     return error_code::none;
 }
 
@@ -772,8 +769,7 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
     // Construct the guard before reserving: even formatting a failure diagnostic may throw.
     utils::finally release_name{[this, &reference, &name_reserved] {
         if (name_reserved) {
-            std::scoped_lock lock{mutex_};
-            creating_.erase(reference.catalog_name);
+            names_.erase(reference.catalog_name);
         }
     }};
     if (auto rc = reserve_name(reference, diagnostic); rc != error_code::none) {
@@ -801,24 +797,8 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
         part.reset();
     }
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
-    std::scoped_lock lock{mutex_};
-    creating_.erase(reference.catalog_name);
-    name_reserved = false;
-    if (st == error_code::none && state_ != state::available) {
-        diagnostic = "remote catalog manager stopped during create";
-        st = error_code::sql_execution_exception;
-    }
     if (st == error_code::none) {
-        try {
-            auto entries = *published_.entries;
-            auto parts = published_.parts;
-            entries.push_back({reference, part->catalogs().front()});
-            parts.push_back(part);
-            published_ = make_published(std::move(entries), std::move(parts));
-        } catch (std::exception const& e) {
-            diagnostic = std::string{"remote catalog publication failed: "} + e.what();
-            st = error_code::sql_execution_exception;
-        }
+        st = publish(reference, part, diagnostic);
     }
     if (st != error_code::none) {
         LOG_LP(WARNING) << "create remote catalog failed catalog:" << reference.catalog_name
@@ -826,6 +806,8 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
                         << " elapsed_ms:" << elapsed.count() << " reason:" << diagnostic;
         return st;
     }
+    // keep the name reserved for the published catalog
+    name_reserved = false;
     LOG_LP(INFO) << "created remote catalog catalog:" << reference.catalog_name
                  << " server:" << reference.remote_server_name << " schemas:" << info.schemas.size()
                  << " tables:" << info.tables.size() << " columns:" << info.columns.size()
@@ -853,43 +835,77 @@ error_code remote_catalog_manager::reserve_function_ids(remote_catalog_informati
     return error_code::none;
 }
 
-error_code remote_catalog_manager::drop(std::string_view catalog_name) {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::available) {
-        return error_code::sql_execution_exception;
-    }
-    auto const& current = *published_.entries;
-    for (std::size_t i = 0; i < current.size(); ++i) {
-        if (current[i].reference.catalog_name != catalog_name) {
-            continue;
+error_code remote_catalog_manager::publish(remote_catalog_reference const& reference,
+                                           std::shared_ptr<remote_catalog_snapshot const> const& part,
+                                           std::string& diagnostic) {
+    auto expected = current();
+    while (true) {
+        if (!expected) {
+            diagnostic = "remote catalog manager stopped during create";
+            return error_code::sql_execution_exception;
         }
-        auto entries = current;
-        auto parts = published_.parts;
-        entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
-        parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(i));
-        // snapshots obtained earlier keep the dropped catalog alive until released
-        published_ = make_published(std::move(entries), std::move(parts));
-        LOG_LP(INFO) << "dropped remote catalog catalog:" << catalog_name;
-        return error_code::none;
+        std::shared_ptr<published const> desired{};
+        try {
+            auto entries = *expected->entries;
+            auto parts = expected->parts;
+            entries.push_back({reference, part->catalogs().front()});
+            parts.push_back(part);
+            desired = make_published(std::move(entries), std::move(parts));
+        } catch (std::exception const& e) {
+            diagnostic = std::string{"remote catalog publication failed: "} + e.what();
+            return error_code::sql_execution_exception;
+        }
+        // on failure, expected is updated to the latest publication and the entries are built again from it
+        if (std::atomic_compare_exchange_strong(std::addressof(published_), std::addressof(expected), desired)) {
+            return error_code::none;
+        }
     }
-    return error_code::target_not_found_exception;
+}
+
+error_code remote_catalog_manager::drop(std::string_view catalog_name) {
+    auto expected = current();
+    while (true) {
+        if (!expected) {
+            return error_code::sql_execution_exception;
+        }
+        auto const& entries = *expected->entries;
+        auto it = std::find_if(entries.begin(), entries.end(), [catalog_name](auto const& entry) {
+            return entry.reference.catalog_name == catalog_name;
+        });
+        if (it == entries.end()) {
+            return error_code::target_not_found_exception;
+        }
+        auto index = it - entries.begin();
+        auto remaining = entries;
+        auto parts = expected->parts;
+        remaining.erase(remaining.begin() + index);
+        parts.erase(parts.begin() + index);
+        // snapshots obtained earlier keep the dropped catalog alive until released
+        auto desired = make_published(std::move(remaining), std::move(parts));
+        if (std::atomic_compare_exchange_strong(std::addressof(published_), std::addressof(expected), desired)) {
+            break;
+        }
+    }
+    // release the name only after the catalog is unpublished, so that a new create() never publishes it twice
+    names_.erase(std::string{catalog_name});
+    LOG_LP(INFO) << "dropped remote catalog catalog:" << catalog_name;
+    return error_code::none;
 }
 
 std::shared_ptr<remote_catalog_manager::entry_list_type const> remote_catalog_manager::entries() const noexcept {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::available) {
-        return {};
+    if (auto p = current()) {
+        return p->entries;
     }
-    return published_.entries;
+    return {};
 }
 
 std::shared_ptr<::yugawara::schema::catalog const>
 remote_catalog_manager::find_catalog(std::string_view catalog_name) const noexcept {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::available) {
+    auto p = current();
+    if (!p) {
         return {};
     }
-    for (auto const& entry : *published_.entries) {
+    for (auto const& entry : *p->entries) {
         if (entry.reference.catalog_name == catalog_name) {
             return entry.catalog;
         }
@@ -898,20 +914,20 @@ remote_catalog_manager::find_catalog(std::string_view catalog_name) const noexce
 }
 
 std::shared_ptr<remote_catalog_snapshot const> remote_catalog_manager::snapshot() const noexcept {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::available) {
-        return {};
+    if (auto p = current()) {
+        return p->snapshot;
     }
-    return published_.snapshot;
+    return {};
 }
 
 error_code remote_catalog_manager::stop() noexcept {
-    std::scoped_lock lock{mutex_};
-    if (state_ != state::uninitialized && state_ != state::available) {
+    if (stopped_) {
         return error_code::sql_execution_exception;
     }
-    state_ = state::stopped;
-    published_ = {};
+    stopped_ = true;
+    // a stopped instance never starts again
+    started_ = true;
+    std::atomic_store(std::addressof(published_), std::shared_ptr<published const>{});
     return error_code::none;
 }
 

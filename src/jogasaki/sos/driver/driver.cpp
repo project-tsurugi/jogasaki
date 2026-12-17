@@ -659,6 +659,10 @@ status recover(std::vector<std::shared_ptr<instance>> const& instances) {
     return status::ok;
 }
 
+bool is_child_storage_key(std::string_view storage_key) noexcept {
+    return storage_key.size() == 2 * sizeof(std::uint64_t) && storage_key[0] == '\0';
+}
+
 status open_instance(std::string_view storage_key, std::shared_ptr<instance>& out) {
     if(! utils::is_surrogate_id(storage_key)) {
         return status::err_invalid_argument;

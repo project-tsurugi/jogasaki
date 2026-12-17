@@ -325,6 +325,16 @@ private:
 [[nodiscard]] status recover(std::vector<std::shared_ptr<instance>> const& instances);
 
 /**
+ * @brief returns whether the storage key is of a child storage
+ * @details the child storage key is the storage key (surrogate id) of the management table followed by the partition
+ * id, so this checks the format only and does not check whether the management table exists.
+ * @param storage_key the storage key to check
+ * @return true if the storage key has the format of the child storage key
+ * @return false otherwise
+ */
+[[nodiscard]] bool is_child_storage_key(std::string_view storage_key) noexcept;
+
+/**
  * @brief open the existing SoS instance (on recovery)
  * @param storage_key the storage key of the management table, which is the surrogate id of the partitioned table
  * @param out [out] the opened instance, available only when status::ok is returned

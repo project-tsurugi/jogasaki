@@ -95,6 +95,7 @@
 #include <jogasaki/kvs/database.h>
 #include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/sos/adapter/partitioned.h>
+#include <jogasaki/sos/driver/driver.h>
 #include <jogasaki/kvs/storage.h>
 #include <jogasaki/kvs/storage_dump.h>
 #include <jogasaki/kvs/system_storage.h>
@@ -1271,6 +1272,10 @@ status database::recover_index_metadata(  //NOLINT(readability-function-cognitiv
 ) {
     skipped.clear();
     for(auto&& n : keys) {
+        if(sos::driver::is_child_storage_key(n)) {
+            // child storages of partitioned tables have no metadata, and opening each of them is costly
+            continue;
+        }
         auto stg = kvs_db_->get_storage(n);
         if(! stg) {
             LOG_LP(ERROR) << "Metadata recovery failed. Missing storage:" << n;

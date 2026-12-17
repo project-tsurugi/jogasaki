@@ -82,4 +82,61 @@ std::optional<takatori::decimal::triple> rescale_decimal(
     return takatori::decimal::triple{y};
 }
 
+namespace {
+
+enum class dump_support {
+    none,
+    arrow_only,
+    arrow_and_parquet,
+};
+
+// lists every kind without default, so that adding a kind fails to compile until its dump support is decided
+dump_support dump_support_of(meta::field_type_kind kind) noexcept {
+    using k = meta::field_type_kind;
+    switch(kind) {
+        case k::boolean:
+        case k::int4:
+        case k::int8:
+        case k::float4:
+        case k::float8:
+        case k::decimal:
+        case k::character:
+        case k::octet:
+        case k::date:
+        case k::time_of_day:
+        case k::time_point:
+            return dump_support::arrow_and_parquet;
+        case k::int1:
+        case k::int2:
+            return dump_support::arrow_only;
+        case k::undefined:
+        case k::bit:
+        case k::blob:
+        case k::clob:
+        case k::time_interval:
+        case k::array:
+        case k::record:
+        case k::unknown:
+        case k::row_reference:
+        case k::row_id:
+        case k::declared:
+        case k::extension:
+        case k::reference_column_position:
+        case k::reference_column_name:
+        case k::pointer:
+            return dump_support::none;
+    }
+    return dump_support::none;
+}
+
+}  // namespace
+
+bool arrow_dump_supported(meta::field_type_kind kind) noexcept {
+    return dump_support_of(kind) != dump_support::none;
+}
+
+bool parquet_dump_supported(meta::field_type_kind kind) noexcept {
+    return dump_support_of(kind) == dump_support::arrow_and_parquet;
+}
+
 }  // namespace jogasaki::executor::file

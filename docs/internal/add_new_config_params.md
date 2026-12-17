@@ -30,9 +30,11 @@ tsurugi.iniに公開しない構成パラメーターの場合はconfiguration�
 
 tsurugi.iniに公開する構成パラメータの場合はこれに加えてbridgeでの読み出しを行う部分を追加する。
 https://github.com/project-tsurugi/jogasaki/blob/e6de63be570fabd9a607a6f65ee7129c3d43148f/src/jogasaki/api/resource/bridge.cpp#L137
-また、tateyama-bootstapのコードがtsurugi.iniのデフォルト値を保持しており、ここにエントリが存在しないと起動時に警告がでるので、こちらにもエントリとデフォルト値を設定する。
-https://github.com/project-tsurugi/tateyama-bootstrap/blob/53716bab52190f17e953d9179655e56030b8285f/src/tateyama/configuration/bootstrap_configuration.cpp#L24
-デフォルト値(等号の右辺)は省略することも可能だが、その場合は適宜resource/bridge.cpp内で値が取得できなかった際の処理を各必要がある。下記は `thread_pool_size` に何も設定されなかった場合の例である。
+また、tsurugi.iniの `[sql]` セクションのデフォルト値はjogasakiの `src/defaults/sql.ini` が保持しており、ここにエントリが存在しないと起動時にエラーログが出るので、こちらにもエントリとデフォルト値を設定する。
+このファイルはインストール先の `share/tsurugi/defaults` に置かれ、tateyama-bootstrapがデフォルト設定ファイルとして読み込む(tsurugi-issues#424)。
+tateyama-bootstrapは、デフォルト設定ファイルのセクションが組み込みのデフォルト設定や他のデフォルト設定ファイルと重複するとエラーにするため、このファイルには `[sql]` 以外のセクションを書かない。
+インストール後のデフォルト値は `tgctl config defaults --show_dev` で確認できる。
+デフォルト値(等号の右辺)は省略することも可能だが、その場合は適宜resource/bridge.cpp内で値が取得できなかった際の処理を書く必要がある。下記は `thread_pool_size` に何も設定されなかった場合の例である。
 https://github.com/project-tsurugi/jogasaki/blob/e6de63be570fabd9a607a6f65ee7129c3d43148f/src/jogasaki/api/resource/bridge.cpp#L147
 上記のコード変更を行ったのち、tateyamaのドキュメントも更新する
 https://github.com/project-tsurugi/tateyama/blob/a328d4d502a2e68bcb694a4ab6514d6c80956285/docs/config_parameters.md

@@ -26,6 +26,7 @@
 #include <jogasaki/accessor/record_ref.h>
 #include <jogasaki/accessor/text.h>
 #include <jogasaki/api/impl/database.h>
+#include <jogasaki/error_code.h>
 #include <jogasaki/executor/executor.h>
 #include <jogasaki/executor/file/arrow_reader.h>
 #include <jogasaki/executor/file/parquet_reader.h>
@@ -78,6 +79,7 @@ public:
         auto transaction = utils::create_transaction(*db_);
         auto tx = get_impl(*db_).find_transaction(*transaction);
         status st{};
+        error_code code{};
         std::string message{};
         std::atomic_bool done{false};
         test_channel ch{};
@@ -91,6 +93,7 @@ public:
             path(),
             [&](status s, std::shared_ptr<jogasaki::error::error_info> info) {
                 st = s;
+                code = info ? info->code() : error_code::none;
                 message = info ? std::string{info->message()} : std::string{};
                 done.store(true);
             },
@@ -98,8 +101,12 @@ public:
         ));
         while (! done.load()) {}
         if (! expect_success) {
-            EXPECT_NE(status::ok, st);
-            // error in dump aborts the transaction
+            // unsupported types are rejected before execution
+            EXPECT_EQ(status::err_unsupported, st);
+            EXPECT_EQ(error_code::unsupported_runtime_feature_exception, code);
+            last_message_ = message;
+            EXPECT_TRUE(ch.writers_.empty());
+            EXPECT_EQ(transaction_state_kind::aborted, tx->state());
             EXPECT_EQ(status::err_inactive_transaction, executor::commit(get_impl(*db_), tx));
             return {};
         }
@@ -141,6 +148,8 @@ public:
         EXPECT_FALSE(reader->next(ref));
     }
 
+    std::string last_message_{};  //NOLINT
+
     void prepare_table() {
         execute_statement("CREATE TABLE T(PK INT NOT NULL PRIMARY KEY, C0 INT)");
         execute_statement("INSERT INTO T VALUES (1, NULL)");
@@ -166,11 +175,22 @@ TEST_F(dump_type_test, boolean_parquet) {
 TEST_F(dump_type_test, null_literal_arrow) {
     prepare_table();
     dump("SELECT PK, NULL FROM T", dump_file_format_kind::arrow, false);
+    EXPECT_NE(std::string::npos, last_message_.find("Arrow dump")) << last_message_;
+    EXPECT_NE(std::string::npos, last_message_.find("column=1")) << last_message_;
 }
 
 TEST_F(dump_type_test, null_literal_parquet) {
     prepare_table();
     dump("SELECT PK, NULL FROM T", dump_file_format_kind::parquet, false);
+    EXPECT_NE(std::string::npos, last_message_.find("Parquet dump")) << last_message_;
+    EXPECT_NE(std::string::npos, last_message_.find("column=1")) << last_message_;
+}
+
+// the types are checked before execution, so the query with no result rows is rejected as well
+TEST_F(dump_type_test, null_literal_empty_result_arrow) {
+    prepare_table();
+    dump("SELECT PK, NULL FROM T WHERE PK < 0", dump_file_format_kind::arrow, false);
+    EXPECT_NE(std::string::npos, last_message_.find("column=1")) << last_message_;
 }
 
 // typed NULL can be dumped

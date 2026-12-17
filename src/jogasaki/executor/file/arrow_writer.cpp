@@ -312,33 +312,12 @@ void arrow_writer::impl::calculate_batch_size() {
     calculated_batch_size_ = std::min(size_from_bytes, size);
 }
 
-static bool is_supported(meta::field_type_kind kind) {
-    using k = meta::field_type_kind;
-    switch(kind) {
-        case k::boolean:
-        case k::int1:
-        case k::int2:
-        case k::int4:
-        case k::int8:
-        case k::float4:
-        case k::float8:
-        case k::character:
-        case k::octet:
-        case k::decimal:
-        case k::date:
-        case k::time_of_day:
-        case k::time_point:
-            return true;
-        default:
-            return false;
-    }
-}
-
 bool arrow_writer::impl::init(std::string_view path) {
     try {
-        // check before creating the file, since the schema and the array builders require supported types
+        // execute_dump rejects unsupported types before execution, but check again before creating the file,
+        // since the schema and the array builders require supported types
         for(std::size_t i=0, n=meta_->field_count(); i<n; ++i) {
-            if(! is_supported(meta_->at(i).kind())) {
+            if(! arrow_dump_supported(meta_->at(i).kind())) {
                 throw_exception(std::domain_error{
                     string_builder{} << "unsupported type for Arrow dump: column=" << i
                                      << " type=" << meta_->at(i).kind() << string_builder::to_string

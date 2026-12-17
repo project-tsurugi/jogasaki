@@ -196,7 +196,7 @@ protected:
             distributed_query::remote_catalog_snapshot::definitions_type{{index.get(), {"worker", distributed_query::remote_declaration_kind::index, 1257}}});
         ctx_.remote_catalogs(snapshot);
         ctx_.symbol_locations(std::make_shared<distributed_query::symbol_locations>(snapshot,
-            std::make_shared<distributed_query::location_registry>(), ctx_.storage_provider()));
+            std::make_shared<distributed_query::location_registry const>(std::vector<std::string>{"worker"}), ctx_.storage_provider()));
     }
     std::vector<takatori::relation::expression_kind> remote_kinds(std::string_view sql) {
         if (plan::prepare(sql, ctx_) != status::ok) { ADD_FAILURE() << message(); return {}; }
@@ -330,7 +330,7 @@ TEST_F(native_location_compiler_test, host_variable_stays_on_coordinator) {
     vars->add(yugawara::variable::declaration{"key", takatori::type::int8{}});
     ctx_.variable_provider(vars);
     ctx_.symbol_locations(std::make_shared<distributed_query::symbol_locations>(ctx_.remote_catalogs(),
-        std::make_shared<distributed_query::location_registry>(), ctx_.storage_provider(),
+        std::make_shared<distributed_query::location_registry const>(std::vector<std::string>{"worker"}), ctx_.storage_provider(),
         std::shared_ptr<yugawara::function::provider const>{},
         std::shared_ptr<yugawara::aggregate::provider const>{}, vars));
     using k = takatori::relation::expression_kind;

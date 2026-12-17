@@ -18,7 +18,10 @@
 #include <exception>
 #include <memory>
 #include <ostream>
+#include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <glog/logging.h>
 
@@ -87,7 +90,7 @@ class enabled_database_distributed_query_support final : public database_distrib
 public:
     status start(database& db) override {
         remote_server_channels_ = std::make_unique<distributed_query::remote_server_channel_manager>();
-        remote_location_registry_ = std::make_shared<distributed_query::location_registry>();
+        remote_location_registry_ = std::make_shared<distributed_query::location_registry const>();
         if (! db.configuration()->distributed_query_coordinator_enabled()) {
             return status::ok;
         }
@@ -96,6 +99,17 @@ public:
             return status::err_invalid_argument;
         }
         if (remote_server_channels_->start(db.configuration()->distributed_query_remote_servers()) != error_code::none) {
+            return status::err_invalid_argument;
+        }
+        // fix the location IDs of all configured servers here, so that compilation reads them without locks
+        std::vector<std::string> server_names{};
+        for (auto const& server : db.configuration()->distributed_query_remote_servers()) {
+            server_names.emplace_back(server.name);
+        }
+        try {
+            remote_location_registry_ = std::make_shared<distributed_query::location_registry const>(server_names);
+        } catch (std::invalid_argument const& e) {
+            LOG_LP(ERROR) << "invalid distributed query remote server: " << e.what();
             return status::err_invalid_argument;
         }
 
@@ -205,7 +219,7 @@ private:
         std::make_unique<distributed_query::remote_server_channel_manager>()};
     std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager_{};
     std::shared_ptr<distributed_query::remote_function_id_registry> remote_function_ids_{};
-    std::shared_ptr<distributed_query::location_registry> remote_location_registry_{};
+    std::shared_ptr<distributed_query::location_registry const> remote_location_registry_{};
 };
 
 }  // namespace

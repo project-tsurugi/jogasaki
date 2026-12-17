@@ -16,6 +16,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include <jogasaki/accessor/record_ref.h>
 
@@ -52,8 +53,10 @@ public:
 
     /**
      * @brief close the writer and finish the output file
+     * @details if write() has failed, the file is closed without being finished, since the record can be written
+     * partially
      * @return true when successful
-     * @return false otherwise
+     * @return false if write() has failed or closing failed
      */
     virtual bool close() = 0;
 
@@ -77,6 +80,13 @@ public:
      * @details 0 is returned if max is not set
      */
     [[nodiscard]] virtual std::size_t row_group_max_records() const noexcept = 0;
+
+    /**
+     * @brief accessor to the reason of the last failure
+     * @details the message is intended to be returned to the client, so it does not contain the record values
+     * @return the message describing why the last operation failed, or empty if no failure occurred
+     */
+    [[nodiscard]] virtual std::string_view error_message() const noexcept = 0;
 };
 
 }  // namespace jogasaki::executor::file

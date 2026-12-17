@@ -105,12 +105,16 @@ operation_status emit::operator()(emit_context &ctx) {
         return operation_status_kind::aborted;
     }
     if(writer->write(target) == io::write_result::error) {
-        // possibly writer error due to buffer overflow
-        // TODO retrieve the exact reason from writer and construct error message based on it
+        std::string msg{"an error occurred in writing output records"};
+        if(auto reason = writer->error_message(); ! reason.empty()) {
+            // separate with comma so that the message on buffer overflow stays the same as the one in the
+            // troubleshooting guide of tsurugidb
+            msg.append(", ").append(reason);
+        }
         set_error_context(
             *ctx.req_context(),
             error_code::sql_execution_exception,
-            "an error occurred in writing output records, possibly due to buffer overflow in endpoint",
+            msg,
             status::err_io_error
         );
         ctx.abort();

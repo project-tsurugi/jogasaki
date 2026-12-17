@@ -184,11 +184,16 @@ public:
      * @param meta metadata of the written records
      * @param path the file path that is to be written
      * @param opt options for the arrow writer
+     * @param error_message if not nullptr, receives the reason when opening the file fails
      * @return newly created object on success
      * @return nullptr otherwise
      */
-    static std::shared_ptr<arrow_writer>
-    open(maybe_shared_ptr<meta::external_record_meta> meta, std::string_view path, arrow_writer_option opt = {});
+    static std::shared_ptr<arrow_writer> open(
+        maybe_shared_ptr<meta::external_record_meta> meta,
+        std::string_view path,
+        arrow_writer_option opt = {},
+        std::string* error_message = nullptr
+    );
 
     /**
      * @brief accessor to the calculated batch size
@@ -200,6 +205,12 @@ public:
      * @details 0 is returned if max is not set
      */
     [[nodiscard]] std::size_t row_group_max_records() const noexcept override;
+
+    /**
+     * @brief accessor to the reason of the last failure
+     * @return the message describing why the last operation failed, or empty if no failure occurred
+     */
+    [[nodiscard]] std::string_view error_message() const noexcept override;
 
 private:
     class impl;

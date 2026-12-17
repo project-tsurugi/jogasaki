@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <takatori/statement/details/partition_criteria.h>
 #include <yugawara/storage/index.h>
 
 #include <jogasaki/kvs/coder.h>
@@ -105,6 +106,20 @@ public:
         std::string_view end_key,
         kvs::end_point_kind end_kind,
         driver::scan_range& out
+    ) const;
+
+    /**
+     * @brief convert the partition criteria into the ranges of the blockids
+     * @details the literal values of the criteria are converted to the types of the partition key columns without
+     * changing the meaning of the comparisons. The criteria that no partitions satisfy have no corresponding ranges.
+     * @param criteria the partition criteria, the target partitions satisfy any of them
+     * @param out [out] the ranges of the blockids, available only when status::ok is returned
+     * @return status::ok if successful
+     * @return status::err_unsupported if a literal value cannot be converted to the type of the partition key column
+     */
+    [[nodiscard]] status to_block_ranges(
+        std::vector<takatori::statement::details::partition_criteria> const& criteria,
+        std::vector<driver::block_range>& out
     ) const;
 
 private:

@@ -36,6 +36,9 @@
 namespace jogasaki::storage {
 
 std::vector<std::string> maintenance_storage(std::atomic_bool const* stop_requested) {  //NOLINT(readability-function-cognitive-complexity)
+    // the storages of the dropped partitions are reclaimed before the tables are deleted, though deleting the
+    // partitioned table also deletes them
+    sos::adapter::reclaim_partitions();
     std::vector<std::pair<std::string, std::string>> deleted{}; // (name, readable_storage_key)
     auto& smgr = *global::storage_manager();
     auto candidates = smgr.get_delete_reserved_entries();

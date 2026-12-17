@@ -144,6 +144,13 @@ status drop_partitions(
 );
 
 /**
+ * @brief reclaim the storages of the dropped partitions of all partitioned tables
+ * @details this is called periodically by the maintenance thread. The storages still referred by transactions are
+ * kept for the next call. Errors are logged and the other tables are processed.
+ */
+void reclaim_partitions();
+
+/**
  * @brief find the partitioned table that the kvs storage belongs to
  * @param storage_key the storage key of the kvs storage, either the management table or a child storage
  * @return the storage key of the partitioned table

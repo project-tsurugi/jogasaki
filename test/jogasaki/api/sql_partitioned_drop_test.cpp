@@ -16,9 +16,11 @@
 // dropping partitions of partitioned tables through the SoS driver
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include <gtest/gtest.h>
 
@@ -70,6 +72,9 @@ public:
     void SetUp() override {
         cfg_ = std::make_shared<configuration>();
         cfg_->enable_partitioned_table(true);
+        // the tests reclaim the dropped partitions explicitly unless the maintenance thread is used
+        cfg_->enable_maintenance_thread(use_maintenance_thread());
+        cfg_->maintenance_interval_ms(10);
         // LTX does not cover the child storages, so use OCC by default
         utils::set_global_tx_option(utils::create_tx_option{false, true});
         db_setup(cfg_);
@@ -80,6 +85,10 @@ public:
     void TearDown() override {
         db_teardown();
         utils::set_global_tx_option(utils::create_tx_option{});
+    }
+
+    virtual bool use_maintenance_thread() {
+        return false;
     }
 
     static std::shared_ptr<sos::driver::instance> instance() {
@@ -297,7 +306,7 @@ TEST_F(sql_partitioned_drop_test, drop_partitions) {
     EXPECT_EQ(2, count());
     EXPECT_EQ(1, count(" WHERE d = 20"));
     EXPECT_EQ(1, count(" WHERE d = 40"));
-    ASSERT_EQ(status::ok, instance()->reclaim());
+    sos::adapter::reclaim_partitions();
     EXPECT_EQ(2, child_storages());
 }
 
@@ -309,7 +318,7 @@ TEST_F(sql_partitioned_drop_test, drop_partitions_out_of_range) {
     ASSERT_EQ(status::ok, drop_partitions(*tx, {criteria({{op::less, large}})}));
     ASSERT_EQ(status::ok, commit(*tx));
     EXPECT_EQ(0, count());
-    ASSERT_EQ(status::ok, instance()->reclaim());
+    sos::adapter::reclaim_partitions();
     EXPECT_EQ(0, child_storages());
 }
 
@@ -329,6 +338,24 @@ TEST_F(sql_partitioned_drop_test, drop_partitions_not_partitioned) {
     auto c = criteria({{op::equal, std::make_shared<takatori::value::int4>(1)}});
     EXPECT_EQ(status::not_found, drop_partitions(*tx, {c}, "t"));
     ASSERT_EQ(status::ok, tx->abort());
+}
+
+class sql_partitioned_drop_maintenance_test : public sql_partitioned_drop_test {
+public:
+    bool use_maintenance_thread() override {
+        return true;
+    }
+};
+
+TEST_F(sql_partitioned_drop_maintenance_test, reclaimed_by_maintenance_thread) {
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop(*tx, {point(10)}));
+    ASSERT_EQ(status::ok, commit(*tx));
+    for(std::size_t i = 0; i < 500 && child_storages() != 3; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    EXPECT_EQ(3, child_storages());
+    EXPECT_TRUE(instance()->reclaim_targets().empty());
 }
 
 }  // namespace jogasaki::testing

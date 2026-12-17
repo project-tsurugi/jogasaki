@@ -19,14 +19,19 @@
 #include <utility>
 #include <vector>
 
+#include <glog/logging.h>
+
 #include <jogasaki/executor/global.h>
 #include <jogasaki/kvs/database.h>
 #include <jogasaki/kvs/storage.h>
+#include <jogasaki/logging.h>
+#include <jogasaki/logging_helper.h>
 #include <jogasaki/request_context.h>
 #include <jogasaki/sos/adapter/kvs_storage.h>
 #include <jogasaki/sos/adapter/partitioned.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/transaction_context.h>
+#include <jogasaki/utils/binary_printer.h>
 
 namespace jogasaki::sos::adapter {
 
@@ -119,6 +124,15 @@ status drop_partitions(
         return status::err_illegal_operation;
     }
     return e->instance_->drop_blocks(tx->sos_tx_scope(), *tx->object(), ranges);
+}
+
+void reclaim_partitions() {
+    for(auto&& e : global_registry().entries()) {
+        if(auto res = e.instance_->reclaim(); res != status::ok) {
+            LOG_LP(ERROR) << "failed to reclaim the dropped partitions of the partitioned table:"
+                          << utils::binary_printer{e.instance_->storage_key()}.show_hyphen(false) << " status:" << res;
+        }
+    }
 }
 
 std::optional<std::string> find_partitioned_table(std::string_view storage_key) {

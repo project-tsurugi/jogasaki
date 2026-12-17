@@ -318,6 +318,15 @@ private:
  * @brief recover the state of the SoS instances from the existing storages
  * @details this initializes the partition id to be assigned next for each instance to the maximum partition id of
  * the existing child storages plus one, so that the new partitions do not collide with the existing ones.
+ *
+ * This also deletes the orphan child storages, which no rows of the management tables refer to. The child storages
+ * are grouped by the storage key of the management table: all child storages are deleted if the group has no
+ * instance (the table is dropped or being dropped), and the child storages not referred by the management table are
+ * deleted otherwise. Since this is called on startup before any transactions, no child storages are being created.
+ * If reading the management table fails, the group is kept for the next startup. Failures of deleting the orphans
+ * are logged and do not fail the recovery, since the orphans are never read or written.
+ * @attention all instances of the existing partitioned tables must be given, otherwise their child storages are
+ * deleted.
  * @param instances the instances to recover
  * @param storage_keys the storage keys of all existing storages
  * @return status::ok if successful
@@ -516,6 +525,14 @@ public:
      * @param partition_id the next partition id
      */
     void init_next_partition_id(std::uint64_t partition_id) noexcept;
+
+    /**
+     * @brief list the partition ids that the management table refers to (on recovery)
+     * @param out [out] the partition ids, available only when status::ok is returned
+     * @return status::ok if successful
+     * @return any other error
+     */
+    [[nodiscard]] status list_partition_ids(std::set<std::uint64_t>& out);
 
     /**
      * @brief get the storage key of the child storage

@@ -16,14 +16,20 @@
 #include "driver.h"
 
 #include <algorithm>
+#include <iterator>
+#include <map>
+#include <set>
+#include <unordered_map>
 
 #include <glog/logging.h>
 
 #include <jogasaki/executor/global.h>
 #include <jogasaki/kvs/database.h>
+#include <jogasaki/kvs/transaction.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/utils/assert.h>
+#include <jogasaki/utils/binary_printer.h>
 #include <jogasaki/utils/modify_status.h>
 #include <jogasaki/utils/surrogate_id_utils.h>
 
@@ -604,6 +610,26 @@ status instance::reclaim() {
     return ret;
 }
 
+status instance::list_partition_ids(std::set<std::uint64_t>& out) {
+    std::unique_ptr<kvs::transaction> tx{};
+    if(auto res = kvs::transaction::create_transaction(*global::db(), tx); res != status::ok) {
+        return res;
+    }
+    std::vector<iterator::block> blocks{};
+    auto res = list_blocks(*tx, block_range{}, blocks);
+    // read only, so the result of the transaction does not matter
+    (void) tx->abort_transaction();
+    if(res != status::ok) {
+        return res;
+    }
+    std::set<std::uint64_t> ret{};
+    for(auto&& b : blocks) {
+        ret.emplace(b.partition_id_);
+    }
+    out = std::move(ret);
+    return status::ok;
+}
+
 std::vector<std::uint64_t> instance::reclaim_targets() {
     std::lock_guard lk{reclaim_mutex_};
     return reclaim_targets_;
@@ -627,36 +653,75 @@ status create_instance(
     return status::ok;
 }
 
+bool is_child_storage_key(std::string_view storage_key) noexcept {
+    return storage_key.size() == 2 * sizeof(std::uint64_t) && storage_key[0] == '\0';
+}
+
+namespace {
+
+// deletes the orphan child storages of the management table, logging failures
+void delete_orphans(std::string_view management_key, std::vector<std::uint64_t> const& partition_ids) {
+    for(auto pid : partition_ids) {
+        auto key = std::string{management_key} + utils::to_big_endian(pid);
+        auto stg = global::db()->get_storage(key);
+        if(! stg) {
+            continue;
+        }
+        if(auto res = stg->delete_storage(); res != status::ok) {
+            LOG_LP(WARNING) << "failed to delete the orphan child storage:"
+                            << utils::binary_printer{key}.show_hyphen(false) << " status:" << res;
+            continue;
+        }
+        VLOG_LP(log_info) << "deleted the orphan child storage:" << utils::binary_printer{key}.show_hyphen(false);
+    }
+}
+
+}  // namespace
+
 status recover(
     std::vector<std::shared_ptr<instance>> const& instances,
     std::vector<std::string> const& storage_keys
 ) {
-    auto const& names = storage_keys;
-    // child storage key is the storage key of the management table followed by the partition id
-    std::unordered_map<std::string_view, std::uint64_t> max_ids{};
-    for(auto&& inst : instances) {
-        max_ids.emplace(inst->storage_key(), 0);
-    }
-    for(auto&& n : names) {
-        if(n.size() <= sizeof(std::uint64_t)) {
+    // group the partition ids of the child storages by the storage key of the management table
+    std::map<std::string_view, std::vector<std::uint64_t>> groups{};
+    for(auto&& n : storage_keys) {
+        if(! is_child_storage_key(n)) {
             continue;
         }
         std::string_view name{n};
-        auto prefix = name.substr(0, name.size() - sizeof(std::uint64_t));
-        auto it = max_ids.find(prefix);
-        if(it == max_ids.end()) {
+        auto prefix = name.substr(0, sizeof(std::uint64_t));
+        groups[prefix].emplace_back(utils::from_big_endian(name.substr(prefix.size())));
+    }
+    std::unordered_map<std::string_view, instance*> owners{};
+    for(auto&& inst : instances) {
+        std::uint64_t max_id{};
+        if(auto it = groups.find(inst->storage_key()); it != groups.end()) {
+            max_id = *std::max_element(it->second.begin(), it->second.end());
+        }
+        inst->init_next_partition_id(max_id + 1);
+        owners.emplace(inst->storage_key(), inst.get());
+    }
+    for(auto&& [prefix, pids] : groups) {
+        auto it = owners.find(prefix);
+        if(it == owners.end()) {
+            // the management table is dropped or being dropped
+            delete_orphans(prefix, pids);
             continue;
         }
-        it->second = std::max(it->second, utils::from_big_endian(name.substr(prefix.size())));
-    }
-    for(auto&& inst : instances) {
-        inst->init_next_partition_id(max_ids[inst->storage_key()] + 1);
+        std::set<std::uint64_t> referenced{};
+        if(auto res = it->second->list_partition_ids(referenced); res != status::ok) {
+            // judging with incomplete references would delete the partitions in use
+            LOG_LP(WARNING) << "skipped deleting the orphan child storages of the partitioned table:"
+                            << utils::binary_printer{prefix}.show_hyphen(false) << " status:" << res;
+            continue;
+        }
+        std::vector<std::uint64_t> orphans{};
+        std::copy_if(pids.begin(), pids.end(), std::back_inserter(orphans), [&](auto pid) {
+            return referenced.count(pid) == 0;
+        });
+        delete_orphans(prefix, orphans);
     }
     return status::ok;
-}
-
-bool is_child_storage_key(std::string_view storage_key) noexcept {
-    return storage_key.size() == 2 * sizeof(std::uint64_t) && storage_key[0] == '\0';
 }
 
 status open_instance(std::string_view storage_key, std::shared_ptr<instance>& out) {

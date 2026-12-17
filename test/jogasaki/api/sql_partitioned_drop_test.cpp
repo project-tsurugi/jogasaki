@@ -41,6 +41,7 @@
 #include <jogasaki/kvs/coder.h>
 #include <jogasaki/kvs/coding_context.h>
 #include <jogasaki/kvs/database.h>
+#include <jogasaki/kvs/id.h>
 #include <jogasaki/kvs/writable_stream.h>
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/mock/basic_record.h>
@@ -52,6 +53,7 @@
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/create_tx.h>
+#include <jogasaki/utils/surrogate_id_utils.h>
 
 #include "api_test_base.h"
 
@@ -159,12 +161,22 @@ public:
 
     // number of the child storages of the table
     static std::size_t child_storages() {
+        return child_storages(instance()->storage_key());
+    }
+
+    // number of the child storages of the management table
+    static std::size_t child_storages(std::string_view management_key) {
         std::vector<std::string> names{};
         EXPECT_EQ(status::ok, global::db()->list_storages(names));
-        auto prefix = std::string{instance()->storage_key()};
+        std::string prefix{management_key};
         return std::count_if(names.begin(), names.end(), [&](auto const& n) {
             return n.size() == prefix.size() + sizeof(std::uint64_t) && n.compare(0, prefix.size(), prefix) == 0;
         });
+    }
+
+    void restart() {
+        ASSERT_EQ(status::ok, db_->stop());
+        ASSERT_EQ(status::ok, db_->start());
     }
 
     std::shared_ptr<configuration> cfg_{};  //NOLINT
@@ -338,6 +350,57 @@ TEST_F(sql_partitioned_drop_test, drop_partitions_not_partitioned) {
     auto c = criteria({{op::equal, std::make_shared<takatori::value::int4>(1)}});
     EXPECT_EQ(status::not_found, drop_partitions(*tx, {c}, "t"));
     ASSERT_EQ(status::ok, tx->abort());
+}
+
+TEST_F(sql_partitioned_drop_test, orphan_after_drop_partition) {
+    if (kvs::implementation_id() == "memory") {
+        GTEST_SKIP() << "jogasaki-memory doesn't support recovery";
+    }
+    // stop before reclaiming the dropped partition
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop(*tx, {point(10)}));
+    ASSERT_EQ(status::ok, commit(*tx));
+    EXPECT_EQ(4, child_storages());
+    restart();
+    EXPECT_EQ(3, child_storages());
+    EXPECT_EQ(3, count());
+
+    // the partition is created again without colliding with the existing ones
+    execute_statement("INSERT INTO p VALUES (10, 1, 1)");
+    EXPECT_EQ(1, count(" WHERE d = 10"));
+    EXPECT_EQ(4, child_storages());
+    restart();
+    EXPECT_EQ(4, count());
+    EXPECT_EQ(4, child_storages());
+}
+
+TEST_F(sql_partitioned_drop_test, orphan_of_dropped_table) {
+    if (kvs::implementation_id() == "memory") {
+        GTEST_SKIP() << "jogasaki-memory doesn't support recovery";
+    }
+    // stop before the maintenance thread deletes the table
+    std::string key{instance()->storage_key()};
+    execute_statement("DROP TABLE p");
+    EXPECT_EQ(4, child_storages(key));
+    restart();
+    EXPECT_EQ(0, child_storages(key));
+}
+
+TEST_F(sql_partitioned_drop_test, orphan_without_management_table) {
+    if (kvs::implementation_id() == "memory") {
+        GTEST_SKIP() << "jogasaki-memory doesn't support recovery";
+    }
+    auto missing = utils::to_big_endian(1ULL << 40U);
+    ASSERT_TRUE(global::db()->create_storage(missing + utils::to_big_endian(1), {}));
+    // other storages are not child storages even if they have the same length
+    std::string other{"0123456789abcdef"};
+    ASSERT_TRUE(global::db()->create_storage(other, {}));
+    restart();
+    EXPECT_EQ(0, child_storages(missing));
+    EXPECT_EQ(4, child_storages());
+    auto stg = global::db()->get_storage(other);
+    ASSERT_TRUE(stg);
+    EXPECT_EQ(status::ok, stg->delete_storage());
 }
 
 class sql_partitioned_drop_maintenance_test : public sql_partitioned_drop_test {

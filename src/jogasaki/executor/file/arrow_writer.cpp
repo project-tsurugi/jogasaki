@@ -114,7 +114,15 @@ public:
 
     bool init(std::string_view path);
 
+    [[nodiscard]] std::string_view error_message() const noexcept {
+        return error_message_;
+    }
+
 private:
+
+    bool write_record(accessor::record_ref ref);
+    void fail(std::string message);
+    [[nodiscard]] std::string column_label(std::size_t colidx) const;
 
     std::pair<std::shared_ptr<arrow::Schema>, std::vector<details::writer_column_option>> create_schema();
     bool write_boolean(std::size_t colidx, std::int8_t v);
@@ -152,7 +160,20 @@ private:
     std::vector<details::writer_column_option> column_options_{};
     std::size_t calculated_batch_size_{};
     std::size_t row_group_write_count_{};
+    std::string error_message_{};
+    bool failed_{};
 };
+
+void arrow_writer::impl::fail(std::string message) {
+    VLOG_LP(log_error) << message;
+    error_message_ = std::move(message);
+}
+
+std::string arrow_writer::impl::column_label(std::size_t colidx) const {
+    auto name = meta_->field_name(colidx);
+    return string_builder{} << "column=" << colidx << " name=" << (name ? *name : std::string_view{"<anonymous>"})
+                            << string_builder::to_string;
+}
 
 static std::shared_ptr<arrow::ArrayBuilder> create_array_builder(
     meta::field_type const& type,
@@ -328,10 +349,7 @@ bool arrow_writer::impl::init(std::string_view path) {
         {
             auto res = ::arrow::io::FileOutputStream::Open(path_.string());
             if(! res.ok()) {
-                throw_exception(std::domain_error{
-                    string_builder{} << "opening Arrow file failed with error: " << res.status()
-                                     << string_builder::to_string
-                });
+                throw_exception(std::domain_error{res.status().ToString()});
             }
             fs_ = res.ValueUnsafe();
         }
@@ -355,13 +373,27 @@ bool arrow_writer::impl::init(std::string_view path) {
         calculate_batch_size();
         new_row_group();
     } catch (std::exception const& e) {
+        // the caller adds the context, so keep the reason only
         VLOG_LP(log_error) << "Arrow writer init error: " << e.what();
+        error_message_ = e.what();
         return false;
     }
     return true;
 }
 
 bool arrow_writer::impl::write(accessor::record_ref ref) {
+    if(failed_) {
+        return false;
+    }
+    if(! write_record(ref)) {
+        // the record may be written partially, so the file must not be finished after this
+        failed_ = true;
+        return false;
+    }
+    return true;
+}
+
+bool arrow_writer::impl::write_record(accessor::record_ref ref) {
     try {
         using k = meta::field_type_kind;
         if(row_group_write_count_ >= calculated_batch_size_) {
@@ -389,6 +421,8 @@ bool arrow_writer::impl::write(accessor::record_ref ref) {
                 case k::time_of_day: success = write_time_of_day(i, ref.get_value<runtime_t<meta::field_type_kind::time_of_day>>(meta_->value_offset(i))); break;
                 case k::time_point: success = write_time_point(i, ref.get_value<runtime_t<meta::field_type_kind::time_point>>(meta_->value_offset(i))); break;
                 default:
+                    fail(string_builder{} << "unsupported type for Arrow dump (" << column_label(i)
+                                          << " type=" << meta_->at(i).kind() << ")" << string_builder::to_string);
                     break;
             }
             if(! success) {
@@ -396,7 +430,7 @@ bool arrow_writer::impl::write(accessor::record_ref ref) {
             }
         }
     } catch (std::exception const& e) {
-        VLOG_LP(log_error) << "Arrow writer write error: " << e.what();
+        fail(string_builder{} << "Arrow writer write error: " << e.what() << string_builder::to_string);
         return false;
     }
     ++write_count_;
@@ -495,6 +529,9 @@ bool arrow_writer::impl::write_decimal(
     if(! rescaled) {
         VLOG_LP(log_error) << "value error: decimal value cannot be represented in the dumped type. src=" << v
                            << " precision=" << colopt.precision_ << " scale=" << colopt.scale_;
+        error_message_ = string_builder{} << "decimal value cannot be represented in the dumped type ("
+                                          << column_label(colidx) << " precision=" << colopt.precision_
+                                          << " scale=" << colopt.scale_ << ")" << string_builder::to_string;
         return false;
     }
     auto& builder = static_cast<arrow::Decimal128Builder&>(*array_builders_[colidx]);  //NOLINT
@@ -525,6 +562,14 @@ bool arrow_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::fi
     if(! value) {
         VLOG_LP(log_error) << "value error: timestamp value cannot be represented in the time unit. src=" << v
                            << " time_unit=" << option_.time_unit();
+        // unspecified time unit means nanosecond
+        auto unit = option_.time_unit();
+        if(unit == time_unit_kind::unspecified) {
+            unit = time_unit_kind::nanosecond;
+        }
+        error_message_ = string_builder{} << "timestamp value cannot be represented in the time unit ("
+                                          << column_label(colidx) << " time_unit=" << unit << ")"
+                                          << string_builder::to_string;
         return false;
     }
     auto& builder = static_cast<arrow::TimestampBuilder&>(*array_builders_[colidx]);  //NOLINT
@@ -533,19 +578,27 @@ bool arrow_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::fi
 }
 
 bool arrow_writer::impl::close() {
+    if(failed_) {
+        // the dump has failed, so leave the file unfinished without writing the pending records
+        if(! array_builders_.empty()) {
+            array_builders_.clear();
+            (void) fs_->Close();
+        }
+        return false;
+    }
     if(! array_builders_.empty()) {
         try {
             finish();
             auto res = record_batch_writer_->Close();
             if(! res.ok()) {
-                VLOG_LP(log_error) << "Arrow writer close error:" << res;
+                fail(string_builder{} << "Arrow writer close error: " << res << string_builder::to_string);
                 return false;
             }
             (void) res;
             // Write the bytes to file
             DCHECK(fs_->Close().ok());
         } catch (std::exception const& e) {
-            VLOG_LP(log_error) << "Arrow writer close error: " << e.what();
+            fail(string_builder{} << "Arrow writer close error: " << e.what() << string_builder::to_string);
             return false;
         }
         array_builders_.clear();
@@ -714,14 +767,22 @@ std::size_t arrow_writer::row_group_max_records() const noexcept {
     return impl_->row_group_max_records();
 }
 
+std::string_view arrow_writer::error_message() const noexcept {
+    return impl_->error_message();
+}
+
 std::shared_ptr<arrow_writer> arrow_writer::open(
     maybe_shared_ptr<meta::external_record_meta> meta,
     std::string_view path,
-    arrow_writer_option opt
+    arrow_writer_option opt,
+    std::string* error_message
 ) {
     auto ret = std::make_shared<arrow_writer>(std::move(meta), std::move(opt));
     if(ret->impl_->init(path)) {
         return ret;
+    }
+    if(error_message != nullptr) {
+        *error_message = ret->impl_->error_message();
     }
     return {};
 }

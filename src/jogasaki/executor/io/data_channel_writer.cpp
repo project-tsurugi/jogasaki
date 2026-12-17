@@ -50,6 +50,7 @@ namespace jogasaki::executor::io {
 #define check_writer_rc(arg) \
     if(auto return_value = (arg); return_value != status::ok) { \
         log_exit; \
+        error_message_ = "possibly due to buffer overflow in endpoint"; \
         return io::write_result::error; \
     }
 //NOLINTEND
@@ -112,6 +113,7 @@ io::write_result data_channel_writer::write(accessor::record_ref rec) {
                         lob.object_id()
                     );
                     if (! reference_tag) {
+                        error_message_ = "failed to assign reference tag to lob";
                         return io::write_result::error;
                     }
                     check_writer_rc(value_writer_->write_blob(
@@ -128,6 +130,7 @@ io::write_result data_channel_writer::write(accessor::record_ref rec) {
                         lob.object_id()
                     );
                     if (! reference_tag) {
+                        error_message_ = "failed to assign reference tag to lob";
                         return io::write_result::error;
                     }
                     check_writer_rc(value_writer_->write_clob(
@@ -178,5 +181,9 @@ data_channel_writer::data_channel_writer(
     meta_(std::move(meta)),
     value_writer_(std::make_shared<value_writer>(*writer_))
 {}
+
+std::string_view data_channel_writer::error_message() const noexcept {
+    return error_message_;
+}
 
 }  // namespace jogasaki::executor::io

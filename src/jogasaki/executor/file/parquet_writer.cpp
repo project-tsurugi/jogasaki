@@ -52,6 +52,7 @@
 #include <jogasaki/accessor/text.h>
 #include <jogasaki/constants.h>
 #include <jogasaki/executor/expr/details/decimal_context.h>
+#include <jogasaki/executor/file/time_unit_kind.h>
 #include <jogasaki/executor/file/utils.h>
 #include <jogasaki/executor/file/writer_column_option.h>
 #include <jogasaki/logging.h>
@@ -113,7 +114,15 @@ public:
 
     bool init(std::string_view path);
 
+    [[nodiscard]] std::string_view error_message() const noexcept {
+        return error_message_;
+    }
+
 private:
+
+    bool write_record(accessor::record_ref ref);
+    void fail(std::string message);
+    [[nodiscard]] std::string column_label(std::size_t colidx) const;
 
     std::pair<std::shared_ptr<parquet::schema::GroupNode>, std::vector<details::writer_column_option>> create_schema();
     bool write_boolean(std::size_t colidx, std::int8_t v, bool null = false);
@@ -146,7 +155,20 @@ private:
     boost::filesystem::path path_{};
     std::size_t write_count_{};
     std::vector<details::writer_column_option> column_options_{};
+    std::string error_message_{};
+    bool failed_{};
 };
+
+void parquet_writer::impl::fail(std::string message) {
+    VLOG_LP(log_error) << message;
+    error_message_ = std::move(message);
+}
+
+std::string parquet_writer::impl::column_label(std::size_t colidx) const {
+    auto name = meta_->field_name(colidx);
+    return string_builder{} << "column=" << colidx << " name=" << (name ? *name : std::string_view{"<anonymous>"})
+                            << string_builder::to_string;
+}
 
 void parquet_writer::impl::new_row_group() {
     if(row_group_writer_) {
@@ -181,13 +203,27 @@ bool parquet_writer::impl::init(std::string_view path) {
         file_writer_ = parquet::ParquetFileWriter::Open(fs_, schema, builder.build());
         new_row_group();
     } catch (std::exception const& e) {
+        // the caller adds the context, so keep the reason only
         VLOG_LP(log_error) << "Parquet writer init error: " << e.what();
+        error_message_ = e.what();
         return false;
     }
     return true;
 }
 
 bool parquet_writer::impl::write(accessor::record_ref ref) {
+    if(failed_) {
+        return false;
+    }
+    if(! write_record(ref)) {
+        // the record may be written partially, so the file must not be finished after this
+        failed_ = true;
+        return false;
+    }
+    return true;
+}
+
+bool parquet_writer::impl::write_record(accessor::record_ref ref) {
     try {
         using k = meta::field_type_kind;
         for(std::size_t i=0, n=meta_->field_count(); i<n; ++i) {
@@ -206,6 +242,8 @@ bool parquet_writer::impl::write(accessor::record_ref ref) {
                 case k::time_of_day: success = write_time_of_day(i, ref.get_value<runtime_t<meta::field_type_kind::time_of_day>>(meta_->value_offset(i)), null); break;
                 case k::time_point: success = write_time_point(i, ref.get_value<runtime_t<meta::field_type_kind::time_point>>(meta_->value_offset(i)), null); break;
                 default:
+                    fail(string_builder{} << "unsupported type for Parquet dump (" << column_label(i)
+                                          << " type=" << meta_->at(i).kind() << ")" << string_builder::to_string);
                     break;
             }
             if(! success) {
@@ -213,7 +251,7 @@ bool parquet_writer::impl::write(accessor::record_ref ref) {
             }
         }
     } catch (std::exception const& e) {
-        VLOG_LP(log_error) << "Parquet writer write error: " << e.what();
+        fail(string_builder{} << "Parquet writer write error: " << e.what() << string_builder::to_string);
         return false;
     }
     ++write_count_;
@@ -321,6 +359,9 @@ bool parquet_writer::impl::write_decimal(
     if((decimal::context.status() & MPD_Inexact) != 0) {
         // value error
         VLOG_LP(log_error) << "value error: decimal rescaling failed. src=" << v << " scale=" << colopt.scale_;
+        error_message_ = string_builder{} << "decimal value cannot be represented in the dumped type ("
+                                          << column_label(colidx) << " scale=" << colopt.scale_ << ")"
+                                          << string_builder::to_string;
         return false;
     }
     utils::decimal_buffer out{};
@@ -353,19 +394,39 @@ bool parquet_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::
     if(! value) {
         VLOG_LP(log_error) << "value error: timestamp value cannot be represented in the time unit. src=" << v
                            << " time_unit=" << option_.time_unit();
+        // unspecified time unit means nanosecond
+        auto unit = option_.time_unit();
+        if(unit == time_unit_kind::unspecified) {
+            unit = time_unit_kind::nanosecond;
+        }
+        error_message_ = string_builder{} << "timestamp value cannot be represented in the time unit ("
+                                          << column_label(colidx) << " time_unit=" << unit << ")"
+                                          << string_builder::to_string;
         return false;
     }
     return write_int8(colidx, *value, null);
 }
 
 bool parquet_writer::impl::close() {
+    if(failed_) {
+        // the dump has failed, so leave the file unfinished without writing the pending records.
+        // the stream is closed first so that the destructor of ParquetFileWriter cannot finish the file
+        // (it ignores the error from closing).
+        if(file_writer_) {
+            (void) fs_->Close();
+            column_writers_.clear();
+            row_group_writer_ = nullptr;
+            file_writer_.reset();
+        }
+        return false;
+    }
     if(file_writer_) {
         try {
             file_writer_->Close();
             // Write the bytes to file
             DCHECK(fs_->Close().ok());
         } catch (std::exception const& e) {
-            VLOG_LP(log_error) << "Parquet writer close error: " << e.what();
+            fail(string_builder{} << "Parquet writer close error: " << e.what() << string_builder::to_string);
             return false;
         }
         file_writer_.reset();
@@ -516,11 +577,22 @@ std::size_t parquet_writer::row_group_max_records() const noexcept {
     return impl_->row_group_max_records();
 }
 
-std::shared_ptr<parquet_writer>
-parquet_writer::open(maybe_shared_ptr<meta::external_record_meta> meta, std::string_view path, parquet_writer_option opt) {
+std::string_view parquet_writer::error_message() const noexcept {
+    return impl_->error_message();
+}
+
+std::shared_ptr<parquet_writer> parquet_writer::open(
+    maybe_shared_ptr<meta::external_record_meta> meta,
+    std::string_view path,
+    parquet_writer_option opt,
+    std::string* error_message
+) {
     auto ret = std::make_shared<parquet_writer>(std::move(meta), opt);
     if(ret->impl_->init(path)) {
         return ret;
+    }
+    if(error_message != nullptr) {
+        *error_message = ret->impl_->error_message();
     }
     return {};
 }

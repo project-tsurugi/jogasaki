@@ -15,6 +15,8 @@
  */
 #pragma once
 
+#include <string_view>
+
 #include <jogasaki/accessor/record_ref.h>
 #include <jogasaki/executor/io/write_result.h>
 
@@ -36,6 +38,15 @@ public:
      * @return write_result::error if any error occurs
      */
     virtual write_result write(accessor::record_ref rec) = 0;
+
+    /**
+     * @brief accessor to the reason of the last write() failure
+     * @details the message is intended to be returned to the client, so it does not contain the record values
+     * @return the message describing the reason, or empty if it is not available
+     */
+    [[nodiscard]] virtual std::string_view error_message() const noexcept {
+        return {};
+    }
 
     /**
      * @brief force flush to provide the buffered data to downstream instantly

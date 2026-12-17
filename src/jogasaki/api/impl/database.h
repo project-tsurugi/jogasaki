@@ -82,7 +82,7 @@ class request_context;
 namespace jogasaki::distributed_query {
 class remote_catalog_manager;
 class remote_catalog_snapshot;
-class remote_function_id_registry;
+class remote_function_id_generator;
 class remote_server_channel_manager;
 }
 
@@ -238,9 +238,10 @@ public:
     [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager() const noexcept;
 
     /**
-     * @brief coordinator-side definition IDs of remote function declarations, owned here rather than by the manager.
+     * @brief generator of coordinator-side definition IDs of remote function declarations, owned here rather than
+     * by the manager so that the IDs are not reused after a restart.
      */
-    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_registry> const& remote_function_ids() const noexcept;
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_generator> const& remote_function_ids() const noexcept;
 
     /**
      * @brief supplies distributed query resources to a request context

@@ -81,12 +81,12 @@ public:
         return {};
     }
 
-    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_registry> const& remote_function_ids() const noexcept override {
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_generator> const& remote_function_ids() const noexcept override {
         return remote_function_ids_;
     }
 
 private:
-    std::shared_ptr<distributed_query::remote_function_id_registry> remote_function_ids_{};
+    std::shared_ptr<distributed_query::remote_function_id_generator> remote_function_ids_{};
 };
 
 }  // namespace

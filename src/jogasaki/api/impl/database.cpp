@@ -171,7 +171,7 @@ std::shared_ptr<distributed_query::remote_catalog_manager> database::remote_cata
     return distributed_query_support_->remote_catalogs_manager();
 }
 
-std::shared_ptr<distributed_query::remote_function_id_registry> const& database::remote_function_ids() const noexcept {
+std::shared_ptr<distributed_query::remote_function_id_generator> const& database::remote_function_ids() const noexcept {
     return distributed_query_support_->remote_function_ids();
 }
 

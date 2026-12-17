@@ -516,14 +516,14 @@ template <class Function>
 
 /**
  * @brief resolve and apply: builds unpublished Yugawara objects and their mappings.
- * @param lease coordinator-side definition IDs of info.functions and info.aggregate_functions, in the same order.
- * Every restored function declaration shares it, so the IDs are released only after the last declaration is gone.
+ * @param first_function_id the first of the consecutive coordinator-side definition IDs taken for
+ * info.functions followed by info.aggregate_functions, in the same order.
  * Function declarations get no remote executable location.
  * @pre validate(info) succeeded
  */
 [[nodiscard]] static std::shared_ptr<remote_catalog_snapshot const>
 build(remote_catalog_reference const& reference, remote_catalog_information const& info,
-      std::shared_ptr<remote_function_id_lease const> const& lease) {
+      remote_function_id_generator::definition_id_type first_function_id) {
     // resolved symbol tables: transfer index -> built object, used only during this call
     std::vector<std::shared_ptr<yugawara::storage::table>> tables(info.tables.size());
     std::vector<std::size_t> column_positions(info.columns.size());
@@ -578,13 +578,9 @@ build(remote_catalog_reference const& reference, remote_catalog_information cons
         auto functions = std::make_shared<yugawara::function::configurable_provider>();
         for (auto f : schema.functions) {
             auto const& source = info.functions[f];
-            auto owner = std::make_shared<
-                std::pair<std::shared_ptr<remote_function_id_lease const>, yugawara::function::declaration>>(
-                lease, yugawara::function::declaration{
-                           static_cast<yugawara::function::declaration::definition_id_type>(lease->functions()[f]),
-                           source.name, source.return_type, source.parameter_types, source.features});
-            // Aliasing ownership retains the lease until the last declaration reference is released.
-            auto declaration = std::shared_ptr<yugawara::function::declaration>{owner, &owner->second};
+            auto declaration = std::make_shared<yugawara::function::declaration>(
+                static_cast<yugawara::function::declaration::definition_id_type>(first_function_id + f),
+                source.name, source.return_type, source.parameter_types, source.features);
             functions->add(declaration);
             definitions.emplace(declaration.get(), remote_declaration_identity{reference.remote_server_name,
                                                                                remote_declaration_kind::function,
@@ -593,13 +589,10 @@ build(remote_catalog_reference const& reference, remote_catalog_information cons
         auto aggregates = std::make_shared<yugawara::aggregate::configurable_provider>();
         for (auto f : schema.aggregate_functions) {
             auto const& source = info.aggregate_functions[f];
-            auto owner = std::make_shared<
-                std::pair<std::shared_ptr<remote_function_id_lease const>, yugawara::aggregate::declaration>>(
-                lease,
-                yugawara::aggregate::declaration{
-                    static_cast<yugawara::aggregate::declaration::definition_id_type>(lease->aggregate_functions()[f]),
-                    source.name, source.return_type, source.parameter_types, source.incremental});
-            auto declaration = std::shared_ptr<yugawara::aggregate::declaration>{owner, &owner->second};
+            auto declaration = std::make_shared<yugawara::aggregate::declaration>(
+                static_cast<yugawara::aggregate::declaration::definition_id_type>(
+                    first_function_id + info.functions.size() + f),
+                source.name, source.return_type, source.parameter_types, source.incremental);
             aggregates->add(declaration);
             definitions.emplace(declaration.get(),
                                 remote_declaration_identity{reference.remote_server_name,
@@ -619,8 +612,8 @@ bool valid_remote_catalog_identifier(std::string_view name) noexcept {
 
 remote_catalog_manager::remote_catalog_manager(std::shared_ptr<remote_catalog_fetcher> fetcher,
                                                std::chrono::milliseconds fetch_timeout,
-                                               std::shared_ptr<remote_function_id_registry> const& function_ids)
-    : fetcher_(std::move(fetcher)), fetch_timeout_(fetch_timeout), function_ids_(function_ids) {}
+                                               std::shared_ptr<remote_function_id_generator> function_ids)
+    : fetcher_(std::move(fetcher)), fetch_timeout_(fetch_timeout), function_ids_(std::move(function_ids)) {}
 
 std::shared_ptr<remote_catalog_manager::published const>
 remote_catalog_manager::make_published(std::vector<remote_catalog_entry> entries,
@@ -724,7 +717,6 @@ error_code remote_catalog_manager::fetch(remote_catalog_reference const& referen
 
 error_code remote_catalog_manager::resolve(remote_catalog_reference const& reference,
                                            remote_catalog_information const& info,
-                                           std::shared_ptr<remote_function_id_lease>& lease,
                                            std::shared_ptr<remote_catalog_snapshot const>& part,
                                            std::string& diagnostic,
                                            std::shared_ptr<error::error_info>* failure) const {
@@ -751,11 +743,12 @@ error_code remote_catalog_manager::resolve(remote_catalog_reference const& refer
         return error_code::unsupported_runtime_feature_exception;
     }
     // coordinator-side definition IDs
-    if (auto reserved = reserve_function_ids(info, lease, diagnostic); reserved != error_code::none) {
-        return reserved;
+    remote_function_id_generator::definition_id_type first_function_id{};
+    if (auto taken = take_function_ids(info, first_function_id, diagnostic); taken != error_code::none) {
+        return taken;
     }
     // apply: unpublished objects and mappings
-    part = build(reference, info, lease);
+    part = build(reference, info, first_function_id);
     return error_code::none;
 }
 
@@ -780,12 +773,10 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
     error_code st = error_code::none;
     std::shared_ptr<remote_catalog_snapshot const> part{};
     remote_catalog_information info{};
-    // released on any failure below, together with the unpublished declarations sharing it
-    std::shared_ptr<remote_function_id_lease> lease{};
     try {
         st = fetch(reference, channel_manager, info, diagnostic, failure);
         if (st == error_code::none) {
-            st = resolve(reference, info, lease, part, diagnostic, failure);
+            st = resolve(reference, info, part, diagnostic, failure);
         }
     } catch (std::exception const& e) {
         diagnostic = std::string{"remote catalog construction failed: "} + e.what();
@@ -816,22 +807,18 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
     return error_code::none;
 }
 
-error_code remote_catalog_manager::reserve_function_ids(remote_catalog_information const& info,
-                                                        std::shared_ptr<remote_function_id_lease>& lease,
-                                                        std::string& diagnostic) const {
+// IDs taken for a catalog that is not published are not returned; the ID space is large enough (L3-02 does not require reuse)
+error_code remote_catalog_manager::take_function_ids(remote_catalog_information const& info,
+                                                     remote_function_id_generator::definition_id_type& first,
+                                                     std::string& diagnostic) const {
     if (info.functions.empty() && info.aggregate_functions.empty()) {
         return error_code::none;
     }
-    auto registry = function_ids_.lock();
-    if (!registry) {
-        diagnostic = "remote function definition ID registry is not available";
+    if (!function_ids_) {
+        diagnostic = "remote function definition ID generator is not available";
         return error_code::sql_execution_exception;
     }
-    if (auto rc = registry->reserve(info.functions.size(), info.aggregate_functions.size(), lease);
-        rc != error_code::none) {
-        diagnostic = "cannot reserve remote function definition IDs (" + std::string{to_string_view(rc)} + ")";
-        return error_code::sql_execution_exception;
-    }
+    first = function_ids_->next(info.functions.size() + info.aggregate_functions.size());
     return error_code::none;
 }
 

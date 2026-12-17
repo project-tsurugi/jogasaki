@@ -31,7 +31,7 @@ class executable_statement;
 namespace jogasaki::distributed_query {
 class remote_catalog_manager;
 class remote_catalog_snapshot;
-class remote_function_id_registry;
+class remote_function_id_generator;
 class remote_server_channel_manager;
 }
 
@@ -77,7 +77,7 @@ public:
     [[nodiscard]] virtual distributed_query::remote_server_channel_manager& remote_server_channels() noexcept = 0;
     [[nodiscard]] virtual std::shared_ptr<distributed_query::remote_catalog_snapshot const> remote_catalogs() const noexcept = 0;
     [[nodiscard]] virtual std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager() const noexcept = 0;
-    [[nodiscard]] virtual std::shared_ptr<distributed_query::remote_function_id_registry> const& remote_function_ids() const noexcept = 0;
+    [[nodiscard]] virtual std::shared_ptr<distributed_query::remote_function_id_generator> const& remote_function_ids() const noexcept = 0;
 };
 
 [[nodiscard]] std::unique_ptr<database_distributed_query_support> create_database_distributed_query_support();

@@ -61,7 +61,7 @@
 #include <jogasaki/distributed_query/remote_catalog_decoder.h>
 #include <jogasaki/distributed_query/remote_catalog_encoder.h>
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
-#include <jogasaki/distributed_query/remote_function_id_registry.h>
+#include <jogasaki/distributed_query/remote_function_id_generator.h>
 #include <jogasaki/distributed_query/rpc_remote_catalog_fetcher.h>
 #include <jogasaki/error/error_info.h>
 #include <jogasaki/plan/compile_option.h>
@@ -454,24 +454,19 @@ TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
     auto old_snapshot = manager()->snapshot();
     auto old_catalog = manager()->find_catalog("remote");
     ASSERT_TRUE(old_catalog);
-    auto ids = db_impl()->remote_function_ids();
-    ASSERT_TRUE(ids);
-    EXPECT_EQ(2U, ids->reserved_count());
 
     ASSERT_EQ(error_code::none, distributed_query::execute_drop_foreign_catalog({"remote", false}, *manager(), diagnostic));
     EXPECT_FALSE(manager()->find_catalog("remote"));
     EXPECT_TRUE(manager()->snapshot()->catalogs().empty());
-    // earlier references keep the catalog, its declarations and their coordinator IDs
+    // earlier references keep the catalog and its declarations
     ASSERT_EQ(1U, old_snapshot->catalogs().size());
     EXPECT_EQ(old_catalog, old_snapshot->catalogs().front());
     auto table = old_catalog->schema_provider().find("remote_schema")->storage_provider().find_table("T");
     ASSERT_TRUE(table);
     EXPECT_TRUE(old_snapshot->remote_server(*table));
-    EXPECT_EQ(2U, ids->reserved_count());
     table.reset();
     old_catalog.reset();
     old_snapshot.reset();
-    EXPECT_EQ(0U, ids->reserved_count());
 
     std::unique_ptr<api::executable_statement> statement{};
     EXPECT_NE(status::ok, db_->create_executable("SELECT C0 FROM remote.remote_schema.T", statement));
@@ -481,8 +476,6 @@ TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
 }
 
 TEST_F(remote_catalog_rpc_test, failed_fetch_publishes_nothing) {
-    auto ids = db_impl()->remote_function_ids();
-    ASSERT_TRUE(ids);
     auto check_failed = [&](char const* name) {
         std::string diagnostic{};
         EXPECT_NE(error_code::none, create("remote", diagnostic)) << name;
@@ -490,7 +483,6 @@ TEST_F(remote_catalog_rpc_test, failed_fetch_publishes_nothing) {
         EXPECT_FALSE(manager()->find_catalog("remote")) << name;
         EXPECT_TRUE(manager()->entries()->empty()) << name;
         EXPECT_TRUE(manager()->snapshot()->catalogs().empty()) << name;
-        EXPECT_EQ(0U, ids->reserved_count()) << name;
     };
     remote_.mode = stream_mode::fail_after_first;
     check_failed("stream failure after a fragment");
@@ -646,7 +638,6 @@ TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_
     std::size_t schemas_count{};
     catalog->schema_provider().each([&](auto const&) { ++schemas_count; });
     EXPECT_EQ(0, schemas_count);
-    EXPECT_EQ(0, db_impl()->remote_function_ids()->reserved_count());
     ASSERT_TRUE(manager()->entries());
     EXPECT_EQ(1, manager()->entries()->size());
     EXPECT_EQ(2, remote_.calls);
@@ -708,7 +699,6 @@ TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry
     distributed_query::remote_catalog_manager timed{std::make_shared<distributed_query::rpc_remote_catalog_fetcher>(),
         std::chrono::milliseconds{500}, db_impl()->remote_function_ids()};
     ASSERT_EQ(error_code::none, timed.start());
-    auto reserved_before = db_impl()->remote_function_ids()->reserved_count();
     remote_.mode = stream_mode::wait_for_deadline;
     std::string diagnostic{};
     distributed_query::rpc_remote_catalog_fetcher fetcher{};
@@ -722,7 +712,6 @@ TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry
     EXPECT_NE(error_code::none, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic));
     EXPECT_FALSE(timed.find_catalog("retry"));
     EXPECT_TRUE(timed.snapshot()->catalogs().empty());
-    EXPECT_EQ(reserved_before, db_impl()->remote_function_ids()->reserved_count());
     remote_.mode = stream_mode::normal;
     ASSERT_EQ(error_code::none, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic)) << diagnostic;
     EXPECT_TRUE(timed.find_catalog("retry"));
@@ -760,7 +749,6 @@ TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publ
         EXPECT_NE(std::string::npos, diagnostic.find("[distributed-query] GetRemoteCatalog"));
         EXPECT_EQ(before, manager()->snapshot());
         EXPECT_FALSE(manager()->find_catalog("status_test"));
-        EXPECT_EQ(0U, db_impl()->remote_function_ids()->reserved_count());
     }
     remote_.failure = grpc::StatusCode::OK;
     std::string diagnostic{};

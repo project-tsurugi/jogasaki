@@ -15,6 +15,8 @@
  */
 #include "database_distributed_query_support.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <ostream>
@@ -37,7 +39,7 @@
 #include <jogasaki/configuration.h>
 #include <jogasaki/distributed_query/operation_location.h>
 #include <jogasaki/distributed_query/remote_catalog_manager.h>
-#include <jogasaki/distributed_query/remote_function_id_registry.h>
+#include <jogasaki/distributed_query/remote_function_id_generator.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/rpc_remote_catalog_fetcher.h>
 #include <jogasaki/distributed_query/symbol_locations.h>
@@ -114,13 +116,11 @@ public:
         }
 
         auto fetcher = std::make_shared<distributed_query::rpc_remote_catalog_fetcher>();
-        remote_function_ids_ = std::make_shared<distributed_query::remote_function_id_registry>();
-        db.regular_functions()->each([&](std::shared_ptr<yugawara::function::declaration const> const& function) {
-            if (function) remote_function_ids_->exclude_function(function->definition_id());
-        });
-        db.aggregate_functions()->each([&](std::shared_ptr<yugawara::aggregate::declaration const> const& function) {
-            if (function) remote_function_ids_->exclude_aggregate_function(function->definition_id());
-        });
+        if (auto id = max_local_function_id(db); id >= distributed_query::remote_function_id_generator::minimum_id) {
+            LOG_LP(ERROR) << "local function definition ID " << id
+                          << " overlaps the ID space of remote function declarations";
+            return status::err_invalid_state;
+        }
         remote_catalogs_manager_ = std::make_shared<distributed_query::remote_catalog_manager>(
             std::move(fetcher),
             distributed_query::remote_catalog_manager::default_fetch_timeout,
@@ -134,7 +134,6 @@ public:
     void shutdown() override {
         if (remote_catalogs_manager_) (void) remote_catalogs_manager_->stop();
         remote_catalogs_manager_.reset();
-        remote_function_ids_.reset();
         if (remote_server_channels_) remote_server_channels_->stop();
         remote_location_registry_.reset();
     }
@@ -184,11 +183,22 @@ public:
         return remote_catalogs_manager_;
     }
 
-    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_registry> const& remote_function_ids() const noexcept override {
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_function_id_generator> const& remote_function_ids() const noexcept override {
         return remote_function_ids_;
     }
 
 private:
+    [[nodiscard]] static std::uint64_t max_local_function_id(database& db) {
+        std::uint64_t ret{};
+        db.regular_functions()->each([&](std::shared_ptr<yugawara::function::declaration const> const& function) {
+            if (function) ret = std::max<std::uint64_t>(ret, function->definition_id());
+        });
+        db.aggregate_functions()->each([&](std::shared_ptr<yugawara::aggregate::declaration const> const& function) {
+            if (function) ret = std::max<std::uint64_t>(ret, function->definition_id());
+        });
+        return ret;
+    }
+
     status configure_compiler_context(
         database& db,
         plan::compiler_context& context,
@@ -218,7 +228,9 @@ private:
     std::unique_ptr<distributed_query::remote_server_channel_manager> remote_server_channels_{
         std::make_unique<distributed_query::remote_server_channel_manager>()};
     std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager_{};
-    std::shared_ptr<distributed_query::remote_function_id_registry> remote_function_ids_{};
+    // kept across restarts so that IDs held by earlier declarations are never taken again
+    std::shared_ptr<distributed_query::remote_function_id_generator> remote_function_ids_{
+        std::make_shared<distributed_query::remote_function_id_generator>()};
     std::shared_ptr<distributed_query::location_registry const> remote_location_registry_{};
 };
 

@@ -64,7 +64,7 @@
 #include <jogasaki/distributed_query/remote_catalog_encoder.h>
 #include <jogasaki/distributed_query/remote_catalog_information.h>
 #include <jogasaki/distributed_query/remote_catalog_manager.h>
-#include <jogasaki/distributed_query/remote_function_id_registry.h>
+#include <jogasaki/distributed_query/remote_function_id_generator.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
 
 namespace jogasaki::testing {
@@ -315,7 +315,7 @@ TEST(remote_catalog_codec_test, decoded_catalog_is_restored_by_manager_with_new_
     remote_catalog_information decoded{};
     std::string diagnostic{};
     ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
-    auto ids = std::make_shared<remote_function_id_registry>();
+    auto ids = std::make_shared<remote_function_id_generator>();
     remote_catalog_manager manager{std::make_shared<fixed_fetcher>(decoded),
         remote_catalog_manager::default_fetch_timeout, ids};
     remote_server_channel_manager channels{};
@@ -325,7 +325,6 @@ TEST(remote_catalog_codec_test, decoded_catalog_is_restored_by_manager_with_new_
     // row_id is outside the remote execution signature types; the coordinator rejects the whole catalog
     EXPECT_NE(error_code::none, rc);
     EXPECT_FALSE(manager.find_catalog("remote"));
-    EXPECT_EQ(0U, ids->reserved_count());
 
     for (auto& function : decoded.functions) {
         if (function.name == "f") function.parameter_types.pop_back();
@@ -347,7 +346,6 @@ TEST(remote_catalog_codec_test, decoded_catalog_is_restored_by_manager_with_new_
     ASSERT_EQ(2U, index->keys().size());
     EXPECT_EQ("vc", index->keys()[0].column().simple_name());
     EXPECT_EQ(takatori::relation::sort_direction::descendant, index->keys()[0].direction());
-    EXPECT_EQ(4U, ids->reserved_count());
 }
 
 TEST(remote_catalog_codec_test, absent_tie_ordering_feature_is_not_inferred) {
@@ -531,7 +529,7 @@ TEST(remote_catalog_codec_test, schema_absence_is_rejected_by_catalog_validation
     remote_catalog_information decoded{};
     std::string diagnostic{};
     ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
-    auto ids = std::make_shared<remote_function_id_registry>();
+    auto ids = std::make_shared<remote_function_id_generator>();
     remote_catalog_manager manager{std::make_shared<fixed_fetcher>(decoded), remote_catalog_manager::default_fetch_timeout, ids};
     remote_server_channel_manager channels{};
     ASSERT_EQ(error_code::none, channels.start({{"worker", "dns:///localhost:12345", false, root_certificate_source::none, {}}}));

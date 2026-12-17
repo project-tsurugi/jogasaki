@@ -22,6 +22,14 @@
 #include <vector>
 #include <gtest/gtest.h>
 
+#include <takatori/decimal/triple.h>
+#include <takatori/scalar/comparison_operator.h>
+#include <takatori/statement/details/partition_criteria.h>
+#include <takatori/statement/details/partition_key_element.h>
+#include <takatori/value/decimal.h>
+#include <takatori/value/int.h>
+#include <yugawara/binding/factory.h>
+
 #include <jogasaki/api/impl/database.h>
 #include <jogasaki/api/transaction_handle.h>
 #include <jogasaki/api/transaction_handle_internal.h>
@@ -34,6 +42,8 @@
 #include <jogasaki/kvs/writable_stream.h>
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/mock/basic_record.h>
+#include <jogasaki/request_context.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/sos/adapter/partitioned.h>
 #include <jogasaki/sos/driver/driver.h>
 #include <jogasaki/status.h>
@@ -102,6 +112,29 @@ public:
     static status drop(api::transaction_handle tx, std::vector<sos::driver::block_range> const& ranges) {
         auto tctx = api::get_transaction_context(tx);
         return instance()->drop_blocks(tctx->sos_tx_scope(), *tctx->object(), ranges);
+    }
+
+    using criteria_type = takatori::statement::details::partition_criteria;
+    using predicate_type = takatori::statement::details::partition_key_element::predicate_type;
+    using op = takatori::scalar::comparison_operator;
+
+    // the criteria for the partition key column d
+    static criteria_type criteria(std::vector<predicate_type> predicates) {
+        std::vector<takatori::statement::details::partition_key_element> elements{};
+        elements.emplace_back(yugawara::binding::factory{}.stream_variable("d"), "d", std::move(predicates));
+        return criteria_type{std::move(elements)};
+    }
+
+    static status drop_partitions(
+        api::transaction_handle tx,
+        std::vector<criteria_type> const& criteria,
+        std::string_view table = "p"
+    ) {
+        request_context rctx{};
+        rctx.transaction(api::get_transaction_context(tx));
+        auto e = global::storage_manager()->find_by_name(table);
+        auto ctrl = global::storage_manager()->find_entry(*e);
+        return sos::adapter::drop_partitions(rctx, ctrl->derived_storage_key(), criteria);
     }
 
     // commit the transaction, notifying the end of the transaction to the SoS transaction scope
@@ -248,6 +281,54 @@ TEST_F(sql_partitioned_drop_test, concurrent_drop) {
     EXPECT_EQ(status::err_illegal_operation, drop(*tx2, {point(10)}));
     ASSERT_EQ(status::ok, tx2->abort());
     ASSERT_EQ(status::ok, commit(*tx));
+}
+
+TEST_F(sql_partitioned_drop_test, drop_partitions) {
+    // (d = 10) OR (d > 20.5 AND d < 40)
+    std::vector<criteria_type> c{};
+    c.emplace_back(criteria({{op::equal, std::make_shared<takatori::value::int4>(10)}}));
+    c.emplace_back(criteria({
+        {op::greater, std::make_shared<takatori::value::decimal>(takatori::decimal::triple{"20.5"})},
+        {op::less, std::make_shared<takatori::value::int4>(40)},
+    }));
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop_partitions(*tx, c));
+    ASSERT_EQ(status::ok, commit(*tx));
+    EXPECT_EQ(2, count());
+    EXPECT_EQ(1, count(" WHERE d = 20"));
+    EXPECT_EQ(1, count(" WHERE d = 40"));
+    ASSERT_EQ(status::ok, instance()->reclaim());
+    EXPECT_EQ(2, child_storages());
+}
+
+TEST_F(sql_partitioned_drop_test, drop_partitions_out_of_range) {
+    // d < 3000000000 holds for all rows, and d > 3000000000 for none
+    auto large = std::make_shared<takatori::value::int8>(3000000000);
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop_partitions(*tx, {criteria({{op::greater, large}})}));
+    ASSERT_EQ(status::ok, drop_partitions(*tx, {criteria({{op::less, large}})}));
+    ASSERT_EQ(status::ok, commit(*tx));
+    EXPECT_EQ(0, count());
+    ASSERT_EQ(status::ok, instance()->reclaim());
+    EXPECT_EQ(0, child_storages());
+}
+
+TEST_F(sql_partitioned_drop_test, drop_partitions_no_match) {
+    // d = 20.5 has no partitions
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop_partitions(*tx, {criteria({
+        {op::equal, std::make_shared<takatori::value::decimal>(takatori::decimal::triple{"20.5"})}
+    })}));
+    ASSERT_EQ(status::ok, commit(*tx));
+    EXPECT_EQ(5, count());
+}
+
+TEST_F(sql_partitioned_drop_test, drop_partitions_not_partitioned) {
+    execute_statement("CREATE TABLE t (c0 INT PRIMARY KEY)");
+    auto tx = utils::create_transaction(*db_);
+    auto c = criteria({{op::equal, std::make_shared<takatori::value::int4>(1)}});
+    EXPECT_EQ(status::not_found, drop_partitions(*tx, {c}, "t"));
+    ASSERT_EQ(status::ok, tx->abort());
 }
 
 }  // namespace jogasaki::testing

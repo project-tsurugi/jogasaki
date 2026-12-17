@@ -101,6 +101,26 @@ status recover() {
     return driver::recover(instances);
 }
 
+status drop_partitions(
+    request_context& rctx,
+    std::string_view storage_key,
+    std::vector<takatori::statement::details::partition_criteria> const& criteria
+) {
+    auto e = global_registry().find(storage_key);
+    if(! e) {
+        return status::not_found;
+    }
+    std::vector<driver::block_range> ranges{};
+    if(auto res = e->mapper_->to_block_ranges(criteria, ranges); res != status::ok) {
+        return res;
+    }
+    auto const& tx = rctx.transaction();
+    if(! tx) {
+        return status::err_illegal_operation;
+    }
+    return e->instance_->drop_blocks(tx->sos_tx_scope(), *tx->object(), ranges);
+}
+
 std::optional<std::string> find_partitioned_table(std::string_view storage_key) {
     if(global_registry().find(storage_key).has_value()) {
         return std::string{storage_key};

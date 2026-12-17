@@ -19,8 +19,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <sharksfin/StorageOptions.h>
+#include <takatori/statement/details/partition_criteria.h>
 
 #include <jogasaki/sos/adapter/storage.h>
 #include <jogasaki/status.h>
@@ -117,6 +119,29 @@ status register_partitioned_table(std::string_view storage_key, partition_spec c
  * @return any other error
  */
 status recover();
+
+/**
+ * @brief drop the partitions of the partitioned table
+ * @details the partitions satisfying any of the criteria are locked exclusively until the end of the transaction, and
+ * removed from the table in the transaction. After the transaction is committed, the storages of the partitions are
+ * reclaimed by reclaim_partitions(). Criteria without partitions are ignored.
+ * @param rctx the request context of the statement, which must have the transaction
+ * @param storage_key the storage key of the partitioned table
+ * @param criteria the partition criteria, the target partitions satisfy any of them
+ * @return status::ok if successful
+ * @return status::not_found if the storage is not a partitioned table
+ * @return status::err_unsupported if a literal value of the criteria cannot be converted to the type of the partition
+ * key column
+ * @return status::err_illegal_operation if the request context has no transaction, or a target partition is used by
+ * a running statement or being dropped by other transaction
+ * @return status::err_missing_operation_target if a target partition is already dropped
+ * @return any other error
+ */
+status drop_partitions(
+    request_context& rctx,
+    std::string_view storage_key,
+    std::vector<takatori::statement::details::partition_criteria> const& criteria
+);
 
 /**
  * @brief find the partitioned table that the kvs storage belongs to

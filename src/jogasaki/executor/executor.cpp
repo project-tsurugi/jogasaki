@@ -503,7 +503,7 @@ bool execute_dump(
     io::dump_config const& cfg,
     request_info const& req_info
 ) {
-    // Check before execution so that an empty result is rejected as well.
+    // check before execution so that an empty result is rejected as well
     auto& s = unsafe_downcast<api::impl::executable_statement&>(*statement);
     if(auto err = check_dump_column_types(*s.body(), cfg.file_format_); err) {
         auto st = err->status();

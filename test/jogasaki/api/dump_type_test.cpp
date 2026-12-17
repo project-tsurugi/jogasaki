@@ -107,7 +107,7 @@ public:
             last_message_ = message;
             EXPECT_TRUE(ch.writers_.empty());
             EXPECT_EQ(transaction_state_kind::aborted, tx->state());
-            EXPECT_NE(status::ok, executor::commit(get_impl(*db_), tx));
+            EXPECT_EQ(status::err_inactive_transaction, executor::commit(get_impl(*db_), tx));
             return {};
         }
         EXPECT_EQ(status::ok, st) << message;

@@ -206,7 +206,7 @@ public:
                           dq::remote_process_handler::result_sink sink,
                           dq::remote_process_handler::record_sink const& records,
                           std::function<bool()> const& cancelled)
-        : header_(records ? std::string{} : serialize_remote_execution_result(result)), payload_(header_), meta_(meta), sink_(std::move(sink)) {
+        : header_(records ? std::string{} : serialize_remote_execution_result(result)), payload_(header_), meta_(std::addressof(meta)), sink_(std::move(sink)) {
         if (records) {
             records_ = std::make_unique<remote_record_stream_writer>([records](auto const& batch) {
                 std::vector<std::string> rows{batch.record_list().begin(), batch.record_list().end()};
@@ -250,7 +250,7 @@ private:
         return code == error_code::none;
     }
     bool write_impl(accessor::record_ref record) {
-        auto row = encode_remote_record(record, meta_);
+        auto row = encode_remote_record(record, *meta_);
         if (records_) {
             if (!update_status(records_->append(row))) return false;
             record_bytes_ += row.size();
@@ -307,7 +307,7 @@ private:
     std::size_t record_bytes_{};
     std::string header_{};
     std::string payload_{};
-    meta::record_meta const& meta_;
+    meta::record_meta const* meta_{};
     dq::remote_process_handler::result_sink sink_{};
     bool overflow_{};
     bool failed_{};
@@ -753,7 +753,7 @@ dq::remote_process_result remote_process_handler::execute_impl(std::string_view 
         return {false, {}, "remote execution was cancelled before decoding", remote_error::cancelled};
     }
     auto decoded = decode_remote_execution_block(payload);
-    if (!decoded) {
+    if (!decoded.block) {
         return {false,
                 {},
                 std::move(decoded.error),
@@ -765,12 +765,12 @@ dq::remote_process_result remote_process_handler::execute_impl(std::string_view 
     }
     catalog_graph_resolver resolver{*database_, *decoded.block, decoded.operator_order};
     auto graph = build_remote_execution_graph(*decoded.block, resolver);
-    if (!graph) {
+    if (!graph.graph) {
         return graph_build_failure(graph, resolver);
     }
 
     auto compiled = compile_remote_execution_graph(*graph.graph);
-    if (!compiled) {
+    if (!compiled.processor_info) {
         return {false,
                 {},
                 std::move(compiled.error),

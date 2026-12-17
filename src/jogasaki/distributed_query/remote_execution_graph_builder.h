@@ -68,18 +68,15 @@ public:
         remote_scalar_expression const& expression) const = 0;
 };
 
+/**
+ * @brief result of build_remote_execution_graph().
+ * @details graph holds the built graph on success; the other members describe the failure otherwise.
+ */
 struct remote_execution_graph_build_result {
-    // Result carrier intentionally exposes its payload and diagnostic.
-    // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
     std::unique_ptr<takatori::relation::graph_type> graph{};
     std::string error{};
     bool invalid_request{};
     bool unsupported{};
-    // NOLINTEND(misc-non-private-member-variables-in-classes)
-
-    [[nodiscard]] explicit operator bool() const noexcept {
-        return graph != nullptr;
-    }
 };
 
 [[nodiscard]] remote_execution_graph_build_result build_remote_execution_graph(

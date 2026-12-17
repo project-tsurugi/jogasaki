@@ -1507,7 +1507,7 @@ TEST_F(remote_process_handler_test, distinguishes_unsupported_ir_from_malformed_
     auto check = [&](wire::RemoteExecutionBlock const& block, bool unsupported) {
         auto payload = block.SerializeAsString();
         auto decoded = distributed_query::decode_remote_execution_block(payload);
-        EXPECT_FALSE(decoded);
+        EXPECT_FALSE(decoded.block);
         EXPECT_EQ(unsupported, decoded.unsupported) << decoded.error;
         auto result = distributed_query::remote_process_handler{*db_}(payload);
         EXPECT_FALSE(result.success);
@@ -1888,7 +1888,7 @@ TEST_F(remote_process_handler_test, creator_schema_order_and_nullability_reach_w
         {{second, output_second}, {first, output_first}}});
     scan.output() >> offer.input();
     auto compiled = distributed_query::compile_remote_execution_graph(graph);
-    ASSERT_TRUE(compiled) << compiled.error;
+    ASSERT_TRUE(compiled.processor_info) << compiled.error;
     auto int8 = utils::type_for(takatori::type::int8{});
     meta::record_meta meta{std::vector<meta::field_type>{int8, int8}, boost::dynamic_bitset<std::uint64_t>{2, 2}};
     meta::variable_order order{meta::variable_ordering_enum_tag<meta::variable_ordering_kind::flat_record>, forward.columns()};
@@ -1938,7 +1938,7 @@ TEST_F(remote_process_handler_test, validates_l3_storage_identity_before_creatin
         auto block = encode();
         block.mutable_operators(0)->mutable_source()->mutable_storage()->set_remote_definition_id(text);
         auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
-        ASSERT_TRUE(decoded) << decoded.error;
+        ASSERT_TRUE(decoded.block) << decoded.error;
         EXPECT_EQ(text, std::to_string(*decoded.block->operators[0].source->definition_id));
     }
     auto before = db_impl()->transaction_count();
@@ -1946,7 +1946,7 @@ TEST_F(remote_process_handler_test, validates_l3_storage_identity_before_creatin
         auto block = encode();
         block.mutable_operators(0)->mutable_source()->mutable_storage()->set_remote_definition_id(text);
         auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
-        EXPECT_FALSE(decoded) << text;
+        EXPECT_FALSE(decoded.block) << text;
         auto result = distributed_query::remote_process_handler{*db_}(block.SerializeAsString());
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1962,7 +1962,7 @@ TEST_F(remote_process_handler_test, validates_l3_storage_identity_before_creatin
     storage->clear_remote_definition_id();
     storage->GetReflection()->MutableUnknownFields(storage)->AddVarint(1, 1257);
     auto rejected = distributed_query::decode_remote_execution_block(old.SerializeAsString());
-    EXPECT_FALSE(rejected);
+    EXPECT_FALSE(rejected.block);
     EXPECT_EQ("operator 0 has no storage definition ID", rejected.error);
 }
 
@@ -1974,7 +1974,7 @@ TEST_F(remote_process_handler_test, validates_post_order_expression_indexes_and_
         {distributed_query::remote_scalar_expression_kind::binary, "add", {}, {}, {}, {}, {0, 0}}};
     // Repeated use of the same earlier operand is valid; unused well-formed expressions are allowed.
     auto valid = distributed_query::encode_remote_execution_block(base);
-    ASSERT_TRUE(distributed_query::decode_remote_execution_block(valid.SerializeAsString()));
+    ASSERT_TRUE(distributed_query::decode_remote_execution_block(valid.SerializeAsString()).block);
     auto before = db_impl()->transaction_count();
     for (auto operand : {1U, 2U, 999U}) {
         auto broken = valid;
@@ -2010,7 +2010,7 @@ TEST_F(remote_process_handler_test, validates_post_order_expression_indexes_and_
     offer.offer->columns[0].source_variable_id = 1;
     project_base.operators = {project_base.operators[0], project_op, offer};
     auto project = distributed_query::encode_remote_execution_block(project_base);
-    ASSERT_TRUE(distributed_query::decode_remote_execution_block(project.SerializeAsString()));
+    ASSERT_TRUE(distributed_query::decode_remote_execution_block(project.SerializeAsString()).block);
     auto result = distributed_query::remote_process_handler{*db_}(project.SerializeAsString());
     ASSERT_TRUE(result.success) << result.error;
     std::string decode_error{};

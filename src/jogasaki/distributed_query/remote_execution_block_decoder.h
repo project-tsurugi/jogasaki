@@ -25,18 +25,17 @@
 
 namespace jogasaki::distributed_query {
 
-// Public result fields intentionally remain aggregate-accessible alongside the success query.
-// NOLINTBEGIN(misc-non-private-member-variables-in-classes)
+/**
+ * @brief result of decode_remote_execution_block().
+ * @details block holds the decoded block on success; error and unsupported describe the failure otherwise.
+ */
 struct remote_execution_block_decode_result {
     std::optional<remote_execution_block> block{};
     std::string error{};
     bool unsupported{};
     // Validated source-to-offer indices into block->operators; independent of storage order.
     std::vector<std::size_t> operator_order{};
-
-    [[nodiscard]] explicit operator bool() const noexcept { return block.has_value(); }
 };
-// NOLINTEND(misc-non-private-member-variables-in-classes)
 
 // Implementation resource guards, independent of the wire version.
 inline constexpr std::size_t remote_scalar_expression_limit = 512;

@@ -746,10 +746,10 @@ TEST_F(remote_process_sql_test, downstream_satisfied_write_does_not_hide_final_r
 TEST_F(remote_process_sql_test, sql_generated_literals_preserve_utf8_and_decimal_boundaries) {
     service_.stream_handler = [this](std::string_view payload, auto const& check, auto const& sink) {
         auto decoded = distributed_query::decode_remote_execution_block(payload);
-        EXPECT_TRUE(decoded) << decoded.error;
+        EXPECT_TRUE(decoded.block) << decoded.error;
         std::size_t character_literals{};
         std::size_t decimal_literals{};
-        if (decoded) {
+        if (decoded.block) {
             for (auto const& expression : decoded.block->scalar_expressions) {
                 if (expression.kind != distributed_query::remote_scalar_expression_kind::immediate) continue;
                 auto type = distributed_query::decode_remote_type(expression.type_payload);

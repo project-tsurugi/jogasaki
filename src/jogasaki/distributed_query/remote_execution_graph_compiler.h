@@ -27,19 +27,16 @@ class processor_info;
 
 namespace jogasaki::distributed_query {
 
-// Public result fields intentionally remain aggregate-accessible alongside the success query.
-// NOLINTBEGIN(misc-non-private-member-variables-in-classes)
+/**
+ * @brief result of compile_remote_execution_graph().
+ * @details compiled_info and processor_info are both set on success, and both empty on failure.
+ */
 struct remote_execution_graph_compile_result {
     std::shared_ptr<yugawara::compiled_info> compiled_info{};
     std::shared_ptr<executor::process::processor_info> processor_info{};
     std::string error{};
     bool unsupported{};
-
-    [[nodiscard]] explicit operator bool() const noexcept {
-        return compiled_info != nullptr && processor_info != nullptr;
-    }
 };
-// NOLINTEND(misc-non-private-member-variables-in-classes)
 
 [[nodiscard]] remote_execution_graph_compile_result
 compile_remote_execution_graph(takatori::relation::graph_type const& graph);

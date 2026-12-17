@@ -118,7 +118,7 @@ public:
         }
         test_utils::int8_remote_result result{};
         auto block = distributed_query::decode_remote_execution_block(request->execution_block().SerializeAsString());
-        if (!block) return {grpc::StatusCode::INVALID_ARGUMENT, block.error};
+        if (!block.block) return {grpc::StatusCode::INVALID_ARGUMENT, block.error};
         if (block.block->operators.front().source->definition_id != std::optional<std::uint64_t>{1257}) {
             return {grpc::StatusCode::INVALID_ARGUMENT, "unexpected storage definition identity"};
         }

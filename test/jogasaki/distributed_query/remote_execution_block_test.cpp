@@ -414,13 +414,13 @@ TEST(remote_execution_block_test, creates_ordered_operator_and_value_graph) {
     EXPECT_EQ(0, decoded.result_schema().columns(0).column_id());
 
     auto decoded_block = distributed_query::decode_remote_execution_block(bytes);
-    ASSERT_TRUE(decoded_block) << decoded_block.error;
+    ASSERT_TRUE(decoded_block.block) << decoded_block.error;
     ASSERT_EQ(4, decoded_block.block->operators.size());
     EXPECT_EQ("T0", decoded_block.block->operators.front().source->table_name);
     EXPECT_EQ(2, decoded_block.block->result_value_id);
     block->operators.front().source->definition_id = 0;
     auto zero = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(*block));
-    ASSERT_TRUE(zero) << zero.error;
+    ASSERT_TRUE(zero.block) << zero.error;
     EXPECT_EQ(std::optional<std::uint64_t>{0}, zero.block->operators.front().source->definition_id);
     EXPECT_EQ(std::optional<std::uint32_t>{0}, zero.block->operators.front().source->columns[0].column_index);
     scan.row_slice() = relation::scan::row_slice_type{1, 25};
@@ -584,27 +584,27 @@ TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {
     auto legacy = *block;
     legacy.version = 1;
     auto rejected = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(legacy));
-    EXPECT_FALSE(rejected);
+    EXPECT_FALSE(rejected.block);
     EXPECT_EQ("unsupported RemoteExecutionBlock version", rejected.error);
     auto missing_column = *block;
     missing_column.operators[0].source->columns[0].column_index.reset();
     auto missing_position = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(missing_column));
-    EXPECT_FALSE(missing_position);
+    EXPECT_FALSE(missing_position.block);
     EXPECT_NE(std::string::npos, missing_position.error.find("no source column position or type"));
     auto missing_type = *block;
     missing_type.operators[0].source->columns[0].type_payload.clear();
     auto missing_payload = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(missing_type));
-    EXPECT_FALSE(missing_payload);
+    EXPECT_FALSE(missing_payload.block);
     EXPECT_NE(std::string::npos, missing_payload.error.find("no source column position or type"));
     block->operators[0].source->definition_id.reset();
     auto missing = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(*block));
-    EXPECT_FALSE(missing);
+    EXPECT_FALSE(missing.block);
     EXPECT_NE(std::string::npos, missing.error.find("no storage definition ID"));
 }
 
 TEST(remote_execution_block_test, rejects_invalid_protobuf_payload) {
     auto decoded = distributed_query::decode_remote_execution_block("not protobuf");
-    EXPECT_FALSE(decoded);
+    EXPECT_FALSE(decoded.block);
     EXPECT_EQ("invalid RemoteExecutionBlock protobuf payload", decoded.error);
 }
 
@@ -637,7 +637,7 @@ TEST(remote_execution_block_test, rejects_undefined_expression_reference) {
     offer->mutable_offer()->set_external_relation_id(0);
 
     auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
-    EXPECT_FALSE(decoded);
+    EXPECT_FALSE(decoded.block);
     EXPECT_EQ("find key expression 999 is undefined", decoded.error);
 }
 
@@ -658,7 +658,7 @@ TEST(remote_execution_block_test, rejects_non_operator_sequence) {
     block.add_external_relation_ids(0);
 
     auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
-    EXPECT_FALSE(decoded);
+    EXPECT_FALSE(decoded.block);
     EXPECT_EQ("operator graph must contain exactly one source", decoded.error);
 }
 
@@ -703,7 +703,7 @@ TEST(remote_execution_block_test, creates_find_source_payload) {
     EXPECT_EQ(distributed_query::remote_endpoint_kind::unbound, source.upper_endpoint_kind);
     EXPECT_FALSE(source.limit);
     auto decoded = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(*block));
-    ASSERT_TRUE(decoded) << decoded.error;
+    ASSERT_TRUE(decoded.block) << decoded.error;
     ASSERT_TRUE(decoded.block->operators[0].source);
     EXPECT_EQ(distributed_query::remote_endpoint_kind::unbound, decoded.block->operators[0].source->lower_endpoint_kind);
     EXPECT_EQ(distributed_query::remote_endpoint_kind::unbound, decoded.block->operators[0].source->upper_endpoint_kind);
@@ -755,13 +755,13 @@ TEST(remote_execution_block_test, rebuilds_unordered_operators_through_wire_and_
         SCOPED_TRACE(++count);
         for (std::size_t i = 0; i < permutation.size(); ++i) source_block->operators[i] = operators[permutation[i]];
         auto decoded = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(*source_block));
-        ASSERT_TRUE(decoded) << decoded.error;
+        ASSERT_TRUE(decoded.block) << decoded.error;
         ASSERT_EQ(3, decoded.operator_order.size());
         for (std::size_t i = 0; i < 3; ++i) {
             EXPECT_EQ(operators[i].operator_id, decoded.block->operators[decoded.operator_order[i]].operator_id);
         }
         auto rebuilt = distributed_query::build_remote_execution_graph(*source_block, resolver);
-        ASSERT_TRUE(rebuilt) << rebuilt.error;
+        ASSERT_TRUE(rebuilt.graph) << rebuilt.error;
         ASSERT_EQ(3, rebuilt.graph->size());
         std::size_t scans{};
         for (auto const& node : *rebuilt.graph) {
@@ -789,8 +789,8 @@ TEST(remote_execution_block_test, rebuilds_unordered_operators_through_wire_and_
         ASSERT_TRUE(error);
         EXPECT_NE(std::string::npos, error->find(reason)) << *error;
         EXPECT_EQ((std::vector<std::size_t>{99}), unchanged);
-        EXPECT_FALSE(distributed_query::build_remote_execution_graph(broken, resolver));
-        EXPECT_FALSE(distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(broken)));
+        EXPECT_FALSE(distributed_query::build_remote_execution_graph(broken, resolver).graph);
+        EXPECT_FALSE(distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(broken)).block);
     };
     auto missing_type = valid;
     auto literal = std::find_if(missing_type.scalar_expressions.begin(), missing_type.scalar_expressions.end(),
@@ -915,7 +915,7 @@ TEST(remote_execution_block_test, rebuilds_takatori_graph) {
             return distributed_query::build_remote_execution_graph(*source_block, resolver);
         }();
 
-        ASSERT_TRUE(rebuilt) << rebuilt.error;
+        ASSERT_TRUE(rebuilt.graph) << rebuilt.error;
         EXPECT_FALSE(external_owner.expired());
         ASSERT_EQ(3, rebuilt.graph->size());
         for (auto const& expression : *rebuilt.graph) {
@@ -941,7 +941,7 @@ TEST(remote_execution_block_test, rebuilds_takatori_graph) {
             round_trip->scalar_expressions.back().kind);
 
         auto compiled = distributed_query::compile_remote_execution_graph(*rebuilt.graph);
-        ASSERT_TRUE(compiled) << compiled.error;
+        ASSERT_TRUE(compiled.processor_info) << compiled.error;
         EXPECT_TRUE(compiled.processor_info->details().has_scan_operator());
     }
     // No resolver or graph remains: the external information must be released.
@@ -1037,14 +1037,14 @@ TEST(remote_execution_block_test, direct_builder_preserves_scalar_failure_classi
     ASSERT_TRUE(valid);
     valid->result_schema[0].type_payload = distributed_query::encode_remote_type(type::int8{});
     test_graph_resolver resolver{bindings(*index), bindings(table->columns()[0]), external, column};
-    ASSERT_TRUE(distributed_query::build_remote_execution_graph(*valid, resolver));
+    ASSERT_TRUE(distributed_query::build_remote_execution_graph(*valid, resolver).graph);
     distributed_query::remote_scalar_expression literal{};
     literal.kind = distributed_query::remote_scalar_expression_kind::immediate;
     literal.type_payload = distributed_query::encode_remote_type(type::int8{});
     literal.literal_payload = distributed_query::encode_remote_literal(value::int8{7});
     auto check = [&](distributed_query::remote_execution_block const& block, bool unsupported) {
         auto result = distributed_query::build_remote_execution_graph(block, resolver);
-        EXPECT_FALSE(result);
+        EXPECT_FALSE(result.graph);
         EXPECT_EQ(unsupported, result.unsupported) << result.error;
         EXPECT_EQ(!unsupported, result.invalid_request) << result.error;
     };
@@ -1062,7 +1062,7 @@ TEST(remote_execution_block_test, direct_builder_preserves_scalar_failure_classi
     block.scalar_expressions[0].literal_payload = distributed_query::encode_remote_literal(value::unknown{value::unknown_kind::null});
     check(block, true);
     auto decoded = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(block));
-    EXPECT_FALSE(decoded);
+    EXPECT_FALSE(decoded.block);
     EXPECT_TRUE(decoded.unsupported);
     block.scalar_expressions[0] = literal;
     block.scalar_expressions[0].kind = static_cast<distributed_query::remote_scalar_expression_kind>(2026);

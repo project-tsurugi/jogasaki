@@ -23,12 +23,10 @@ namespace executor::process { class processor_info; }
 }
 
 namespace jogasaki::distributed_query {
-// NOLINTBEGIN(misc-non-private-member-variables-in-classes)
 struct remote_execution_server_selection {
     std::optional<std::string> server{};
     std::string error{};
 };
-// NOLINTEND(misc-non-private-member-variables-in-classes)
 /**
  * @brief select local execution, a remote server, or rejection before creating tasks.
  * @details A captured local placement takes precedence. A remote placement must not

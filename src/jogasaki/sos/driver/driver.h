@@ -218,10 +218,11 @@ private:
 
 /**
  * @brief transaction scope
- * @details the scope holds the references of the blocks accessed by the transaction. On the end of the transaction,
- * the references are released, and the block entries of the blocks created by the transaction are removed if it is
- * not committed. The child storages and the management table rows of such blocks are discarded by the abort of the
- * transaction.
+ * @details the scope holds the references of the blocks accessed by the transaction, and the exclusive locks of the
+ * blocks dropped by the transaction. On the end of the transaction, the references are released. If the transaction
+ * is committed, the dropped blocks become tombstones and their partitions are reclaimed later. Otherwise, the
+ * exclusive locks are released and the block entries of the blocks created by the transaction are removed. The child
+ * storages and the management table rows of such blocks are discarded by the abort of the transaction.
  */
 class tx_scope {
 public:
@@ -240,12 +241,13 @@ public:
 
     /**
      * @brief notify the end of the transaction
-     * @details this releases the references of the blocks accessed by the transaction. If the transaction is not
-     * committed, the block entries of the blocks created by the transaction are removed. If a statement still locks
-     * such a block, its entry is removed when the request scope of the statement releases the lock. The object is kept
-     * alive after this call since the request scopes of the finished statements may still refer to it. Calling this
-     * more than once does nothing. If the object is destroyed without this notification, the transaction is treated
-     * as not committed.
+     * @details this releases the references of the blocks accessed by the transaction. If the transaction is
+     * committed, the blocks locked exclusively become tombstones and their partitions are added to the reclaim
+     * targets of the instance. Otherwise, the exclusive locks are released and the block entries of the blocks
+     * created by the transaction are removed. If a statement still locks such a block, its entry is removed when the
+     * request scope of the statement releases the lock. The object is kept alive after this call since the request
+     * scopes of the finished statements may still refer to it. Calling this more than once does nothing. If the
+     * object is destroyed without this notification, the transaction is treated as not committed.
      * @param committed whether the transaction is committed successfully
      */
     void notify_end_transaction(bool committed) noexcept;
@@ -274,6 +276,18 @@ public:
      */
     [[nodiscard]] bool created_without_commit(std::uint64_t instance_id, std::uint64_t partition_id);
 
+    /**
+     * @brief acquire the exclusive lock of the block until the end of the transaction
+     * @details acquiring the block already locked by this transaction does nothing.
+     * @param inst the SoS instance
+     * @param partition_id the partition id of the block
+     * @return status::ok if successful
+     * @return status::err_illegal_operation if the block is used by a running statement or locked by other transaction
+     * @return status::err_missing_operation_target if the block is dropped
+     * @return status::err_inactive_transaction if the end of the transaction is already notified
+     */
+    [[nodiscard]] status lock_exclusive(std::shared_ptr<instance> const& inst, std::uint64_t partition_id);
+
 private:
     struct reference {
         std::shared_ptr<instance> inst_{};
@@ -281,7 +295,7 @@ private:
         bool created_{};
     };
     /**
-     * @brief mutex to protect references_ and ended_
+     * @brief mutex to protect references_, exclusives_ and ended_
      * @details references_ is read without the mutex after ended_ is set, since it is not modified then.
      */
     std::mutex mutex_{};
@@ -292,6 +306,11 @@ private:
      * blocks created by the transaction.
      */
     std::map<std::pair<std::uint64_t, std::uint64_t>, reference> references_{};
+    /**
+     * @brief the references of the blocks locked exclusively by the transaction
+     * @details the key is the pair of the instance id and the partition id.
+     */
+    std::map<std::pair<std::uint64_t, std::uint64_t>, reference> exclusives_{};
     bool ended_{};
 };
 
@@ -442,6 +461,34 @@ public:
     );
 
     /**
+     * @brief drop the blocks in the ranges
+     * @details this acquires the exclusive locks of the blocks in the ranges until the end of the transaction, and
+     * deletes the rows of the management table. The blocks become tombstones and their partitions are reclaimed
+     * after the transaction is committed. Ranges without blocks are ignored.
+     * @param scope the transaction scope of the transaction
+     * @param tx the transaction
+     * @param ranges the ranges of the blocks to drop
+     * @return status::ok if successful
+     * @return status::err_illegal_operation if a block is used by a running statement or locked by other transaction
+     * @return status::err_missing_operation_target if a block is already dropped
+     * @return status::err_data_corruption if the management table has an invalid value
+     * @return any other error
+     */
+    [[nodiscard]] status drop_blocks(tx_scope& scope, kvs::transaction& tx, std::vector<block_range> const& ranges);
+
+    /**
+     * @brief add the partition to the reclaim targets
+     * @param partition_id the partition id of the dropped block
+     */
+    void add_reclaim_target(std::uint64_t partition_id);
+
+    /**
+     * @brief accessor to the partitions waiting to be reclaimed
+     * @return the copy of the partition ids
+     */
+    [[nodiscard]] std::vector<std::uint64_t> reclaim_targets();
+
+    /**
      * @brief initialize the partition id to be assigned next (on recovery)
      * @param partition_id the next partition id
      */
@@ -518,6 +565,11 @@ private:
      * @brief the block entries keyed by the partition id
      */
     std::unordered_map<std::uint64_t, std::unique_ptr<block_entry>> entries_{};
+    /**
+     * @brief mutex to protect reclaim_targets_
+     */
+    std::mutex reclaim_mutex_{};
+    std::vector<std::uint64_t> reclaim_targets_{};
 
     /**
      * @brief find the partition of the block from the management table

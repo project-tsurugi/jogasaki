@@ -188,4 +188,63 @@ TEST_F(sos_driver_tx_scope_test, reference_after_notification) {
     EXPECT_EQ(0, e->refs_.load());
 }
 
+TEST_F(sos_driver_tx_scope_test, exclusive_committed_becomes_tombstone) {
+    auto txs = create_tx_scope();
+    ASSERT_EQ(status::ok, txs->lock_exclusive(inst_, 1));
+    ASSERT_EQ(status::ok, txs->lock_exclusive(inst_, 1));  // locking again does nothing
+    auto* e = inst_->find_or_create_entry(1);
+    EXPECT_EQ(block_entry::exclusive_bit, e->lock_.load());
+    EXPECT_TRUE(inst_->reclaim_targets().empty());
+    txs->notify_end_transaction(true);
+    EXPECT_EQ(block_entry::tombstone_bit, e->lock_.load());
+    ASSERT_EQ(1, inst_->reclaim_targets().size());
+    EXPECT_EQ(1, inst_->reclaim_targets()[0]);
+
+    // tombstone accepts neither shared nor exclusive lock
+    auto txs2 = create_tx_scope();
+    {
+        auto rs = txs2->create_request_scope();
+        EXPECT_EQ(status::err_missing_operation_target, rs->lock_shared(inst_, 1, false));
+    }
+    EXPECT_EQ(status::err_missing_operation_target, txs2->lock_exclusive(inst_, 1));
+    EXPECT_EQ(0, e->refs_.load());
+}
+
+TEST_F(sos_driver_tx_scope_test, exclusive_not_committed_is_released) {
+    auto txs = create_tx_scope();
+    ASSERT_EQ(status::ok, txs->lock_exclusive(inst_, 1));
+    auto* e = inst_->find_or_create_entry(1);
+    txs.reset();
+    EXPECT_EQ(0, e->lock_.load());
+    EXPECT_TRUE(inst_->has_entry(1));
+    EXPECT_TRUE(inst_->reclaim_targets().empty());
+}
+
+TEST_F(sos_driver_tx_scope_test, exclusive_conflicts_with_shared) {
+    auto txs = create_tx_scope();
+    auto txs2 = create_tx_scope();
+    {
+        auto rs = txs->create_request_scope();
+        ASSERT_EQ(status::ok, rs->lock_shared(inst_, 1, false));
+        // a running statement blocks DROP PARTITION
+        EXPECT_EQ(status::err_illegal_operation, txs2->lock_exclusive(inst_, 1));
+    }
+    // the reference after the statement does not block DROP PARTITION
+    ASSERT_EQ(status::ok, txs2->lock_exclusive(inst_, 1));
+    {
+        // DROP PARTITION blocks the statements
+        auto rs = txs->create_request_scope();
+        EXPECT_EQ(status::err_illegal_operation, rs->lock_shared(inst_, 1, false));
+    }
+    // other transaction can't lock it either
+    auto txs3 = create_tx_scope();
+    EXPECT_EQ(status::err_illegal_operation, txs3->lock_exclusive(inst_, 1));
+}
+
+TEST_F(sos_driver_tx_scope_test, exclusive_after_notification) {
+    auto txs = create_tx_scope();
+    txs->notify_end_transaction(true);
+    EXPECT_EQ(status::err_inactive_transaction, txs->lock_exclusive(inst_, 1));
+}
+
 }  // namespace jogasaki::sos::driver

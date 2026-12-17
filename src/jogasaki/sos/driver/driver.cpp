@@ -178,6 +178,7 @@ std::unique_ptr<request_scope> tx_scope::create_request_scope() {
 
 void tx_scope::notify_end_transaction(bool committed) noexcept {
     decltype(references_) refs{};
+    decltype(exclusives_) exclusives{};
     {
         std::lock_guard lk{mutex_};
         if(ended_) {
@@ -186,6 +187,23 @@ void tx_scope::notify_end_transaction(bool committed) noexcept {
         ended_ = true;
         if(committed) {
             refs = std::move(references_);
+        }
+        exclusives = std::move(exclusives_);
+    }
+    for(auto&& [key, r] : exclusives) {
+        auto partition_id = key.second;
+        if(committed) {
+            // no statement holds the shared lock while the exclusive lock is held, so overwrite it
+            r.entry_->lock_.store(block_entry::tombstone_bit);
+            try {
+                r.inst_->add_reclaim_target(partition_id);
+            } catch(std::exception const& e) {
+                // the partition is left until the orphan child storages are reclaimed on the next startup
+                LOG_LP(ERROR) << "failed to add the reclaim target partition_id:" << partition_id << " " << e.what();
+            }
+        } else {
+            // keep the entry since other transactions may have found it to lock
+            r.entry_->lock_.store(0);
         }
     }
     // references_ is not modified after ended_ is set, so read it without the mutex
@@ -227,6 +245,33 @@ bool tx_scope::created_without_commit(std::uint64_t instance_id, std::uint64_t p
     // references_ is emptied on the end of the committed transaction
     auto it = references_.find({instance_id, partition_id});
     return it != references_.end() && it->second.created_;
+}
+
+status tx_scope::lock_exclusive(std::shared_ptr<instance> const& inst, std::uint64_t partition_id) {
+    std::lock_guard lk{mutex_};
+    if(ended_) {
+        return status::err_inactive_transaction;
+    }
+    std::pair key{inst->id(), partition_id};
+    if(exclusives_.count(key) != 0) {
+        return status::ok;
+    }
+    auto* e = inst->find_or_create_entry(partition_id);
+    auto cur = e->lock_.load();
+    while(true) {
+        if((cur & block_entry::tombstone_bit) != 0) {
+            return status::err_missing_operation_target;
+        }
+        if(cur != 0) {
+            // used by a running statement, or locked exclusively by other transaction
+            return status::err_illegal_operation;
+        }
+        if(e->lock_.compare_exchange_weak(cur, block_entry::exclusive_bit)) {
+            break;
+        }
+    }
+    exclusives_.emplace(key, reference{inst, e, false});
+    return status::ok;
 }
 
 // ---------------------------------------------------------------- instance
@@ -494,6 +539,34 @@ status instance::content_scan(
 
 void instance::init_next_partition_id(std::uint64_t partition_id) noexcept {
     next_partition_id_.store(partition_id);
+}
+
+status instance::drop_blocks(tx_scope& scope, kvs::transaction& tx, std::vector<block_range> const& ranges) {
+    for(auto&& r : ranges) {
+        std::vector<iterator::block> blocks{};
+        if(auto res = list_blocks(tx, r, blocks); res != status::ok) {
+            return res;
+        }
+        for(auto&& b : blocks) {
+            if(auto res = scope.lock_exclusive(shared_from_this(), b.partition_id_); res != status::ok) {
+                return res;
+            }
+            if(auto res = management_->content_delete(tx, b.blockid_); res != status::ok && res != status::not_found) {
+                return res;
+            }
+        }
+    }
+    return status::ok;
+}
+
+void instance::add_reclaim_target(std::uint64_t partition_id) {
+    std::lock_guard lk{reclaim_mutex_};
+    reclaim_targets_.emplace_back(partition_id);
+}
+
+std::vector<std::uint64_t> instance::reclaim_targets() {
+    std::lock_guard lk{reclaim_mutex_};
+    return reclaim_targets_;
 }
 
 // ---------------------------------------------------------------- free functions

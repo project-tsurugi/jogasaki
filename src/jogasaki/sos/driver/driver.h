@@ -194,7 +194,7 @@ public:
      * @param created whether the block is created by the transaction
      * @return status::ok if successful
      * @return status::err_illegal_operation if the block is locked exclusively
-     * @return error status if the block is dropped
+     * @return status::err_missing_operation_target if the block is dropped
      */
     [[nodiscard]] status lock_shared(std::shared_ptr<instance> const& inst, std::uint64_t partition_id, bool created);
 

@@ -19,6 +19,8 @@
 
 #include <glog/logging.h>
 
+#include <jogasaki/error/error_info_factory.h>
+#include <jogasaki/error_code.h>
 #include <jogasaki/index/field_factory.h>
 #include <jogasaki/kvs/coding_context.h>
 #include <jogasaki/kvs/readable_stream.h>
@@ -204,12 +206,21 @@ driver::request_scope* scope_of(request_context& rctx) {
     return ret;
 }
 
-// the driver converts status::concurrent_operation on its internal reads into err_serialization_failure (aborting
-// the transaction) unless it is treated as not_found. Set the error info here as the primary index read does, otherwise
-// the caller reports it as an unexpected error.
-status report_cc_error(request_context& rctx, status res) {
+// set the error info for the errors specific to the driver, otherwise the caller reports them as unexpected errors
+// - the driver converts status::concurrent_operation on its internal reads into err_serialization_failure (aborting
+//   the transaction) unless it is treated as not_found, so report it as the primary index read does
+// - err_missing_operation_target means the partition is already dropped by DROP PARTITION (tombstone). It is reported
+//   in the same way as the table locked by DDL, since the DML is interrupted by the DDL.
+status report_error(request_context& rctx, status res) {
     if(res == status::err_serialization_failure) {
         handle_kvs_errors(rctx, res);
+    } else if(res == status::err_missing_operation_target) {
+        set_error_context(
+            rctx,
+            error_code::sql_execution_exception,
+            "DML operation accessed the partition dropped by DROP PARTITION operation",
+            res
+        );
     }
     return res;
 }
@@ -242,7 +253,7 @@ status partitioned_storage::scan(
     }
     std::unique_ptr<driver::iterator> dit{};
     if(auto res = entry_.instance_->content_scan(*scope, tx, range, dit, limit, options); res != status::ok) {
-        return report_cc_error(rctx, res);
+        return report_error(rctx, res);
     }
     it = std::make_unique<partitioned_iterator>(std::move(dit));
     return status::ok;
@@ -292,7 +303,7 @@ status partitioned_storage::content_get(
     if(! entry_.mapper_->split(key, b, s)) {
         return status::err_invalid_key_length;
     }
-    return report_cc_error(rctx, entry_.instance_->content_get(*scope, tx, b, s, value));
+    return report_error(rctx, entry_.instance_->content_get(*scope, tx, b, s, value));
 }
 
 status partitioned_storage::do_content_put(
@@ -312,7 +323,7 @@ status partitioned_storage::do_content_put(
     if(! entry_.mapper_->split(key, b, s)) {
         return status::err_invalid_key_length;
     }
-    return report_cc_error(rctx, entry_.instance_->content_put(*scope, tx, b, s, value, option, lobs));
+    return report_error(rctx, entry_.instance_->content_put(*scope, tx, b, s, value, option, lobs));
 }
 
 status partitioned_storage::content_delete(
@@ -329,7 +340,7 @@ status partitioned_storage::content_delete(
     if(! entry_.mapper_->split(key, b, s)) {
         return status::err_invalid_key_length;
     }
-    return report_cc_error(rctx, entry_.instance_->content_delete(*scope, tx, b, s));
+    return report_error(rctx, entry_.instance_->content_delete(*scope, tx, b, s));
 }
 
 status partitioned_storage::set_options(sharksfin::StorageOptions const& options) {

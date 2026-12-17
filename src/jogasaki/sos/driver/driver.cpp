@@ -151,8 +151,7 @@ status request_scope::lock_shared(std::shared_ptr<instance> const& inst, std::ui
     auto cur = e->lock_.load();
     while(true) {
         if((cur & block_entry::tombstone_bit) != 0) {
-            // TODO assign the error code for accessing the dropped partition
-            return status::err_serialization_failure;
+            return status::err_missing_operation_target;
         }
         if((cur & block_entry::exclusive_bit) != 0) {
             return status::err_illegal_operation;

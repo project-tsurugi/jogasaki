@@ -15,6 +15,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,6 +28,10 @@
 namespace grpc {
 class ChannelInterface;
 } // namespace grpc
+
+namespace tateyama::metrics {
+class metrics_store;
+} // namespace tateyama::metrics
 
 namespace jogasaki::distributed_query {
 
@@ -54,7 +59,21 @@ public:
 
     void stop() noexcept;
 
+    // Register during framework start, before calls can be accepted.
+    void register_metrics(tateyama::metrics::metrics_store& store) const;
+
+    struct channel_statistics {
+        std::atomic_uint64_t channels{};
+        std::atomic_uint64_t acquisitions{};
+        std::atomic_uint64_t failures{};
+    };
+
+    [[nodiscard]] std::shared_ptr<channel_statistics const> statistics() const noexcept {
+        return statistics_;
+    }
+
 private:
+    std::shared_ptr<channel_statistics> statistics_{std::make_shared<channel_statistics>()};
     std::unordered_map<std::string, std::shared_ptr<grpc::ChannelInterface>> channels_{};
 };
 

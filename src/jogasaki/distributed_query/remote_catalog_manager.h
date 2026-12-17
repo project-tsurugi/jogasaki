@@ -16,13 +16,12 @@
 #pragma once
 
 #include <chrono>
-#include <functional>
 #include <memory>
-#include <mutex>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <tbb/concurrent_hash_map.h>
 
 #include <yugawara/schema/catalog.h>
 
@@ -93,6 +92,10 @@ public:
  * only after all stages succeed. Each publication replaces an immutable snapshot, so a snapshot or compiled
  * artifact obtained earlier keeps its catalog, declarations and placements after drop() or stop().
  * Nothing is persisted: start() always begins with no entries.
+ * create(), drop() and the accessors may be called concurrently. Publication swaps the snapshot atomically and
+ * catalog names are reserved in a concurrent hash map, as storage names are in storage_manager, so no lock is used.
+ * start() and stop() must not run concurrently with each other or with the other member functions; the database
+ * calls start() before serving requests and stop() after the requests in process have finished.
  */
 class remote_catalog_manager {
 public:
@@ -151,13 +154,6 @@ public:
     error_code stop() noexcept;
 
 private:
-    enum class state {
-        uninitialized,
-        initializing,
-        available,
-        stopped,
-    };
-
     struct published {
         std::shared_ptr<entry_list_type const> entries{};
         // one single-catalog snapshot per entry, in the same order
@@ -168,12 +164,16 @@ private:
     std::shared_ptr<remote_catalog_fetcher> fetcher_{};
     std::chrono::milliseconds fetch_timeout_{};
     std::weak_ptr<remote_function_id_registry> function_ids_{};
-    mutable std::mutex mutex_{};
-    state state_{state::uninitialized};
-    published published_{};
-    std::set<std::string, std::less<>> creating_{};
+    bool started_{};
+    bool stopped_{};
+    // empty unless started and not stopped; accessed only through std::atomic_load and friends
+    std::shared_ptr<published const> published_{};
+    // names of the catalogs being created or published
+    tbb::concurrent_hash_map<std::string, bool> names_{};
 
-    [[nodiscard]] static published make_published(
+    [[nodiscard]] std::shared_ptr<published const> current() const noexcept;
+
+    [[nodiscard]] static std::shared_ptr<published const> make_published(
         std::vector<remote_catalog_entry> entries,
         std::vector<std::shared_ptr<remote_catalog_snapshot const>> parts);
 
@@ -203,6 +203,16 @@ private:
         std::shared_ptr<remote_catalog_snapshot const>& part,
         std::string& diagnostic,
         std::shared_ptr<error::error_info>* failure) const;
+
+    /**
+     * @brief adds the built catalog to the published ones.
+     * @details Builds the next publication from the current one and swaps it with compare-and-swap,
+     * retrying while another create() or drop() publishes in between.
+     */
+    [[nodiscard]] error_code publish(
+        remote_catalog_reference const& reference,
+        std::shared_ptr<remote_catalog_snapshot const> const& part,
+        std::string& diagnostic);
 
     [[nodiscard]] error_code reserve_function_ids(
         remote_catalog_information const& info,

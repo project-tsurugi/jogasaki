@@ -564,6 +564,46 @@ void instance::add_reclaim_target(std::uint64_t partition_id) {
     reclaim_targets_.emplace_back(partition_id);
 }
 
+bool instance::referenced(std::uint64_t partition_id) {
+    std::lock_guard lk{entries_mutex_};
+    auto it = entries_.find(partition_id);
+    // tombstone entries are never removed, so missing entry should not happen
+    return it != entries_.end() && it->second->refs_.load() != 0;
+}
+
+status instance::reclaim() {
+    // serialize the reclaim calls, while adding the targets may run concurrently
+    std::lock_guard rk{reclaiming_mutex_};
+    std::vector<std::uint64_t> targets{};
+    {
+        std::lock_guard lk{reclaim_mutex_};
+        targets = reclaim_targets_;
+    }
+    // tombstone entries accept no new references, so the child storage is not accessed once the references are gone
+    std::vector<std::uint64_t> done{};
+    status ret = status::ok;
+    for(auto pid : targets) {
+        if(referenced(pid)) {
+            continue;
+        }
+        if(auto child = child_storage(pid); child) {
+            if(auto res = child->delete_storage(); res != status::ok) {
+                LOG_LP(ERROR) << "failed to delete the child storage partition_id:" << pid << " status:" << res;
+                ret = res;
+                continue;
+            }
+        }
+        done.emplace_back(pid);
+    }
+    std::lock_guard lk{reclaim_mutex_};
+    auto& v = reclaim_targets_;
+    v.erase(
+        std::remove_if(v.begin(), v.end(), [&](auto pid) { return std::find(done.begin(), done.end(), pid) != done.end(); }),
+        v.end()
+    );
+    return ret;
+}
+
 std::vector<std::uint64_t> instance::reclaim_targets() {
     std::lock_guard lk{reclaim_mutex_};
     return reclaim_targets_;

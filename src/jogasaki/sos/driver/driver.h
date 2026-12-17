@@ -477,6 +477,15 @@ public:
     [[nodiscard]] status drop_blocks(tx_scope& scope, kvs::transaction& tx, std::vector<block_range> const& ranges);
 
     /**
+     * @brief reclaim the storages of the dropped partitions
+     * @details the child storages of the dropped partitions are deleted if no transaction refers to them. The others
+     * are kept for the next call. The block entries remain as tombstones.
+     * @return status::ok if successful
+     * @return any other error from deleting the child storages
+     */
+    [[nodiscard]] status reclaim();
+
+    /**
      * @brief add the partition to the reclaim targets
      * @param partition_id the partition id of the dropped block
      */
@@ -570,6 +579,11 @@ private:
      */
     std::mutex reclaim_mutex_{};
     std::vector<std::uint64_t> reclaim_targets_{};
+    /**
+     * @brief mutex to serialize the calls of reclaim()
+     * @details it protects no member. reclaim_targets_ is protected by reclaim_mutex_.
+     */
+    std::mutex reclaiming_mutex_{};
 
     /**
      * @brief find the partition of the block from the management table
@@ -599,6 +613,7 @@ private:
         std::unique_ptr<kvs::storage>& out
     );
 
+    [[nodiscard]] bool referenced(std::uint64_t partition_id);
     [[nodiscard]] status list_blocks(kvs::transaction& tx, block_range const& range, std::vector<iterator::block>& out);
 };
 

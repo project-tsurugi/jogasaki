@@ -15,6 +15,7 @@
  */
 // dropping partitions of partitioned tables through the SoS driver
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -29,6 +30,7 @@
 #include <jogasaki/executor/global.h>
 #include <jogasaki/kvs/coder.h>
 #include <jogasaki/kvs/coding_context.h>
+#include <jogasaki/kvs/database.h>
 #include <jogasaki/kvs/writable_stream.h>
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/mock/basic_record.h>
@@ -113,6 +115,16 @@ public:
         return result.size();
     }
 
+    // number of the child storages of the table
+    static std::size_t child_storages() {
+        std::vector<std::string> names{};
+        EXPECT_EQ(status::ok, global::db()->list_storages(names));
+        auto prefix = std::string{instance()->storage_key()};
+        return std::count_if(names.begin(), names.end(), [&](auto const& n) {
+            return n.size() == prefix.size() + sizeof(std::uint64_t) && n.compare(0, prefix.size(), prefix) == 0;
+        });
+    }
+
     std::shared_ptr<configuration> cfg_{};  //NOLINT
 };
 
@@ -122,7 +134,10 @@ TEST_F(sql_partitioned_drop_test, drop_and_commit) {
     ASSERT_EQ(status::ok, commit(*tx));
     EXPECT_EQ(3, count());
     EXPECT_EQ(0, count(" WHERE d = 10"));
-    EXPECT_EQ(1, instance()->reclaim_targets().size());
+    ASSERT_EQ(1, instance()->reclaim_targets().size());
+    ASSERT_EQ(status::ok, instance()->reclaim());
+    EXPECT_TRUE(instance()->reclaim_targets().empty());
+    EXPECT_EQ(3, child_storages());
 }
 
 TEST_F(sql_partitioned_drop_test, drop_range) {
@@ -170,6 +185,39 @@ TEST_F(sql_partitioned_drop_test, drop_while_statement_running) {
     it.reset();
     rs.reset();
     ASSERT_EQ(status::ok, commit(*tx));
+}
+
+TEST_F(sql_partitioned_drop_test, reached_tombstone) {
+    // the transaction reading the snapshot before DROP PARTITION committed reaches the tombstone
+    // (OCC reads the latest rows, so it finds no row and fails on the commit instead)
+    auto tx = utils::create_transaction(*db_, true, false);
+    {
+        // read the partition in a statement, which keeps the reference until the end of tx
+        std::vector<basic_record> result{};
+        execute_query("SELECT * FROM p WHERE d = 20", *tx, result);
+        ASSERT_EQ(1, result.size());
+    }
+    auto tx2 = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop(*tx2, {point(20)}));
+    ASSERT_EQ(status::ok, commit(*tx2));
+
+    // referenced by tx, so the child storage is not reclaimed
+    ASSERT_EQ(status::ok, instance()->reclaim());
+    EXPECT_EQ(1, instance()->reclaim_targets().size());
+    EXPECT_EQ(4, child_storages());
+
+    // the next statement of tx reaches the tombstone
+    test_stmt_err(
+        "SELECT * FROM p WHERE d = 20 AND s = 1",
+        *tx,
+        error_code::sql_execution_exception,
+        "DML operation accessed the partition dropped by DROP PARTITION operation"
+    );
+
+    // the reference is released by the abort, then the child storage is reclaimed
+    ASSERT_EQ(status::ok, instance()->reclaim());
+    EXPECT_TRUE(instance()->reclaim_targets().empty());
+    EXPECT_EQ(3, child_storages());
 }
 
 TEST_F(sql_partitioned_drop_test, drop_same_partition_twice) {

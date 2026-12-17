@@ -209,8 +209,9 @@ driver::request_scope* scope_of(request_context& rctx) {
 // set the error info for the errors specific to the driver, otherwise the caller reports them as unexpected errors
 // - the driver converts status::concurrent_operation on its internal reads into err_serialization_failure (aborting
 //   the transaction) unless it is treated as not_found, so report it as the primary index read does
-// - err_missing_operation_target means the partition is already dropped by DROP PARTITION (tombstone). It is reported
-//   in the same way as the table locked by DDL, since the DML is interrupted by the DDL.
+// - err_illegal_operation means the partition is locked by DROP PARTITION, and err_missing_operation_target means the
+//   partition is already dropped by DROP PARTITION (tombstone). Both are reported in the same way as the table locked
+//   by DDL, since the DML is interrupted by the DDL.
 status report_error(request_context& rctx, status res) {
     if(res == status::err_serialization_failure) {
         handle_kvs_errors(rctx, res);
@@ -219,6 +220,13 @@ status report_error(request_context& rctx, status res) {
             rctx,
             error_code::sql_execution_exception,
             "DML operation accessed the partition dropped by DROP PARTITION operation",
+            res
+        );
+    } else if(res == status::err_illegal_operation) {
+        set_error_context(
+            rctx,
+            error_code::sql_execution_exception,
+            "DML operation was blocked by DROP PARTITION operation on the partition",
             res
         );
     }

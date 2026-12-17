@@ -170,6 +170,20 @@ TEST_F(sql_partitioned_drop_test, drop_and_abort) {
     EXPECT_EQ(3, count(" WHERE d = 10"));
 }
 
+TEST_F(sql_partitioned_drop_test, dml_while_dropping) {
+    // DML on the partition locked by uncommitted DROP PARTITION fails
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, drop(*tx, {point(10)}));
+    auto tx2 = utils::create_transaction(*db_);
+    test_stmt_err(
+        "SELECT * FROM p WHERE d = 10 AND s = 1",
+        *tx2,
+        error_code::sql_execution_exception,
+        "DML operation was blocked by DROP PARTITION operation on the partition"
+    );
+    ASSERT_EQ(status::ok, commit(*tx));
+}
+
 TEST_F(sql_partitioned_drop_test, drop_while_statement_running) {
     // DROP PARTITION on the partition used by a running statement fails
     auto tx = utils::create_transaction(*db_);

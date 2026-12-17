@@ -627,15 +627,11 @@ status create_instance(
     return status::ok;
 }
 
-status recover(std::vector<std::shared_ptr<instance>> const& instances) {
-    if(instances.empty()) {
-        // avoid listing all storages on every startup when there is no partitioned table
-        return status::ok;
-    }
-    std::vector<std::string> names{};
-    if(auto res = global::db()->list_storages(names); res != status::ok) {
-        return res;
-    }
+status recover(
+    std::vector<std::shared_ptr<instance>> const& instances,
+    std::vector<std::string> const& storage_keys
+) {
+    auto const& names = storage_keys;
     // child storage key is the storage key of the management table followed by the partition id
     std::unordered_map<std::string_view, std::uint64_t> max_ids{};
     for(auto&& inst : instances) {

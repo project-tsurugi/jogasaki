@@ -319,10 +319,14 @@ private:
  * @details this initializes the partition id to be assigned next for each instance to the maximum partition id of
  * the existing child storages plus one, so that the new partitions do not collide with the existing ones.
  * @param instances the instances to recover
+ * @param storage_keys the storage keys of all existing storages
  * @return status::ok if successful
  * @return any other error
  */
-[[nodiscard]] status recover(std::vector<std::shared_ptr<instance>> const& instances);
+[[nodiscard]] status recover(
+    std::vector<std::shared_ptr<instance>> const& instances,
+    std::vector<std::string> const& storage_keys
+);
 
 /**
  * @brief returns whether the storage key is of a child storage

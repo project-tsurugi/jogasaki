@@ -98,12 +98,12 @@ status register_partitioned_table(std::string_view storage_key, partition_spec c
     return status::ok;
 }
 
-status recover() {
+status recover(std::vector<std::string> const& storage_keys) {
     std::vector<std::shared_ptr<driver::instance>> instances{};
     for(auto&& e : global_registry().entries()) {
         instances.emplace_back(e.instance_);
     }
-    return driver::recover(instances);
+    return driver::recover(instances, storage_keys);
 }
 
 status drop_partitions(

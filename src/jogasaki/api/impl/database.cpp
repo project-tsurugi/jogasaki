@@ -1423,7 +1423,8 @@ status database::recover_metadata() {
         return res;
     }
     global::storage_manager()->init_next_surrogate_id(max_surrogate_id + 1);
-    if(auto res = sos::adapter::recover(); res != status::ok) {
+    // share the listed storages, since listing them again is costly with many child storages
+    if(auto res = sos::adapter::recover(names); res != status::ok) {
         LOG_LP(ERROR) << "Metadata recovery failed. Recovering partitioned tables failed status:" << res;
         return res;
     }

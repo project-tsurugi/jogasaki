@@ -115,10 +115,11 @@ status register_partitioned_table(std::string_view storage_key, partition_spec c
 /**
  * @brief recover the state of the registered partitioned tables (on recovery)
  * @details this is called after all partitioned tables are registered by register_partitioned_table().
+ * @param storage_keys the storage keys of all existing storages, which the metadata recovery has listed
  * @return status::ok if successful
  * @return any other error
  */
-status recover();
+status recover(std::vector<std::string> const& storage_keys);
 
 /**
  * @brief drop the partitions of the partitioned table

@@ -59,7 +59,7 @@ TEST(symbol_locations_test, uses_callback_relation_without_recursive_lookup) {
     auto snapshot = std::make_shared<remote_catalog_snapshot>(
         remote_catalog_snapshot::catalogs_type{catalog},
         remote_catalog_snapshot::locations_type{{table.get(), "worker"}});
-    auto registry = std::make_shared<location_registry>();
+    auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
     symbol_locations query{snapshot, registry};
     auto locations = query.find(*table);
     ASSERT_EQ(1U, locations.size());
@@ -67,17 +67,23 @@ TEST(symbol_locations_test, uses_callback_relation_without_recursive_lookup) {
     EXPECT_FALSE(storage->callback_active);
 }
 
-TEST(symbol_locations_test, registry_ids_are_stable_and_unknown_ids_fail) {
-    location_registry registry{};
+TEST(symbol_locations_test, registry_ids_are_fixed_at_construction_and_unknown_ids_fail) {
+    location_registry registry{{"first", "second"}};
     EXPECT_EQ(0, registry.of(0).id);
-    auto first = registry.register_server("first");
-    auto second = registry.register_server("second");
-    EXPECT_NE(0, first);
-    EXPECT_NE(first, second);
-    EXPECT_EQ(first, registry.register_server("first"));
-    EXPECT_THROW(registry.of(999), std::out_of_range);
-    EXPECT_THROW(registry.register_server("local"), std::invalid_argument);
-    EXPECT_THROW(registry.register_server(""), std::invalid_argument);
+    EXPECT_EQ("local", registry.of(0).name);
+    auto first = registry.find("first");
+    auto second = registry.find("second");
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+    EXPECT_NE(0, *first);
+    EXPECT_NE(*first, *second);
+    EXPECT_EQ("first", registry.of(*first).name);
+    EXPECT_FALSE(registry.find("local"));
+    EXPECT_FALSE(registry.find("unknown"));
+    EXPECT_THROW((void) registry.of(999), std::out_of_range);
+    EXPECT_THROW((location_registry{{"local"}}), std::invalid_argument);
+    EXPECT_THROW((location_registry{{""}}), std::invalid_argument);
+    EXPECT_THROW((location_registry{{"first", "first"}}), std::invalid_argument);
 }
 TEST(symbol_locations_test, same_names_use_identity_and_snapshot_keeps_catalog_alive) {
     auto local = std::make_shared<yugawara::storage::configurable_provider>();
@@ -91,7 +97,7 @@ TEST(symbol_locations_test, same_names_use_identity_and_snapshot_keeps_catalog_a
     auto snapshot = std::make_shared<remote_catalog_snapshot>(
         remote_catalog_snapshot::catalogs_type{catalog},
         remote_catalog_snapshot::locations_type{{remote_table.get(), "worker"}});
-    auto registry = std::make_shared<location_registry>();
+    auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
     symbol_locations query{snapshot, registry, local};
     auto remote_id = *query.find(*remote_table).begin();
     EXPECT_NE(0, remote_id);
@@ -133,7 +139,19 @@ TEST(symbol_locations_test, missing_remote_placement_is_rejected) {
     schemas->add(yugawara::schema::declaration{std::nullopt, "public", storage});
     auto catalog = std::make_shared<yugawara::schema::catalog>("remote", std::nullopt, schemas);
     auto snapshot = std::make_shared<remote_catalog_snapshot>(remote_catalog_snapshot::catalogs_type{catalog});
-    auto registry = std::make_shared<location_registry>();
+    auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
+    EXPECT_THROW((symbol_locations{snapshot, registry}), std::invalid_argument);
+}
+TEST(symbol_locations_test, placement_on_unconfigured_server_is_rejected) {
+    auto storage = std::make_shared<yugawara::storage::configurable_provider>();
+    auto table = storage->add_table({"t", {{"id", takatori::type::int8{}}}});
+    auto schemas = std::make_shared<yugawara::schema::configurable_provider>();
+    schemas->add(yugawara::schema::declaration{std::nullopt, "public", storage});
+    auto catalog = std::make_shared<yugawara::schema::catalog>("remote", std::nullopt, schemas);
+    auto snapshot = std::make_shared<remote_catalog_snapshot>(
+        remote_catalog_snapshot::catalogs_type{catalog},
+        remote_catalog_snapshot::locations_type{{table.get(), "unknown"}});
+    auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
     EXPECT_THROW((symbol_locations{snapshot, registry}), std::invalid_argument);
 }
 } // namespace

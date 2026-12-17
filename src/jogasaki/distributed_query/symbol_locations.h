@@ -16,12 +16,14 @@
 #pragma once
 
 #include <cstdint>
-#include <limits>
+#include <functional>
+#include <map>
 #include <memory>
-#include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -43,44 +45,53 @@ struct location_info {
     location_id_type id{};
     std::string name{};
 };
-/** @brief Location IDs for one database runtime, never reused until restart. */
+/**
+ * @brief Location IDs of the local database and the configured remote servers.
+ * @details Built once from the configured remote server names when the database starts, and never changed
+ * afterwards, so it is read without locks. Only configured servers can be placements of remote catalogs.
+ * The local location has ID 0 and the servers have 1, 2, ... in the given order.
+ */
 class location_registry {
 public:
     using id_type = location_info::location_id_type;
-    location_registry() { locations_.emplace(0, location_info{0, "local"}); }
-    id_type register_server(std::string name) {
-        if (name.empty() || name == "local") {
-            throw std::invalid_argument("invalid remote location name");
+
+    /**
+     * @throws std::invalid_argument if a name is empty, "local", or duplicated
+     */
+    explicit location_registry(std::vector<std::string> const& server_names = {}) {
+        locations_.emplace_back(location_info{location_info::local_location_id, "local"});
+        for (auto const& name : server_names) {
+            if (name.empty() || name == "local") {
+                throw std::invalid_argument("invalid remote location name");
+            }
+            auto id = static_cast<id_type>(locations_.size());
+            if (!ids_.emplace(name, id).second) {
+                throw std::invalid_argument("duplicate remote location name");
+            }
+            locations_.emplace_back(location_info{id, name});
         }
-        std::scoped_lock lock{mutex_};
-        if (auto it = names_.find(name); it != names_.end()) {
-            return it->second;
-        }
-        if (next_ == std::numeric_limits<id_type>::max()) {
-            throw std::overflow_error("location IDs exhausted");
-        }
-        auto id = next_;
-        locations_.emplace(id, location_info{id, name});
-        try {
-            names_.emplace(std::move(name), id);
-        } catch (...) {
-            locations_.erase(id);
-            throw;
-        }
-        ++next_;
-        return id;
-    }
-    location_info of(id_type id) const {
-        std::scoped_lock lock{mutex_};
-        return locations_.at(id);
     }
 
+    /**
+     * @return the ID of the configured server, or empty if it is not configured
+     */
+    [[nodiscard]] std::optional<id_type> find(std::string_view name) const {
+        if (auto it = ids_.find(name); it != ids_.end()) {
+            return it->second;
+        }
+        return {};
+    }
+
+    /**
+     * @throws std::out_of_range if the ID is unknown
+     */
+    [[nodiscard]] location_info const& of(id_type id) const { return locations_.at(id); }
+
 private:
-    mutable std::mutex mutex_{};
-    id_type next_{1};
-    std::unordered_map<std::string, id_type> names_{};
-    std::unordered_map<id_type, location_info> locations_{};
+    std::vector<location_info> locations_{};
+    std::map<std::string, id_type, std::less<>> ids_{};
 };
+
 /**
  * @brief Engine implementation boundary for L3-03 symbol placement.
  * @details compiler_symbol_locations exposes this through the formal Yugawara API.
@@ -93,7 +104,7 @@ public:
     using id_type = location_info::location_id_type;
     using id_set_type = std::set<id_type>;
     symbol_locations(std::shared_ptr<remote_catalog_snapshot const> snapshot,
-                     std::shared_ptr<location_registry> const& registry,
+                     std::shared_ptr<location_registry const> const& registry,
                      std::shared_ptr<yugawara::storage::provider const> local = {},
                      std::shared_ptr<yugawara::function::provider const> functions = {},
                      std::shared_ptr<yugawara::aggregate::provider const> aggregates = {},
@@ -118,10 +129,13 @@ public:
                     if (!server) {
                         throw std::invalid_argument("remote table has no placement");
                     }
-                    auto id = registry->register_server(*server);
-                    tables_.emplace(table.get(), id);
-                    infos_.emplace(id, registry->of(id));
-                    available_.insert(id);
+                    auto id = registry->find(*server);
+                    if (!id) {
+                        throw std::invalid_argument("remote table is placed on an unconfigured server");
+                    }
+                    tables_.emplace(table.get(), *id);
+                    infos_.emplace(*id, registry->of(*id));
+                    available_.insert(*id);
                 });
             });
         }

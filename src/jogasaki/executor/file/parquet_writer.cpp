@@ -358,10 +358,10 @@ bool parquet_writer::impl::write_decimal(
     auto y = sv.rescale(-static_cast<std::int64_t>(colopt.scale_));
     if((decimal::context.status() & MPD_Inexact) != 0) {
         // value error
-        VLOG_LP(log_error) << "value error: decimal rescaling failed. src=" << v << " scale=" << colopt.scale_;
         error_message_ = string_builder{} << "decimal value cannot be represented in the dumped type ("
                                           << column_label(colidx) << " scale=" << colopt.scale_ << ")"
                                           << string_builder::to_string;
+        VLOG_LP(log_error) << error_message_ << " src=" << v;
         return false;
     }
     utils::decimal_buffer out{};
@@ -392,8 +392,6 @@ bool parquet_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::
     }
     auto value = value_in_time_unit(v, option_.time_unit());
     if(! value) {
-        VLOG_LP(log_error) << "value error: timestamp value cannot be represented in the time unit. src=" << v
-                           << " time_unit=" << option_.time_unit();
         // unspecified time unit means nanosecond
         auto unit = option_.time_unit();
         if(unit == time_unit_kind::unspecified) {
@@ -402,6 +400,7 @@ bool parquet_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::
         error_message_ = string_builder{} << "timestamp value cannot be represented in the time unit ("
                                           << column_label(colidx) << " time_unit=" << unit << ")"
                                           << string_builder::to_string;
+        VLOG_LP(log_error) << error_message_ << " src=" << v;
         return false;
     }
     return write_int8(colidx, *value, null);

@@ -527,11 +527,10 @@ bool arrow_writer::impl::write_decimal(
 ) {
     auto rescaled = rescale_decimal(v, colopt.precision_, colopt.scale_);
     if(! rescaled) {
-        VLOG_LP(log_error) << "value error: decimal value cannot be represented in the dumped type. src=" << v
-                           << " precision=" << colopt.precision_ << " scale=" << colopt.scale_;
         error_message_ = string_builder{} << "decimal value cannot be represented in the dumped type ("
                                           << column_label(colidx) << " precision=" << colopt.precision_
                                           << " scale=" << colopt.scale_ << ")" << string_builder::to_string;
+        VLOG_LP(log_error) << error_message_ << " src=" << v;
         return false;
     }
     auto& builder = static_cast<arrow::Decimal128Builder&>(*array_builders_[colidx]);  //NOLINT
@@ -560,8 +559,6 @@ bool arrow_writer::impl::write_time_of_day(std::size_t colidx, runtime_t<meta::f
 bool arrow_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::field_type_kind::time_point> v) {
     auto value = value_in_time_unit(v, option_.time_unit());
     if(! value) {
-        VLOG_LP(log_error) << "value error: timestamp value cannot be represented in the time unit. src=" << v
-                           << " time_unit=" << option_.time_unit();
         // unspecified time unit means nanosecond
         auto unit = option_.time_unit();
         if(unit == time_unit_kind::unspecified) {
@@ -570,6 +567,7 @@ bool arrow_writer::impl::write_time_point(std::size_t colidx, runtime_t<meta::fi
         error_message_ = string_builder{} << "timestamp value cannot be represented in the time unit ("
                                           << column_label(colidx) << " time_unit=" << unit << ")"
                                           << string_builder::to_string;
+        VLOG_LP(log_error) << error_message_ << " src=" << v;
         return false;
     }
     auto& builder = static_cast<arrow::TimestampBuilder&>(*array_builders_[colidx]);  //NOLINT

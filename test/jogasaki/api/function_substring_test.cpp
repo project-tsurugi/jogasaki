@@ -525,7 +525,8 @@ TEST_F(function_substring_test, invalid_utf8) {
     execute_statement("CREATE TABLE t (c0 VARCHAR(100))");
     std::unordered_map<std::string, api::field_type_kind> variables{
         {"p0", api::field_type_kind::character}};
-    for (auto const& input : {"\x80", "\xC0\x80", "\xE2\x28\xA1", "\xF4\x27\x80\x80"}) {
+    for (auto const& input : {"\x80", "\xC0\x80", "\xE2\x28\xA1", "\xF4\x27\x80\x80",
+             "\xE0\x80\x80", "\xED\xA0\x80", "\xF0\x80\x80\x80", "\xF4\x90\x80\x80"}) {
         auto ps = api::create_parameter_set();
         ps->set_character("p0", input);
         execute_statement("INSERT INTO t VALUES (:p0)", variables, *ps);

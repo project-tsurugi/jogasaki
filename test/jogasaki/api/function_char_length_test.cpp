@@ -208,6 +208,31 @@ TEST_F(function_char_length_test, invalid_utf8_truncated_sequence) {
     }
 }
 
+TEST_F(function_char_length_test, invalid_utf8_ill_formed_sequence) {
+    execute_statement("create table t (id int primary key, c0 varchar(100))");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"p0", api::field_type_kind::character}};
+    std::vector<std::string> values{
+        "\xE0\x80\x80",     // overlong 3-byte form
+        "\xED\xA0\x80",     // surrogate U+D800
+        "\xF0\x80\x80\x80", // overlong 4-byte form
+        "\xF4\x90\x80\x80", // above U+10FFFF
+    };
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        auto ps = api::create_parameter_set();
+        ps->set_character("p0", values[i]);
+        execute_statement(
+            "INSERT INTO t (id, c0) VALUES (" + std::to_string(i) + ", :p0)", variables, *ps);
+    }
+
+    std::vector<mock::basic_record> result{};
+    execute_query("SELECT char_length(c0) FROM t ORDER BY id", result);
+    ASSERT_EQ(values.size(), result.size());
+    for (auto const& record : result) {
+        EXPECT_EQ((create_nullable_record<kind::int8>(std::nullopt)), record);
+    }
+}
+
 TEST_F(function_char_length_test, null) {
     std::vector<mock::basic_record> result{};
     execute_statement("create table t (c0 varchar(5))");

@@ -15,8 +15,9 @@
  */
 #pragma once
 
-#include <string_view>
 #include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 namespace jogasaki::utils {
 
@@ -35,15 +36,35 @@ namespace jogasaki::utils {
     return (c & 0xC0U) == 0x80U;
 }
 
+/**
+ * @brief Decodes the UTF-8 character at the specified offset.
+ *
+ * The character must be well-formed as defined in RFC 3629: overlong forms, surrogates (U+D800-U+DFFF), and values
+ * above U+10FFFF are rejected, as are truncated sequences.
+ *
+ * @see https://datatracker.ietf.org/doc/html/rfc3629#section-4
+ *
+ * @param view The UTF-8 encoded string view.
+ * @param offset The position to inspect.
+ * @param[out] code_point The decoded code point; left unchanged if the character is not well-formed.
+ * @return The byte size of the character, or 0 if it is not well-formed or offset is out of range.
+ */
+[[nodiscard]] std::size_t decode_utf8_character(
+    std::string_view view,
+    std::size_t offset,
+    std::uint32_t& code_point
+) noexcept;
+
 enum class encoding_type { ASCII_1BYTE, UTF8_2BYTE, UTF8_3BYTE, UTF8_4BYTE, INVALID };
 /**
  * @brief Detects the UTF-8 encoding type of the character at the specified offset.
  *
  * @param view The UTF-8 encoded string view.
  * @param offset The position to inspect.
- * @return encoding_type Type of UTF-8 encoding
+ * @return encoding_type Type of UTF-8 encoding, or INVALID if the character is not well-formed as described in
+ * decode_utf8_character().
  */
-[[nodiscard]] encoding_type detect_next_encoding(std::string_view view, std::size_t offset);
+[[nodiscard]] encoding_type detect_next_encoding(std::string_view view, std::size_t offset) noexcept;
 /*
  * @param e encoding_type
  * @return byte size of the encoding type
@@ -62,7 +83,7 @@ enum class encoding_type { ASCII_1BYTE, UTF8_2BYTE, UTF8_3BYTE, UTF8_4BYTE, INVA
  * @brief Checks whether the given string view is a valid UTF-8 encoded sequence.
  *
  * The function iterates through the bytes of the input string and verifies
- * that each character conforms to the UTF-8 encoding rules.
+ * that each character is well-formed as described in decode_utf8_character().
  *
  * @param view A string view representing the byte sequence to validate.
  * @return true if the sequence is valid UTF-8; false otherwise.

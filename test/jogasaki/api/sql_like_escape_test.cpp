@@ -382,6 +382,18 @@ TEST_F(sql_like_escape_test, invalid_utf8_input) {
     execute_query(query, result);
     ASSERT_EQ(0, result.size()) << "Query failed: " << query;
 }
+TEST_F(sql_like_escape_test, invalid_utf8_ill_formed_input) {
+    execute_statement("create table t1 (c0 varchar)");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"p0", api::field_type_kind::character}};
+    auto ps = api::create_parameter_set();
+    ps->set_character("p0", "\xED\xA0\x80");
+    execute_statement("INSERT INTO t1 (c0) VALUES (:p0)", variables, *ps);
+    std::string query = std::string("SELECT c0 FROM t1 WHERE c0 LIKE '%'");
+    std::vector<mock::basic_record> result{};
+    execute_query(query, result);
+    ASSERT_EQ(0, result.size()) << "Query failed: " << query;
+}
 TEST_F(sql_like_escape_test, invalid_utf8_like) {
     execute_statement("create table t1 (c0 varchar,c1 varchar)");
     std::unordered_map<std::string, api::field_type_kind> variables{

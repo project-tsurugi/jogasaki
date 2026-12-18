@@ -212,6 +212,18 @@ TEST_F(function_position_test, invalidutf8_1byte_sub) {
     }
 }
 
+TEST_F(function_position_test, match_only_at_character_boundary) {
+    execute_statement("create table t (c0 varchar(100))");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"p0", api::field_type_kind::character}};
+    auto ps = api::create_parameter_set();
+    ps->set_character("p0", "\x81");  // continuation byte of U+3042 (E3 81 82)
+    execute_statement("INSERT INTO t (c0) VALUES (:p0)", variables, *ps);
+    std::vector<mock::basic_record> result{};
+    execute_query("SELECT position(c0 IN '\xE3\x81\x82') FROM t", result);
+    ASSERT_EQ(1, result.size());
+    EXPECT_EQ(create_nullable_record<kind::int8>(0), result[0]);
+}
 TEST_F(function_position_test, invalid_utf8_2byte) {
     execute_statement("create table t (c0 varchar(100))");
     std::unordered_map<std::string, api::field_type_kind> variables{

@@ -82,6 +82,7 @@
 #include <jogasaki/utils/sanitize_utf8.h>
 #include <jogasaki/utils/string_manipulation.h>
 
+#include "fill_error.h"
 #include "map_error_code.h"
 
 namespace jogasaki::api::impl {
@@ -205,11 +206,7 @@ void error(
         // empty error code results in SQL_SERVICE_EXCEPTION in the client with no error message
         LOG_LP(ERROR) << "unexpected error occurred and missing error info. " << ::boost::stacktrace::stacktrace{};
     }
-    e->set_code(map_error(err_info ? err_info->code() : error_code::none));
-    std::string detail{utils::sanitize_utf8(err_info ? err_info->message() : "")};
-    e->set_detail(detail);
-    std::string suptext{utils::sanitize_utf8(err_info ? err_info->supplemental_text() : "")};
-    e->set_supplemental_text(suptext);
+    fill_error(*e, err_info);
     reply(res, r, req_info);
 }
 
@@ -398,14 +395,7 @@ inline void success<sql::response::GetErrorInfo>(
     if (! info) {
         gei->mutable_error_not_found();
     } else {
-        auto* error = gei->mutable_success();
-        error->set_code(map_error(info->code()));
-        auto msg = info->message();
-        std::string detail{utils::sanitize_utf8(msg)};
-        error->set_detail(detail);
-        auto text = info->supplemental_text();
-        std::string suptext{utils::sanitize_utf8(text)};
-        error->set_supplemental_text(suptext);
+        fill_error(*gei->mutable_success(), info.get());
     }
     reply(res, r, req_info);
 }

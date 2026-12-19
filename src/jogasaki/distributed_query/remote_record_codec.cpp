@@ -22,6 +22,7 @@
 
 #include <jogasaki/configuration.h>
 #include <jogasaki/executor/global.h>
+#include <jogasaki/executor/io/write_field_value.h>
 #include <jogasaki/meta/field_type_traits.h>
 #include <jogasaki/serializer/value_input.h>
 #include <jogasaki/serializer/value_writer.h>
@@ -84,63 +85,8 @@ std::string encode_remote_record(accessor::record_ref record, meta::record_meta 
             out.write_null();
             continue;
         }
-        auto offset = meta.value_offset(i);
-        switch (meta.at(i).kind()) {
-            case k::boolean:
-                out.write_int(record.get_value<meta::field_type_traits<k::boolean>::runtime_type>(offset));
-                break;
-            case k::int4:
-                out.write_int(record.get_value<meta::field_type_traits<k::int4>::runtime_type>(offset));
-                break;
-            case k::int8:
-                out.write_int(record.get_value<meta::field_type_traits<k::int8>::runtime_type>(offset));
-                break;
-            case k::float4:
-                out.write_float4(record.get_value<meta::field_type_traits<k::float4>::runtime_type>(offset));
-                break;
-            case k::float8:
-                out.write_float8(record.get_value<meta::field_type_traits<k::float8>::runtime_type>(offset));
-                break;
-            case k::decimal:
-                out.write_decimal(record.get_value<meta::field_type_traits<k::decimal>::runtime_type>(offset));
-                break;
-            case k::character: {
-                auto value = record.get_value<meta::field_type_traits<k::character>::runtime_type>(offset);
-                out.write_character(static_cast<std::string_view>(value));
-                break;
-            }
-            case k::octet: {
-                auto value = record.get_value<meta::field_type_traits<k::octet>::runtime_type>(offset);
-                out.write_octet(static_cast<std::string_view>(value));
-                break;
-            }
-            case k::date:
-                out.write_date(record.get_value<meta::field_type_traits<k::date>::runtime_type>(offset));
-                break;
-            case k::time_of_day: {
-                auto value = record.get_value<meta::field_type_traits<k::time_of_day>::runtime_type>(offset);
-                if (meta.at(i).option_unsafe<k::time_of_day>()->with_offset_) {
-                    auto zone = global::config_pool()->zone_offset();
-                    value += std::chrono::minutes(zone);
-                    out.write_time_of_day_with_offset(value, zone);
-                } else {
-                    out.write_time_of_day(value);
-                }
-                break;
-            }
-            case k::time_point: {
-                auto value = record.get_value<meta::field_type_traits<k::time_point>::runtime_type>(offset);
-                if (meta.at(i).option_unsafe<k::time_point>()->with_offset_) {
-                    auto zone = global::config_pool()->zone_offset();
-                    value += std::chrono::minutes(zone);
-                    out.write_time_point_with_offset(value, zone);
-                } else {
-                    out.write_time_point(value);
-                }
-                break;
-            }
-            default:
-                throw std::invalid_argument("unsupported remote output type");
+        if (!executor::io::write_field_value(out, record, meta.at(i), meta.value_offset(i))) {
+            throw std::invalid_argument("unsupported remote output type");
         }
     }
     return buffer.release();

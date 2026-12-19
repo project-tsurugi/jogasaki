@@ -32,6 +32,7 @@
 #include <jogasaki/executor/global.h>
 #include <jogasaki/executor/io/record_channel_adapter.h>
 #include <jogasaki/executor/io/record_channel_stats.h>
+#include <jogasaki/executor/io/write_field_value.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/meta/field_type_kind.h>
@@ -66,45 +67,6 @@ io::write_result data_channel_writer::write(accessor::record_ref rec) {
             auto os = meta_->value_offset(i);
             auto& type = meta_->at(i);
             switch (type.kind()) {
-                case k::boolean: check_writer_rc(value_writer_->write_int(rec.get_value<runtime_t<k::boolean>>(os))); break;
-                case k::int4: check_writer_rc(value_writer_->write_int(rec.get_value<runtime_t<k::int4>>(os))); break;
-                case k::int8: check_writer_rc(value_writer_->write_int(rec.get_value<runtime_t<k::int8>>(os))); break;
-                case k::float4: check_writer_rc(value_writer_->write_float4(rec.get_value<runtime_t<k::float4>>(os))); break;
-                case k::float8: check_writer_rc(value_writer_->write_float8(rec.get_value<runtime_t<k::float8>>(os))); break;
-                case k::character: {
-                    auto text = rec.get_value<runtime_t<k::character>>(os);
-                    check_writer_rc(value_writer_->write_character(static_cast<std::string_view>(text)));
-                    break;
-                }
-                case k::octet: {
-                    auto binary = rec.get_value<runtime_t<k::octet>>(os);
-                    check_writer_rc(value_writer_->write_octet(static_cast<std::string_view>(binary)));
-                    break;
-                }
-                case k::decimal: check_writer_rc(value_writer_->write_decimal(rec.get_value<runtime_t<k::decimal>>(os))); break;
-                case k::date: check_writer_rc(value_writer_->write_date(rec.get_value<runtime_t<k::date>>(os))); break;
-                case k::time_of_day: {
-                    if(type.option_unsafe<k::time_of_day>()->with_offset_) {
-                        auto tm = rec.get_value<runtime_t<k::time_of_day>>(os);
-                        auto offset_min = global::config_pool()->zone_offset();
-                        tm += std::chrono::minutes(offset_min);
-                        check_writer_rc(value_writer_->write_time_of_day_with_offset(tm, offset_min));
-                        break;
-                    }
-                    check_writer_rc(value_writer_->write_time_of_day(rec.get_value<runtime_t<k::time_of_day>>(os)));
-                    break;
-                }
-                case k::time_point: {
-                    if(type.option_unsafe<k::time_point>()->with_offset_) {
-                        auto tp = rec.get_value<runtime_t<k::time_point>>(os);
-                        auto offset_min = global::config_pool()->zone_offset();
-                        tp += std::chrono::minutes(offset_min);
-                        check_writer_rc(value_writer_->write_time_point_with_offset(tp, offset_min));
-                        break;
-                    }
-                    check_writer_rc(value_writer_->write_time_point(rec.get_value<runtime_t<k::time_point>>(os)));
-                    break;
-                }
                 case k::blob: {
                     auto lob = rec.get_value<runtime_t<k::blob>>(os);
                     auto reference_tag = utils::assign_reference_tag(
@@ -137,8 +99,14 @@ io::write_result data_channel_writer::write(accessor::record_ref rec) {
                     ));
                     break;
                 }
-                default:
-                    fail_with_exception();
+                default: {
+                    auto rc = write_field_value(*value_writer_, rec, type, os);
+                    if (! rc) {
+                        fail_with_exception();
+                    }
+                    check_writer_rc(*rc);
+                    break;
+                }
             }
         }
     }

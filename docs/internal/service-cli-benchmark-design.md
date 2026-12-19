@@ -289,10 +289,11 @@ simple-benchmark (`project-tsurugi/simple-benchmark`、以下sbench) のCBで問
 
 #### オプション
 
-- sbenchと同じ名前のオプションを受け付ける: `--transaction`(`-t`)、`--entity`(`-e`)、`--duration`(`-d`)、`--interval`(`-i`)、`--output`(`-o`)、`--header`(`-h`)、`--read_area`、`--operations`、`--operations_per_tx`、`--id_origin`、`--table_id`、`--insert_mode`、`--threads`、`--tables`、`--scan_range`、`--max_value`、`--select_columns`、`--condition_column`、`--index`、`--without-pk`、`--entity_option`
+- sbenchと同じ名前のオプションを受け付ける: `--transaction`(`-t`)、`--entity`(`-e`)、`--duration`(`-d`)、`--interval`(`-i`)、`--output`(`-o`)、`--header`(`-h`)、`--read_area`、`--operations`、`--operations_per_tx`、`--id_origin`、`--table_id`、`--insert_mode`、`--threads`、`--tables`、`--scan_range`、`--max_value`、`--select_columns`、`--condition_column`、`--index`、`--without-pk`、`--entity_option`、`--id_allocation`、`--max_seconds_without_commit`
   - gflagsで受けるため、短縮形とハイフンを含む名前は解析前に変換する。値を別引数で与える真偽値オプション (`--without-pk true`) も受け付ける
   - 列挙値 (`OCC`/`LTX`/`RO`、`UPSERT` など) は大文字小文字を区別しない
   - `--entity_option` はsbenchでは空白区切りの複数の値を取るため、続く `key=value` の引数と、繰り返し指定した値をカンマでつないで1つの値にする
+- `--id_allocation` と `--max_seconds_without_commit` はsbenchでは `insert-st` だけのオプションで、他のコマンドに指定するとエラーになる。nsbenchはオプションが全コマンドで共通なので、他のコマンドでは無視し、コマンドに `insert-st` がない場合だけエラーにする
 - `--connection`、`--session_timeout`、`--session_shutdown`、`--auto_inc` はスクリプトの互換のため受け付けるが無視する
 - コマンドによって既定値が異なるオプション (`--operations_per_tx` はinsert/updateが1、select/deleteが0。`--scan_range` はselectが1、deleteが0) は、未指定を表す値を既定値にしてコマンドごとに解決する
 - エンジンの設定 (`--thread_count` など) は共通部品のフラグを使い、既定値はjogasaki::configurationのまま変えない (CBのサーバーの既定設定に近づけるため)
@@ -323,6 +324,7 @@ simple-benchmark (`project-tsurugi/simple-benchmark`、以下sbench) のCBで問
 - full scanのselectは、sbenchではiceaxeの `executeAndFindRecord` で先頭の1件だけを読むが、nsbenchでは結果をすべて読み捨てる
 - sbenchで実行時例外になる設定 (例: `select-st` で `--operations_per_tx` を省略した場合の集計時のゼロ除算) は、補正後の値を使って動くようにした
 - スレッドは一斉に開始する (sbenchはスレッドプールに順に投入する)
+- `--max_seconds_without_commit` で打ち切るとき、sbenchは終了コード1で終了するが、nsbenchはabortする。応答しなくなったエンジンが同じプロセスにあるので、コアダンプからエンジンのスレッドがどこで止まっているかを調べられるため
 
 ### バリエーションごとにプログラムを分ける
 

@@ -18,11 +18,14 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
@@ -69,6 +72,8 @@ DEFINE_string(condition_column, "", "column used in the select condition. Defaul
 DEFINE_string(index, "", "prepare: columns to create secondary index (csv format: k,c,pad)");  //NOLINT
 DEFINE_bool(without_pk, false, "prepare: create tables without primary key (--without-pk)");  //NOLINT
 DEFINE_int64(id_coefficient, 10000000, "id range assigned to each thread of -st commands (idCoefficient system property of sbench)");  //NOLINT
+DEFINE_string(id_allocation, "separated", "insert-st: how the threads get their row numbers. separated: each thread has a range of its own. shared: every thread takes the next --operations_per_tx numbers from one counter that starts at --id_origin");  //NOLINT
+DEFINE_int64(max_seconds_without_commit, 0, "insert-st: abort the process when none of the threads has committed a transaction for this many seconds. 0 to disable");  //NOLINT
 
 // options specific to nsbench
 DEFINE_bool(client_spin, true, "client threads wait for the responses with busy loop. Specify false to block on condition variable while waiting.");  //NOLINT
@@ -153,14 +158,83 @@ struct scenario_arg {
     std::int64_t max_value_{};
     std::int64_t scan_range_{};
     std::string output_path_{};
+    bool shared_id_{};  // take the row numbers from the counter shared by the threads (--id_allocation shared)
 };
 
 struct scenario_result {
+    // the transactions committed so far, read by the thread that watches for a stalled run.
+    // Aligned so that the threads do not write to the same cache line.
+    alignas(64) std::atomic<std::int64_t> committed_{};
     std::vector<std::int64_t> tx_{};
     std::vector<std::int64_t> bc_{};
     std::int64_t elapsed_ms_{};
     std::int64_t operations_per_tx_{};
     bool success_{true};
+};
+
+/**
+ * @brief aborts the process when none of the threads has committed a transaction for the given seconds
+ * @details the commits of all the threads are counted together. It is not a time limit on each commit.
+ */
+class stall_watch {
+public:
+    stall_watch() = default;
+    stall_watch(stall_watch const&) = delete;
+    stall_watch(stall_watch&&) = delete;
+    stall_watch& operator=(stall_watch const&) = delete;
+    stall_watch& operator=(stall_watch&&) = delete;
+
+    ~stall_watch() {
+        if (! thread_.joinable()) {
+            return;
+        }
+        {
+            std::lock_guard lk{mutex_};
+            stopped_ = true;
+        }
+        cv_.notify_all();
+        thread_.join();
+    }
+
+    void start(std::vector<scenario_result> const& results, std::int64_t timeout_seconds) {
+        thread_ = std::thread([this, &results, timeout_seconds]() {
+            run(results, timeout_seconds);
+        });
+    }
+
+private:
+    std::mutex mutex_{};
+    std::condition_variable cv_{};
+    bool stopped_{};
+    std::thread thread_{};
+
+    void run(std::vector<scenario_result> const& results, std::int64_t timeout_seconds) {
+        std::int64_t last_count = -1;
+        auto last_change = clock::now();
+        std::unique_lock lk{mutex_};
+        while(! cv_.wait_for(lk, std::chrono::seconds{1}, [&]() { return stopped_; })) {
+            std::int64_t count = 0;
+            for(auto&& r : results) {
+                count += r.committed_.load(std::memory_order_relaxed);
+            }
+            auto now = clock::now();
+            if (count != last_count) {
+                last_count = count;
+                last_change = now;
+                continue;
+            }
+            auto stalled = std::chrono::duration_cast<std::chrono::seconds>(now - last_change).count();
+            if (stalled >= timeout_seconds) {
+                // An engine that no longer answers leaves the client threads waiting for the responses, and they
+                // cannot be interrupted. sbench exits with 1, but nsbench aborts so that a core dump shows where
+                // the threads of the engine are waiting.
+                LOG(ERROR) << "none of the " << results.size() << " threads has committed a transaction for " << stalled
+                    << " seconds after " << count << " transactions (--max_seconds_without_commit "
+                    << timeout_seconds << "). The engine may have stopped. Aborting";
+                std::abort();
+            }
+        }
+    }
 };
 
 class nsbench {
@@ -202,10 +276,24 @@ public:
             return false;
         }
         upsert_ = insert_mode == "UPSERT";
+        auto id_allocation = to_upper(FLAGS_id_allocation);
+        if (id_allocation == "SHARED") {
+            shared_id_allocation_ = true;
+        } else if (id_allocation != "SEPARATED") {
+            LOG(ERROR) << "unsupported id allocation: " << FLAGS_id_allocation << " (separated or shared is available)";
+            return false;
+        }
         return true;
     }
 
     int run(std::shared_ptr<jogasaki::configuration> cfg, std::vector<command_spec> const& specs) {
+        // Options of insert-st are shared by all the commands of the run and ignored by the others, as the options
+        // of the other commands are. Reject them only when no command uses them, as they would be ignored silently.
+        if ((shared_id_allocation_ || FLAGS_max_seconds_without_commit > 0) &&
+            std::none_of(specs.begin(), specs.end(), [](auto const& s) { return s.name_ == "insert-st"; })) {
+            LOG(ERROR) << "--id_allocation shared and --max_seconds_without_commit are supported by insert-st only";
+            return -1;
+        }
         if (! env_.start(std::move(cfg))) {
             return -1;
         }
@@ -227,6 +315,8 @@ private:
     std::string tx_name_{};
     bool inclusive_read_area_{};
     bool upsert_{};
+    bool shared_id_allocation_{};
+    std::atomic<std::int64_t> shared_id_{};
     std::atomic_size_t next_session_id_{1};
     std::atomic_bool stop_{};
     reporter reporter_{FLAGS_header};
@@ -340,7 +430,12 @@ private:
                     break;
                 case variant::single_table:
                     a.table_id_ = 1;
-                    a.id_origin_ = i * FLAGS_id_coefficient;
+                    if (shared_id_allocation_ && spec.name_ == "insert-st") {
+                        a.shared_id_ = true;
+                        a.id_origin_ = FLAGS_id_origin;
+                    } else {
+                        a.id_origin_ = i * FLAGS_id_coefficient;
+                    }
                     break;
                 case variant::multiple_table:
                     a.table_id_ = i;
@@ -367,7 +462,14 @@ private:
         }
         std::vector<scenario_result> results(args.size());
         stop_ = false;
+        shared_id_ = FLAGS_id_origin;
         {
+            // destroyed after every thread has finished. When a thread fails, the others may be waiting for an
+            // engine that no longer answers, and the watch is what ends the run then.
+            stall_watch watch{};
+            if (spec.name_ == "insert-st" && FLAGS_max_seconds_without_commit > 0) {
+                watch.start(results, FLAGS_max_seconds_without_commit);
+            }
             std::vector<std::thread> threads{};
             threads.reserve(args.size());
             for(std::size_t i = 0; i < args.size(); ++i) {
@@ -534,6 +636,7 @@ private:
             return false;
         }
         out.tx_.emplace_back(std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now() - begin).count());
+        out.committed_.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
 
@@ -668,7 +771,9 @@ private:
             switch(arg.base_) {
                 case base_command::insert:
                 case base_command::update: {
-                    auto origin = arg.id_origin_ + i;
+                    // with the shared counter, the rows of a transaction are the next numbers of all the threads
+                    // together, so the threads write next to each other instead of each in a range of its own
+                    auto origin = arg.shared_id_ ? shared_id_.fetch_add(per_tx) : arg.id_origin_ + i;
                     for(std::int64_t id = origin; id < origin + per_tx; ++id) {
                         params.emplace_back(entity_.row(id, origin, origin + per_tx, rnd));
                     }

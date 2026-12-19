@@ -25,6 +25,9 @@ nsbench prepare insert-mt update-mt --tables 4 --operations 100000
 
 # sysbenchエンティティで、LTXを使って10秒間update
 nsbench prepare insert update -e sysbench -t LTX --operations 100000 -d 10
+
+# 時系列エンティティで、64スレッドが到着順の行を10行ずつ分担して60秒間insert
+nsbench prepare insert-st -e ts --index ts --id_allocation shared --threads 64 -d 60 --operations_per_tx 10
 ```
 
 ### 複数コマンドとDBの場所
@@ -54,7 +57,7 @@ nsbench select --location /tmp/nsbench-db --operations 10000 --scan_range 10
 サフィックスの意味:
 
 - なし: 1スレッドで `--table_id` のテーブルを使う。主キーは `--id_origin` から始まる
-- `-st`: `--threads` 個のスレッドが `table_id=1` のテーブルを使う。スレッドiの主キーは `i * --id_coefficient` から始まる
+- `-st`: `--threads` 個のスレッドが `table_id=1` のテーブルを使う。スレッドiの主キーは `i * --id_coefficient` から始まる (`insert-st` の `--id_allocation shared` を除く)
 - `-mt`: `--tables` 個のスレッドがそれぞれテーブルiを使う。主キーは1から始まる
 
 スレッドは一斉に開始する。各スレッドは別のセッション (session_id) を使う。
@@ -88,6 +91,7 @@ sbenchの `kvs-*`、`connect*`、`upsert-samekey*`、`stub-*` は対象外。
 - `--condition_column` は指定できない (主キーだけを条件にする)
 - `prepare --index ts` で `ts` 列に2次索引を作る
 - 基準時刻が固定なので、同じテーブルに再実行すると主キーが重複する
+- 行番号の取り方が違うと別の行になる。`--id_allocation shared` でinsertした行を `update-st` などで扱うには、`--id_coefficient` と `--max_value` で範囲を合わせる
 
 LTXでは対象テーブルをwrite preserveに指定する。`--read_area inclusive` を指定すると対象テーブルをread area (inclusive) にも指定する。
 
@@ -141,6 +145,8 @@ sbenchと同じ名前のオプションを受け付ける。短縮形 (`-t`、`-
 | `--id_coefficient` | `10000000` | `-st` で各スレッドに割り当てる主キーの範囲 (sbenchのシステムプロパティ `idCoefficient` 相当) |
 | `--insert_mode` | `INSERT` | `INSERT` または `UPSERT` |
 | `--threads` | `1` | `-st` のスレッド数 |
+| `--id_allocation` | `separated` | `insert-st`: スレッドがinsertする行の番号の取り方。`separated` はスレッドごとに別の範囲 (`--id_coefficient`)、`shared` は全スレッドが1つのカウンタ (`--id_origin` から) から1トランザクション分 (`--operations_per_tx` 個) の連番を取る。`shared` では同じテーブルの隣り合うキーを複数のセッションが並行してinsertする |
+| `--max_seconds_without_commit` | `0` | `insert-st`: 全スレッドのコミット件数の合計がこの秒数増えなければ、エラーをログに出してプロセスをabortする。0なら監視しない |
 | `--tables` | `1` | `prepare` と `-mt` のテーブル数 |
 | `--max_value` | `0` | select: 条件に指定する値の最大値。0なら `--operations` |
 | `--select_columns` | `*` | selectする列 (`*` またはカンマ区切り)。sbenchと同じくカンマを空白に置き換える |
@@ -170,7 +176,9 @@ commit応答の種類は `--commit_response` (共通オプション) で変え�
 - sbenchで実行時例外になる設定 (例: `select-st` で `--operations_per_tx` を省略した場合の集計時のゼロ除算) は、補正後の値を使って動くようにした
 - スレッドは一斉に開始する (sbenchはスレッドプールに順に投入する)
 - sbenchのnoptxは `sbtest<N>` 固定だが、nsbenchではエンティティのテーブルを使う (LTXのwrite preserveの対象)
+- `--max_seconds_without_commit` で打ち切るとき、sbenchは終了コード1で終了するが、nsbenchはabortする。エンジンが同じプロセスにあるので、コアダンプからエンジンのスレッドがどこで止まっているかを調べられる
+- `--id_allocation` と `--max_seconds_without_commit` は、sbenchでは `insert-st` 以外のコマンドに指定するとエラーになる。nsbenchではオプションが全コマンドで共通なので、他のコマンドでは無視し、コマンドに `insert-st` がない場合だけエラーにする
 
 ## テスト
 
-ctestに `nsbench-lkv`、`nsbench-sysbench`、`nsbench-st`、`nsbench-mt`、`nsbench-ts`、`nsbench-ltx` を登録している。各コマンドを少ない操作数で実行し、エラーなく終了することを確認する。
+ctestに `nsbench-lkv`、`nsbench-sysbench`、`nsbench-st`、`nsbench-mt`、`nsbench-ts`、`nsbench-ts-st`、`nsbench-ltx` を登録している。各コマンドを少ない操作数で実行し、エラーなく終了することを確認する。

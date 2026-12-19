@@ -51,6 +51,10 @@ add_test(
         COMMAND nsbench prepare insert update select delete -e ts --index ts --entity_option series=3 ts_step_ms=1000 ${NSBENCH_TEST_ARGS}
 )
 add_test(
+        NAME nsbench-ts-st
+        COMMAND nsbench prepare insert-st select -e ts --entity_option series=3 --id_allocation shared --max_seconds_without_commit 60 --threads=2 --scan_range=2 --operations_per_tx=2 ${NSBENCH_TEST_ARGS}
+)
+add_test(
         NAME nsbench-ltx
         COMMAND nsbench prepare insert update select -t LTX --read_area inclusive ${NSBENCH_TEST_ARGS}
 )

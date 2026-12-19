@@ -52,7 +52,8 @@ DEFINE_bool(header, false, "write the csv header to the output file (-h)");  //N
 DEFINE_int64(duration, 0, "duration in seconds (-d). Benchmark finishes after the duration even if operations remain. 0 to run until operations are done.");  //NOLINT
 DEFINE_int64(interval, 0, "interval in milliseconds between transactions (-i). Effective for insert only (same as sbench).");  //NOLINT
 DEFINE_string(transaction, "OCC", "transaction type (-t): OCC/short, LTX/long, or RO/read/readonly");  //NOLINT
-DEFINE_string(entity, "lkv", "entity kind (-e): lkv or sysbench");  //NOLINT
+DEFINE_string(entity, "lkv", "entity kind (-e): lkv, sysbench or ts");  //NOLINT
+DEFINE_string(entity_option, "", "entity options in key=value form, separated by commas. As sbench, values can also be given as separate arguments (--entity_option series=100 ts_step_ms=1000) or by repeating the option. ts entity: series (default 1000) and ts_step_ms (default 250)");  //NOLINT
 DEFINE_string(read_area, "none", "read area for LTX: none or inclusive");  //NOLINT
 DEFINE_int32(table_id, 1, "id of the table for single thread commands");  //NOLINT
 DEFINE_int64(operations, 0, "number of operations. 0 means 100 if --duration=0, otherwise 1000000000");  //NOLINT
@@ -168,12 +169,7 @@ public:
         if (! jogasaki::common_cli::fill_configuration(cfg)) {
             return false;
         }
-        if (FLAGS_entity == "lkv") {
-            entity_ = entity{entity::kind::lkv};
-        } else if (FLAGS_entity == "sysbench") {
-            entity_ = entity{entity::kind::sysbench};
-        } else {
-            LOG(ERROR) << "unsupported entity: " << FLAGS_entity << " (lkv or sysbench is available)";
+        if (! init_entity()) {
             return false;
         }
         // keep the spelling of the value as sbench prints the transaction enum
@@ -234,6 +230,57 @@ private:
     std::atomic_size_t next_session_id_{1};
     std::atomic_bool stop_{};
     reporter reporter_{FLAGS_header};
+
+    bool init_entity() {
+        std::map<std::string, std::string, std::less<>> options{};
+        std::string_view rest{FLAGS_entity_option};
+        while(! rest.empty()) {
+            auto pos = rest.find(',');
+            auto option = rest.substr(0, pos);
+            if (! option.empty()) {
+                auto eq = option.find('=');
+                auto value = eq == std::string_view::npos ? std::string_view{} : option.substr(eq + 1);
+                options[std::string{option.substr(0, eq)}] = std::string{value};
+            }
+            rest = pos == std::string_view::npos ? std::string_view{} : rest.substr(pos + 1);
+        }
+        if (FLAGS_entity == "lkv") {
+            entity_ = entity{entity::kind::lkv};
+            return true;
+        }
+        if (FLAGS_entity == "sysbench") {
+            entity_ = entity{entity::kind::sysbench};
+            return true;
+        }
+        if (FLAGS_entity != "ts") {
+            LOG(ERROR) << "unsupported entity: " << FLAGS_entity << " (lkv, sysbench or ts is available)";
+            return false;
+        }
+        ts_option ts{};
+        for(auto&& [key, value] : options) {
+            std::int64_t* target = key == "series" ? &ts.series_ : (key == "ts_step_ms" ? &ts.ts_step_ms_ : nullptr);
+            if (target == nullptr) {
+                LOG(ERROR) << "unknown entity option of the ts entity: " << key << " (series or ts_step_ms is available)";
+                return false;
+            }
+            std::size_t parsed{};
+            try {
+                *target = std::stoll(value, &parsed);
+            } catch (std::exception const&) {
+                parsed = 0;
+            }
+            if (parsed == 0 || parsed != value.size() || *target <= 0) {
+                LOG(ERROR) << "entity option " << key << " must be 1 or more: " << value;
+                return false;
+            }
+        }
+        if (! FLAGS_condition_column.empty()) {
+            LOG(ERROR) << "the ts entity is read by its primary key only: --condition_column " << FLAGS_condition_column;
+            return false;
+        }
+        entity_ = entity{entity::kind::ts, ts};
+        return true;
+    }
 
     static void report_error(std::string_view operation, call_result const& res) {
         auto& diag = res.diag();
@@ -636,7 +683,7 @@ private:
                         } else {
                             // same as sbench, the range is shifted by i * scan_range
                             auto from = arg.id_origin_ + (i * arg.scan_range_) + (j * arg.scan_range_);
-                            params.emplace_back(entity_.range(from, from + arg.scan_range_));
+                            params.emplace_back(entity_.range(from, arg.scan_range_));
                         }
                     }
                     break;
@@ -657,7 +704,7 @@ private:
                         p = entity_.point(random_between(arg.id_origin_, arg.id_origin_ + arg.max_value_, rnd));
                     } else if (arg.scan_range_ >= 2) {
                         auto from = random_between(arg.id_origin_, arg.id_origin_ + arg.max_value_ - arg.scan_range_, rnd);
-                        p = entity_.range(from, from + arg.scan_range_);
+                        p = entity_.range(from, arg.scan_range_);
                     }
                     if (! query(client, tx, stmt, p)) {
                         return false;
@@ -683,7 +730,9 @@ private:
 /**
  * @brief convert sbench style arguments to the gflags style
  * @details short options (-c, -o, -d, -i, -t, -e, -h) are converted to long ones, hyphens in option names are
- * replaced with underscores, and the values of boolean options given as separate arguments are merged
+ * replaced with underscores, and the values of boolean options given as separate arguments are merged.
+ * The values of --entity_option, which sbench takes as separate arguments or by repeating the option, are joined
+ * with commas into one value.
  */
 std::vector<std::string> convert_arguments(int argc, char* argv[]) {  //NOLINT
     static std::map<std::string, std::string, std::less<>> const short_options{
@@ -695,7 +744,18 @@ std::vector<std::string> convert_arguments(int argc, char* argv[]) {  //NOLINT
         {"-e", "--entity"},
         {"-h", "--header"},
     };
+    static constexpr std::string_view entity_option = "--entity_option";
     std::vector<std::string> ret{};
+    std::string entity_options{};
+    auto add_entity_option = [&](std::string_view option) {
+        if (option.empty()) {
+            return;
+        }
+        if (! entity_options.empty()) {
+            entity_options += ',';
+        }
+        entity_options += option;
+    };
     for(int i = 0; i < argc; ++i) {
         std::string a{argv[i]};  //NOLINT
         if (i == 0 || a.size() < 2 || a[0] != '-') {
@@ -716,8 +776,26 @@ std::vector<std::string> convert_arguments(int argc, char* argv[]) {  //NOLINT
                     ++i;
                 }
             }
+            if (a.compare(0, name_end, entity_option) == 0 && name_end == entity_option.size()) {
+                if (eq != std::string::npos) {
+                    add_entity_option(std::string_view{a}.substr(eq + 1));
+                }
+                // the arguments that follow in key=value form. Command names have no '='.
+                while(i + 1 < argc) {
+                    std::string_view next{argv[i + 1]};  //NOLINT
+                    if (next.empty() || next[0] == '-' || next.find('=') == std::string_view::npos) {
+                        break;
+                    }
+                    add_entity_option(next);
+                    ++i;
+                }
+                continue;
+            }
         }
         ret.emplace_back(std::move(a));
+    }
+    if (! entity_options.empty()) {
+        ret.emplace_back(std::string{entity_option} + "=" + entity_options);
     }
     return ret;
 }
@@ -735,7 +813,8 @@ extern "C" int main(int argc, char* argv[]) {
         "usage: nsbench <command>... [options]\n"
         "commands: prepare, insert, insert-st, insert-mt, update, update-st, update-mt, select, select-st, select-mt,\n"
         "          delete, delete-mt, noptx, noptx-st\n"
-        "Multiple commands are executed in order on the same database, e.g. `nsbench prepare insert update`.");
+        "Multiple commands are executed in order on the same database, e.g. `nsbench prepare insert update`.\n"
+        "Entities: lkv (default), sysbench and ts (time series, e.g. `-e ts --entity_option series=1000 ts_step_ms=250`).");
     // suppress engine info logs mixed into the results by default
     // epoch duration is same as the default of tsurugidb (tsurugi.ini) where sbench runs. Shirakami default is 40ms.
     jogasaki::common_cli::set_flag_defaults({

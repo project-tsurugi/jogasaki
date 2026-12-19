@@ -289,9 +289,10 @@ simple-benchmark (`project-tsurugi/simple-benchmark`、以下sbench) のCBで問
 
 #### オプション
 
-- sbenchと同じ名前のオプションを受け付ける: `--transaction`(`-t`)、`--entity`(`-e`)、`--duration`(`-d`)、`--interval`(`-i`)、`--output`(`-o`)、`--header`(`-h`)、`--read_area`、`--operations`、`--operations_per_tx`、`--id_origin`、`--table_id`、`--insert_mode`、`--threads`、`--tables`、`--scan_range`、`--max_value`、`--select_columns`、`--condition_column`、`--index`、`--without-pk`
+- sbenchと同じ名前のオプションを受け付ける: `--transaction`(`-t`)、`--entity`(`-e`)、`--duration`(`-d`)、`--interval`(`-i`)、`--output`(`-o`)、`--header`(`-h`)、`--read_area`、`--operations`、`--operations_per_tx`、`--id_origin`、`--table_id`、`--insert_mode`、`--threads`、`--tables`、`--scan_range`、`--max_value`、`--select_columns`、`--condition_column`、`--index`、`--without-pk`、`--entity_option`
   - gflagsで受けるため、短縮形とハイフンを含む名前は解析前に変換する。値を別引数で与える真偽値オプション (`--without-pk true`) も受け付ける
   - 列挙値 (`OCC`/`LTX`/`RO`、`UPSERT` など) は大文字小文字を区別しない
+  - `--entity_option` はsbenchでは空白区切りの複数の値を取るため、続く `key=value` の引数と、繰り返し指定した値をカンマでつないで1つの値にする
 - `--connection`、`--session_timeout`、`--session_shutdown`、`--auto_inc` はスクリプトの互換のため受け付けるが無視する
 - コマンドによって既定値が異なるオプション (`--operations_per_tx` はinsert/updateが1、select/deleteが0。`--scan_range` はselectが1、deleteが0) は、未指定を表す値を既定値にしてコマンドごとに解決する
 - エンジンの設定 (`--thread_count` など) は共通部品のフラグを使い、既定値はjogasaki::configurationのまま変えない (CBのサーバーの既定設定に近づけるため)
@@ -303,6 +304,7 @@ simple-benchmark (`project-tsurugi/simple-benchmark`、以下sbench) のCBで問
 #### テーブルと処理
 
 - エンティティ `lkv` (`lkv<N>(k bigint primary key, v bigint not null)`、既定) と `sysbench` (`sbtest<N>(id int primary key, k int not null, c char(120) not null, pad char(60) not null)`) を持つ。`lob` は対象外
+- エンティティ `ts` (`ts<N>(series_id varchar(64) not null, ts timestamp not null, v double, primary key(series_id, ts))`) は時系列データを表す。sbenchと同じく、コマンドが扱う行の番号から主キーと値を計算する (乱数は使わない)。エンティティは他と同じく「行の番号から主キーやパラメーターを作る」形で、`point(n)`/`range(n, scan_range)` が主キーの値や時刻の範囲に変換する
 - SQL、パラメーターの値の作り方 (主キーは連番、それ以外は乱数)、`--select_columns` のカンマを空白に置き換える挙動、scan-deleteの範囲のずらし方などはsbenchのコードに合わせる
 - `prepare` のDDLは `--transaction` に関わらずOCCで実行する
 - LTXのwrite preserve (と `--read_area inclusive` のread area) は対象テーブルとする。sbenchのnoptxは `sbtest<N>` 固定だが、nsbenchではエンティティのテーブルを使う

@@ -67,8 +67,27 @@ sbenchの `kvs-*`、`connect*`、`upsert-samekey*`、`stub-*` は対象外。
 |---|---|
 | `lkv` (既定) | `lkv<N>(k bigint primary key, v bigint not null)` |
 | `sysbench` | `sbtest<N>(id int primary key, k int not null, c char(120) not null, pad char(60) not null)` |
+| `ts` | `ts<N>(series_id varchar(64) not null, ts timestamp not null, v double, primary key(series_id, ts))` |
 
 `<N>` はテーブルID (1から)。`--without-pk` で主キーなしのテーブルを作る。`lob` エンティティは対象外。
+
+### 時系列エンティティ (ts)
+
+1行が「ある系列のある時刻の値」を表す時系列のテーブル。sbenchの `TsFactory` と同じ行を作る。
+
+コマンドが扱う行の番号 (他のエンティティでは主キーの値そのもの) を `n` とすると、主キーと値は次のように決まる。全系列が同じ刻みの時刻で値を1つずつ出し、その到着順に番号が付く、という想定である。
+
+- `series_id`: `n % series` 番目の系列の名前 (例: `site1.line9.sensor999.value`)
+- `ts`: `2026-01-01 00:00:00` に `(n / series) × ts_step_ms` ミリ秒を足した時刻。実行時の時刻は使わない
+- `v`: 系列の番号と時刻の刻みの番号から計算した値 (系列ごとに基準値の異なる正弦波)。updateでも同じ値を書く
+
+`series` と `ts_step_ms` は `--entity_option` で指定する。
+
+- point read/point deleteは行 `n` の主キーを条件にする
+- range scan/scan deleteは、行 `n` の系列の、行 `n` の時刻から `--scan_range` 刻み分の時刻を条件にする (`series_id = ? and ts >= ? and ts < ?`)
+- `--condition_column` は指定できない (主キーだけを条件にする)
+- `prepare --index ts` で `ts` 列に2次索引を作る
+- 基準時刻が固定なので、同じテーブルに再実行すると主キーが重複する
 
 LTXでは対象テーブルをwrite preserveに指定する。`--read_area inclusive` を指定すると対象テーブルをread area (inclusive) にも指定する。
 
@@ -107,7 +126,8 @@ sbenchと同じ名前のオプションを受け付ける。短縮形 (`-t`、`-
 | オプション | 既定値 | 説明 |
 |---|---|---|
 | `--transaction`, `-t` | `OCC` | `OCC`/`short`、`LTX`/`long`、`RO`/`read`/`readonly` |
-| `--entity`, `-e` | `lkv` | `lkv` または `sysbench` |
+| `--entity`, `-e` | `lkv` | `lkv`、`sysbench`、`ts` |
+| `--entity_option` | (空) | エンティティオプション (`key=value`)。sbenchと同じく空白区切りで続けるか、複数回指定する。カンマ区切りでもよい。`ts` は `series` (既定 `1000`、系列の数) と `ts_step_ms` (既定 `250`、同じ系列の連続する2行の `ts` の差) を受け付け、それ以外のキーはエラーになる。他のエンティティは無視する |
 | `--duration`, `-d` | `0` | 実行時間 (秒)。経過すると残りの操作があっても終了する。0なら操作が終わるまで |
 | `--interval`, `-i` | `0` | トランザクション間の待ち時間 (ms)。insertのみ有効 (sbenchと同じ) |
 | `--output`, `-o` | (空) | 結果を追記するCSVファイル |
@@ -153,4 +173,4 @@ commit応答の種類は `--commit_response` (共通オプション) で変え�
 
 ## テスト
 
-ctestに `nsbench-lkv`、`nsbench-sysbench`、`nsbench-st`、`nsbench-mt`、`nsbench-ltx` を登録している。各コマンドを少ない操作数で実行し、エラーなく終了することを確認する。
+ctestに `nsbench-lkv`、`nsbench-sysbench`、`nsbench-st`、`nsbench-mt`、`nsbench-ts`、`nsbench-ltx` を登録している。各コマンドを少ない操作数で実行し、エラーなく終了することを確認する。

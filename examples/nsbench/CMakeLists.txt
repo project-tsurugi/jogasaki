@@ -47,6 +47,10 @@ add_test(
         COMMAND nsbench prepare insert-mt update-mt select-mt delete-mt --tables=2 ${NSBENCH_TEST_ARGS}
 )
 add_test(
+        NAME nsbench-ts
+        COMMAND nsbench prepare insert update select delete -e ts --index ts --entity_option series=3 ts_step_ms=1000 ${NSBENCH_TEST_ARGS}
+)
+add_test(
         NAME nsbench-ltx
         COMMAND nsbench prepare insert update select -t LTX --read_area inclusive ${NSBENCH_TEST_ARGS}
 )

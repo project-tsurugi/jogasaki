@@ -66,6 +66,11 @@ io::write_result data_channel_writer::write(accessor::record_ref rec) {
             using k = jogasaki::meta::field_type_kind;
             auto os = meta_->value_offset(i);
             auto& type = meta_->at(i);
+            if (auto rc = write_field_value(*value_writer_, rec, type, os)) {
+                check_writer_rc(*rc);
+                continue;
+            }
+            // LOB references depend on the transaction of this channel
             switch (type.kind()) {
                 case k::blob: {
                     auto lob = rec.get_value<runtime_t<k::blob>>(os);
@@ -99,14 +104,8 @@ io::write_result data_channel_writer::write(accessor::record_ref rec) {
                     ));
                     break;
                 }
-                default: {
-                    auto rc = write_field_value(*value_writer_, rec, type, os);
-                    if (! rc) {
-                        fail_with_exception();
-                    }
-                    check_writer_rc(*rc);
-                    break;
-                }
+                default:
+                    fail_with_exception();
             }
         }
     }

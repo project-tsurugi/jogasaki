@@ -1337,7 +1337,8 @@ status database::recover_index_metadata(  //NOLINT(readability-function-cognitiv
 
         if(! global::storage_manager()->add_entry(
                id, idef.delete_reserved() ? std::nullopt : std::optional<std::string_view>{name}, storage_key,
-               is_primary, primary_entry, idef.delete_reserved() ? std::optional<std::string_view>{name} : std::nullopt
+               is_primary, primary_entry, idef.delete_reserved() ? std::optional<std::string_view>{name} : std::nullopt,
+               nullptr, is_primary && idef.has_partition()
            )) {
             LOG_LP(ERROR) << "Metadata recovery failed. conflicting name:" << name;
             return status::err_unknown;

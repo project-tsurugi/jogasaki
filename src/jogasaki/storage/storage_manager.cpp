@@ -41,14 +41,16 @@ std::size_t storage_manager::size() const noexcept {
 bool storage_manager::add_entry(
     storage_entry entry, std::optional<std::string_view> name, std::optional<std::string_view> storage_key,
     bool is_primary, std::optional<storage_entry> primary_entry, std::optional<std::string_view> original_name,
-    unique_lock* lock
+    unique_lock* lock, bool partitioned
 ) {
-    return add_entry_internal(entry, name, storage_key, is_primary, primary_entry, original_name, lock, std::nullopt);
+    return add_entry_internal(
+        entry, name, storage_key, is_primary, primary_entry, original_name, lock, std::nullopt, partitioned
+    );
 }
 
 bool storage_manager::replace_entry(
     storage_entry entry, storage_entry replaced, std::string_view name, std::optional<std::string_view> storage_key,
-    bool is_primary, std::optional<storage_entry> primary_entry, unique_lock& lock
+    bool is_primary, std::optional<storage_entry> primary_entry, unique_lock& lock, bool partitioned
 ) {
     if (! can_replace(name, replaced, lock)) {
         return false;
@@ -56,7 +58,7 @@ bool storage_manager::replace_entry(
     // secondary index entries are not locked by themselves, but protected by the lock on their primary entry
     return add_entry_internal(
         entry, name, storage_key, is_primary, primary_entry, std::nullopt, is_primary ? std::addressof(lock) : nullptr,
-        replaced
+        replaced, partitioned
     );
 }
 
@@ -82,7 +84,7 @@ bool storage_manager::can_replace(std::string_view name, storage_entry replaced,
 bool storage_manager::add_entry_internal(
     storage_entry entry, std::optional<std::string_view> name, std::optional<std::string_view> storage_key,
     bool is_primary, std::optional<storage_entry> primary_entry, std::optional<std::string_view> original_name,
-    unique_lock* lock, std::optional<storage_entry> replaced
+    unique_lock* lock, std::optional<storage_entry> replaced, bool partitioned
 ) {
     std::shared_ptr<impl::storage_control> control{};
     {
@@ -92,7 +94,9 @@ bool storage_manager::add_entry_internal(
         }
         std::optional<std::string> name_str = name ? std::optional<std::string>{std::string{*name}} : std::nullopt;
         std::optional<std::string> original_name_str = original_name ? std::optional<std::string>{std::string{*original_name}} : std::nullopt;
-        acc->second = std::make_shared<impl::storage_control>(std::move(name_str), is_primary, primary_entry, std::move(original_name_str));
+        acc->second = std::make_shared<impl::storage_control>(
+            std::move(name_str), is_primary, primary_entry, std::move(original_name_str), partitioned
+        );
         control = acc->second;
         control->storage_key(storage_key);
         if (! name) {
@@ -387,6 +391,27 @@ std::optional<std::string> storage_manager::get_storage_key(std::string_view nam
         entry = acc->second;
     }
     return get_storage_key(entry);
+}
+
+std::optional<std::string> storage_manager::get_storage_key_and_partitioned(
+    std::string_view name,
+    bool& partitioned
+) const {
+    storage_entry entry{};
+    {
+        // release the accessor before accessing storages_ for the same reason as get_storage_key()
+        decltype(storage_names_)::const_accessor acc{};
+        if (! storage_names_.find(acc, std::string{name})) {
+            return std::nullopt;
+        }
+        entry = acc->second;
+    }
+    decltype(storages_)::const_accessor acc{};
+    if (! storages_.find(acc, entry)) {
+        return std::nullopt;
+    }
+    partitioned = acc->second->partitioned();
+    return std::string{acc->second->derived_storage_key()};
 }
 
 std::optional<std::string> storage_manager::get_storage_key(storage_entry entry) const {

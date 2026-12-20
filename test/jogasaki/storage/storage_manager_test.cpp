@@ -109,6 +109,34 @@ TEST_F(storage_manager_test, get_storage_key) {
     ASSERT_TRUE(! mgr.get_storage_key("T4"));
 }
 
+TEST_F(storage_manager_test, partitioned) {
+    // verify the partitioned flag is kept by the entry and returned with the storage key
+    storage_manager mgr{};
+    ASSERT_TRUE(mgr.add_entry(1, "T1", "K1"));
+    ASSERT_TRUE(mgr.add_entry(2, "T2", "K2", true, std::nullopt, std::nullopt, nullptr, true));
+    EXPECT_FALSE(mgr.find_entry(1)->partitioned());
+    EXPECT_TRUE(mgr.find_entry(2)->partitioned());
+    bool partitioned = true;
+    EXPECT_EQ("K1", mgr.get_storage_key_and_partitioned("T1", partitioned));
+    EXPECT_FALSE(partitioned);
+    EXPECT_EQ("K2", mgr.get_storage_key_and_partitioned("T2", partitioned));
+    EXPECT_TRUE(partitioned);
+    EXPECT_FALSE(mgr.get_storage_key_and_partitioned("T3", partitioned));
+}
+
+TEST_F(storage_manager_test, replace_entry_partitioned) {
+    // verify the new entry replacing the existing one has the given flag
+    storage_manager mgr{};
+    storage_list stg1{1};
+    ASSERT_TRUE(mgr.add_entry(1, "T1", "K1", true, std::nullopt, std::nullopt, nullptr, true));
+    auto ul = mgr.create_unique_lock();
+    ASSERT_TRUE(mgr.add_locked_storages(stg1, *ul));
+    ASSERT_TRUE(mgr.replace_entry(2, 1, "T1", "K2", true, std::nullopt, *ul, true));
+    bool partitioned = false;
+    EXPECT_EQ("K2", mgr.get_storage_key_and_partitioned("T1", partitioned));
+    EXPECT_TRUE(partitioned);
+}
+
 TEST_F(storage_manager_test, get_storage_name) {
     // verify get_storage_name
     storage_manager mgr{};

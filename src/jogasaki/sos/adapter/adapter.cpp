@@ -31,9 +31,20 @@
 namespace jogasaki::sos::adapter {
 
 std::unique_ptr<storage> get_storage(std::string_view storage_key) {
+    if(auto stg = get_partitioned_storage(storage_key)) {
+        return stg;
+    }
+    return get_ordinary_storage(storage_key);
+}
+
+std::unique_ptr<storage> get_partitioned_storage(std::string_view storage_key) {
     if(auto e = global_registry().find(storage_key); e.has_value()) {
         return std::make_unique<partitioned_storage>(std::string{storage_key}, std::move(*e));
     }
+    return nullptr;
+}
+
+std::unique_ptr<storage> get_ordinary_storage(std::string_view storage_key) {
     auto stg = global::db()->get_storage(storage_key);
     if(! stg) {
         return nullptr;
@@ -51,10 +62,7 @@ std::unique_ptr<storage> create_storage(std::string_view storage_key, sharksfin:
 
 bool is_partitioned_table(::jogasaki::storage::storage_entry entry) {
     auto ctrl = global::storage_manager()->find_entry(entry);
-    if(! ctrl) {
-        return false;
-    }
-    return global_registry().find(ctrl->derived_storage_key()).has_value();
+    return ctrl && ctrl->partitioned();
 }
 
 std::unique_ptr<storage> create_partitioned_storage(

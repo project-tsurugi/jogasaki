@@ -17,12 +17,14 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 #include <gtest/gtest.h>
 
 #include <jogasaki/api/field_type_kind.h>
 #include <jogasaki/api/impl/prepared_statement.h>
 #include <jogasaki/api/statement_handle.h>
 #include <jogasaki/configuration.h>
+#include <jogasaki/mock/basic_record.h>
 #include <jogasaki/plan/mirror_container.h>
 #include <jogasaki/plan/prepared_statement.h>
 #include <jogasaki/status.h>
@@ -88,6 +90,17 @@ TEST_F(plan_uses_partitioned_table_test, mixed) {
     EXPECT_TRUE(uses_partitioned_table("SELECT * FROM t JOIN p ON t.c0 = p.c0"));
     EXPECT_TRUE(uses_partitioned_table("INSERT INTO t SELECT c0, c2 FROM p"));
     EXPECT_TRUE(uses_partitioned_table("INSERT INTO p SELECT c0, c1, c1 FROM t"));
+}
+
+TEST_F(plan_uses_partitioned_table_test, after_truncate) {
+    // TRUNCATE replaces the storage entry, which must be marked as partitioned too
+    execute_statement("INSERT INTO p VALUES (1, 1, 1)");
+    execute_statement("TRUNCATE TABLE p");
+    EXPECT_TRUE(uses_partitioned_table("SELECT * FROM p"));
+    execute_statement("INSERT INTO p VALUES (1, 1, 1)");
+    std::vector<mock::basic_record> result{};
+    execute_query("SELECT * FROM p", result);
+    EXPECT_EQ(1, result.size());
 }
 
 }  // namespace jogasaki::plan

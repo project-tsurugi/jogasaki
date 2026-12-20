@@ -32,11 +32,13 @@ namespace jogasaki::utils {
 
 std::unique_ptr<sos::adapter::storage> get_storage_by_index_name(std::string_view index_name) {
     auto& smgr = *global::storage_manager();
-    std::optional<std::string> storage_key = smgr.get_storage_key(index_name);
+    bool partitioned = false;
+    std::optional<std::string> storage_key = smgr.get_storage_key_and_partitioned(index_name, partitioned);
     if (! storage_key) {
         return nullptr;
     }
-    return sos::adapter::get_storage(*storage_key);
+    return partitioned ? sos::adapter::get_partitioned_storage(*storage_key)
+                       : sos::adapter::get_ordinary_storage(*storage_key);
 }
 
 std::unique_ptr<sos::adapter::storage> get_existing_storage_by_index_name(std::string_view index_name) {

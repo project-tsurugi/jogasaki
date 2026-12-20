@@ -79,12 +79,20 @@ public:
      * Must be set to std::nullopt for primary indices.
      * If the primary index is delete reserved, the primary_entry can be nullopt.
      * @param original_name the original name before deletion. Mandatory if `name` is std::nullopt.
+     * @param partitioned whether this is a partitioned table
      */
-    explicit storage_control(std::optional<std::string> name, bool is_primary = true, std::optional<storage_entry> primary_entry = std::nullopt, std::optional<std::string> original_name = std::nullopt) :
+    explicit storage_control(
+        std::optional<std::string> name,
+        bool is_primary = true,
+        std::optional<storage_entry> primary_entry = std::nullopt,
+        std::optional<std::string> original_name = std::nullopt,
+        bool partitioned = false
+    ) :
         name_(name),
         original_name_(original_name ? std::move(*original_name) : (name ? *name : std::string{})),
         is_primary_(is_primary),
-        primary_entry_(primary_entry)
+        primary_entry_(primary_entry),
+        partitioned_(partitioned)
     {
         assert_with_exception(name || original_name);
         assert_with_exception(! is_primary_ || ! primary_entry.has_value());
@@ -286,6 +294,13 @@ public:
     }
 
     /**
+     * @brief return whether this entry is a partitioned table
+     */
+    [[nodiscard]] bool partitioned() const noexcept {
+        return partitioned_;
+    }
+
+    /**
      * @brief return whether this entry is the current one for its name, i.e. the name refers to this entry
      * @details the flag is changed only while this entry (or its primary entry if this is a secondary index) is
      * exclusively locked, or before this entry becomes visible by name. So it's stable while the caller holds
@@ -317,6 +332,7 @@ private:
     std::atomic_size_t ref_transaction_count_{};
     std::atomic_bool delete_reserved_{false};
     std::atomic_bool current_{false};
+    bool partitioned_{false};
 };
 
 } // namespace impl
@@ -374,6 +390,7 @@ public:
      * @param lock optional unique lock to hold the new entry. If provided, the exclusive lock on the new entry is
      * acquired and added to `lock` before the entry becomes visible by name, so that no other operation can lock the
      * entry found by the name before `lock` is released.
+     * @param partitioned whether the storage is a partitioned table. The flag is set before the entry becomes visible.
      * @details the `current` flag of the new entry is set before the name becomes visible, so this function
      * requires no lock for the flag.
      * @return true if the entry was added successfully
@@ -386,7 +403,8 @@ public:
         bool is_primary = true,
         std::optional<storage_entry> primary_entry = std::nullopt,
         std::optional<std::string_view> original_name = std::nullopt,
-        unique_lock* lock = nullptr
+        unique_lock* lock = nullptr,
+        bool partitioned = false
     );
 
     /**
@@ -403,6 +421,7 @@ public:
      * @param is_primary whether this is a primary index (table) or secondary index
      * @param primary_entry the storage entry of the primary index owning this secondary index. std::nullopt for primary indices.
      * @param lock the unique lock of the transaction replacing the entry
+     * @param partitioned whether the storage is a partitioned table. The flag is set before the entry becomes visible.
      * @return true if the entry was added successfully
      * @return false if the entry already exists, or the preconditions for `replaced` are not satisfied
      */
@@ -413,7 +432,8 @@ public:
         std::optional<std::string_view> storage_key,
         bool is_primary,
         std::optional<storage_entry> primary_entry,
-        unique_lock& lock
+        unique_lock& lock,
+        bool partitioned = false
     );
 
     /**
@@ -530,6 +550,18 @@ public:
     [[nodiscard]] std::optional<std::string> get_storage_key(std::string_view name) const;
 
     /**
+     * @brief get the storage key for the given index name, and whether it is a partitioned table
+     * @param name the name of the index
+     * @param partitioned filled with whether the storage is a partitioned table if found
+     * @return the storage key if found
+     * @return nullopt if the entry is not found
+     */
+    [[nodiscard]] std::optional<std::string> get_storage_key_and_partitioned(
+        std::string_view name,
+        bool& partitioned
+    ) const;
+
+    /**
      * @brief get the storage key for the given storage entry
      * @param entry the storage entry
      * @return the storage key if found
@@ -575,7 +607,8 @@ private:
         std::optional<storage_entry> primary_entry,
         std::optional<std::string_view> original_name,
         unique_lock* lock,
-        std::optional<storage_entry> replaced
+        std::optional<storage_entry> replaced,
+        bool partitioned
     );
 
     // return whether the name refers to `replaced`, and `replaced` (or its primary) is locked by `lock`

@@ -178,8 +178,12 @@ bool create_primary_storage(
     // the new entry is locked by the transaction before it becomes visible by name so that DML can't use it
     // until the DDL transaction completes
     auto& lock = transaction_storage_lock(context);
+    // the flag must be set before the entry becomes visible, since the compiler reads it when it finds the entry
+    bool partitioned = ! primary_idx.partition_key_columns().empty();
     if(replacing) {
-        if(! smgr.replace_entry(entry_id, replacing.value(), primary_idx.simple_name(), opt, true, std::nullopt, lock)) {
+        if(! smgr.replace_entry(
+               entry_id, replacing.value(), primary_idx.simple_name(), opt, true, std::nullopt, lock, partitioned
+           )) {
             // should not happen normally since the replaced entry is locked by the transaction
             set_error_context(
                 context,
@@ -190,7 +194,10 @@ bool create_primary_storage(
             );
             return false;
         }
-    } else if(! smgr.add_entry(entry_id, primary_idx.simple_name(), opt, true, std::nullopt, std::nullopt, std::addressof(lock))) {
+    } else if(! smgr.add_entry(
+                  entry_id, primary_idx.simple_name(), opt, true, std::nullopt, std::nullopt, std::addressof(lock),
+                  partitioned
+              )) {
         set_error_context(
             context,
             error_code::target_already_exists_exception,
@@ -238,7 +245,7 @@ bool create_primary_storage(
 
     sharksfin::StorageOptions options{};
     options.payload(std::move(storage));
-    if(! primary_idx.partition_key_columns().empty()) {
+    if(partitioned) {
         // create partitioned table
         sos::adapter::partition_spec spec{};
         if(auto res = sos::adapter::make_partition_spec(primary_idx, spec); res != status::ok || ! opt.has_value()) {

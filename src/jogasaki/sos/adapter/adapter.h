@@ -46,6 +46,25 @@ namespace jogasaki::sos::adapter {
 std::unique_ptr<storage> get_storage(std::string_view storage_key);
 
 /**
+ * @brief get the storage handle of the partitioned table for the storage key
+ * @details use this instead of get_storage() if the caller knows the storage is a partitioned table
+ * @param storage_key the storage key of the partitioned table
+ * @return the storage handle
+ * @return nullptr if the partitioned table is not found
+ */
+std::unique_ptr<storage> get_partitioned_storage(std::string_view storage_key);
+
+/**
+ * @brief get the storage handle of the table or index other than partitioned tables for the storage key
+ * @details use this instead of get_storage() if the caller knows the storage is not a partitioned table, so that
+ * the registry of partitioned tables is not looked up
+ * @param storage_key the storage key of the table or index
+ * @return the storage handle
+ * @return nullptr if the storage is not found
+ */
+std::unique_ptr<storage> get_ordinary_storage(std::string_view storage_key);
+
+/**
  * @brief create the storage for a table or an index
  * @param storage_key the storage key of the table or index
  * @param options the storage options
@@ -56,8 +75,9 @@ std::unique_ptr<storage> create_storage(std::string_view storage_key, sharksfin:
 
 /**
  * @brief returns whether the storage entry is a partitioned table
- * @details this is called when compiling the statement, so that the executor does not look up the registry on
- * every statement execution.
+ * @details this is called when compiling the statement, so that the executor does not check it on every statement
+ * execution. This looks at the flag of the storage entry (storage::impl::storage_control::partitioned()), not the
+ * registry.
  * @param entry the storage entry of the table
  * @return true if the table is a partitioned table
  * @return false otherwise, or if the storage entry is not found

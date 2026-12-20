@@ -49,29 +49,12 @@ std::unique_ptr<storage> create_storage(std::string_view storage_key, sharksfin:
     return std::make_unique<kvs_storage>(std::move(stg));
 }
 
-status begin_statement(request_context& rctx, ::jogasaki::storage::storage_list_view storages) {
-    bool partitioned = false;
-    auto& smgr = *global::storage_manager();
-    for(auto&& e : storages) {
-        auto ctrl = smgr.find_entry(e);
-        if(! ctrl) {
-            continue;
-        }
-        if(global_registry().find(ctrl->derived_storage_key()).has_value()) {
-            partitioned = true;
-            break;
-        }
+bool is_partitioned_table(::jogasaki::storage::storage_entry entry) {
+    auto ctrl = global::storage_manager()->find_entry(entry);
+    if(! ctrl) {
+        return false;
     }
-    if(! partitioned) {
-        return status::ok;
-    }
-    auto tx = rctx.transaction();
-    if(! tx) {
-        return status::err_illegal_operation;
-    }
-    auto& txs = tx->sos_tx_scope();
-    rctx.sos_request_scope(txs.create_request_scope());
-    return status::ok;
+    return global_registry().find(ctrl->derived_storage_key()).has_value();
 }
 
 std::unique_ptr<storage> create_partitioned_storage(

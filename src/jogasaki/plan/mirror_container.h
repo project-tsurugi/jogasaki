@@ -141,6 +141,22 @@ public:
         emits_ordered_relation_ = arg;
     }
 
+    /**
+     * @brief returns whether the statement accesses partitioned tables
+     * @details such statement needs the SoS request scope while it runs (set by the executor when the statement starts)
+     */
+    [[nodiscard]] bool uses_partitioned_table() const noexcept {
+        return uses_partitioned_table_;
+    }
+
+    /**
+     * @brief sets whether the statement accesses partitioned tables
+     * @param arg the flag value
+     */
+    void uses_partitioned_table(bool arg) noexcept {
+        uses_partitioned_table_ = arg;
+    }
+
 private:
     std::unordered_map<step_index, variable_definition> variable_definitions_{};
     std::shared_ptr<executor::process::impl::variable_table_info> host_variable_info_{};
@@ -149,6 +165,7 @@ private:
     storage::storage_operation storage_operation_{};
     bool reads_written_tables_{};
     bool emits_ordered_relation_{};
+    bool uses_partitioned_table_{};
 };
 
 } // namespace jogasaki::plan

@@ -150,6 +150,7 @@
 #include <jogasaki/plan/prepared_statement.h>
 #include <jogasaki/plan/statement_work_level.h>
 #include <jogasaki/plan/storage_processor.h>
+#include <jogasaki/sos/adapter/adapter.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/utils/assert.h>
 #include <jogasaki/utils/copy_field_data.h>
@@ -210,6 +211,9 @@ static void add_table_to_storage_list(
         // new storage
         stgs.add(v.value());
         acts.emplace_back(actions);
+        if(sos::adapter::is_partitioned_table(v.value())) {
+            container->uses_partitioned_table(true);
+        }
         return;
     }
     // The table is found in the provider, but its storage entry is not found by name. This happens transiently

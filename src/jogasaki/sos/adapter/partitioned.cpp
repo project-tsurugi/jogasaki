@@ -198,7 +198,7 @@ namespace {
 driver::request_scope* scope_of(request_context& rctx) {
     auto* ret = rctx.sos_request_scope();
     if(ret == nullptr) {
-        // begin_statement was not called on this path - should not happen
+        // the executor did not set the request scope on this path - should not happen
         LOG_LP(ERROR) << "request scope is not available for the partitioned table";
     }
     return ret;

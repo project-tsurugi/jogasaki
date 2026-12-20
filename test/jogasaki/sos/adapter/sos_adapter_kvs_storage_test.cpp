@@ -208,8 +208,4 @@ TEST_F(sos_adapter_kvs_storage_test, delete_storage) {
     ASSERT_FALSE(get_storage("T1"));
 }
 
-TEST_F(sos_adapter_kvs_storage_test, begin_statement_does_nothing) {
-    EXPECT_EQ(status::ok, begin_statement(rctx_, {}));
-}
-
 }  // namespace jogasaki::sos::adapter

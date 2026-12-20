@@ -55,16 +55,14 @@ std::unique_ptr<storage> get_storage(std::string_view storage_key);
 std::unique_ptr<storage> create_storage(std::string_view storage_key, sharksfin::StorageOptions const& options);
 
 /**
- * @brief notify the beginning of the statement accessing the storages
- * @details this is called when the statement acquires the shared lock of the storages it accesses.
- * If the statement accesses partitioned tables, this sets the SoS request scope to the request context.
- * @param rctx the request context of the statement
- * @param storages the storages accessed by the statement
- * @return status::ok if successful
- * @return status::err_illegal_operation if the statement accesses partitioned tables without transaction
- * @return any other error
+ * @brief returns whether the storage entry is a partitioned table
+ * @details this is called when compiling the statement, so that the executor does not look up the registry on
+ * every statement execution.
+ * @param entry the storage entry of the table
+ * @return true if the table is a partitioned table
+ * @return false otherwise, or if the storage entry is not found
  */
-status begin_statement(request_context& rctx, ::jogasaki::storage::storage_list_view storages);
+[[nodiscard]] bool is_partitioned_table(::jogasaki::storage::storage_entry entry);
 
 struct partition_spec;
 

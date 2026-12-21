@@ -16,8 +16,16 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 namespace jogasaki::distributed_query {
+
+/**
+ * @brief the name of the local location (L3-03).
+ * @details It is reserved: neither a remote server nor a remote catalog takes it. Phase 1 also uses it as the
+ * name of the current catalog.
+ */
+inline constexpr std::string_view local_location_name{"local"};
 
 enum class root_certificate_source {
     none,

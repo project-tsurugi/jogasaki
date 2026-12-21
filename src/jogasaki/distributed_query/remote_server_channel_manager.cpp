@@ -50,7 +50,7 @@ constexpr int max_message_size = 64 * 1024 * 1024;
 error_code remote_server_channel_manager::start(std::vector<remote_server_configuration> const& configurations) {
     std::unordered_set<std::string> names{};
     for (auto const& configuration : configurations) {
-        if (configuration.name.empty() || configuration.name == "local" ||
+        if (configuration.name.empty() || configuration.name == local_location_name ||
             !names.emplace(configuration.name).second ||
             !valid_remote_server_uri(configuration.uri, configuration.secure) ||
             !valid_remote_server_credentials(configuration)) {

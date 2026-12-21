@@ -26,6 +26,7 @@
 #include <takatori/type/data.h>
 #include <yugawara/function/declaration.h>
 #include <yugawara/schema/catalog.h>
+#include <yugawara/storage/column_feature.h>
 #include <yugawara/storage/index.h>
 
 #include <jogasaki/error_code.h>
@@ -54,6 +55,7 @@ struct remote_catalog_information {
         std::string name{};
         std::shared_ptr<takatori::type::data const> type{};
         bool nullable{true};
+        yugawara::storage::column_feature_set features{};
     };
 
     struct table {

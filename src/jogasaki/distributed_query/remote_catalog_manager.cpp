@@ -494,7 +494,7 @@ build(remote_catalog_reference const& reference, remote_catalog_information cons
             column_positions[c] = table->columns().size();
             table->columns().emplace_back(column.name, column.type,
                                           yugawara::variable::criteria{yugawara::variable::nullity{column.nullable}},
-                                          yugawara::storage::column_value{}, yugawara::storage::column_feature_set{});
+                                          yugawara::storage::column_value{}, column.features);
         }
         tables[t] = std::move(table);
     }

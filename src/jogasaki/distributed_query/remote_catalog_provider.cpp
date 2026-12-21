@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include "remote_catalog_provider.h"
+
 #include <memory>
 #include <stdexcept>
 #include <unordered_set>
@@ -20,8 +22,6 @@
 
 #include <yugawara/schema/provider.h>
 #include <yugawara/storage/provider.h>
-
-#include <jogasaki/distributed_query/remote_catalog_provider.h>
 
 namespace jogasaki::distributed_query {
 

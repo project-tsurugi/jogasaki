@@ -405,6 +405,23 @@ TEST_F(remote_catalog_sql_test, remote_write_is_rejected_before_rpc) {
     EXPECT_EQ(0, a_.calls);
     EXPECT_EQ(0, b_.calls);
 }
+TEST_F(remote_catalog_sql_test, remote_truncate_and_privilege_statements_do_not_reach_same_named_local_table) {
+    // these statements look up their target by simple name at execution, so the compiler must reject them first
+    execute_statement("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
+    execute_statement("INSERT INTO T VALUES(303)");
+    for (auto const* sql : {
+             "TRUNCATE TABLE worker_a.schema_a.T",
+             "GRANT SELECT ON TABLE worker_a.schema_a.T TO PUBLIC",
+             "REVOKE SELECT ON TABLE worker_a.schema_a.T FROM PUBLIC",
+         }) {
+        SCOPED_TRACE(sql);
+        api::statement_handle statement{};
+        EXPECT_NE(status::ok, db_->prepare(sql, statement));
+    }
+    EXPECT_EQ(303, query("SELECT C0 FROM T"));
+    EXPECT_EQ(0, a_.calls);
+    EXPECT_EQ(0, b_.calls);
+}
 TEST_F(remote_catalog_sql_test, qualified_same_table_names_select_distinct_workers) {
     EXPECT_EQ(101, query("SELECT C0 FROM worker_a.schema_a.T"));
     EXPECT_EQ(202, query("SELECT C0 FROM worker_b.schema_b.T"));

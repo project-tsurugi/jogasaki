@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string_view>
 
 #include <takatori/util/maybe_shared_ptr.h>
 
@@ -82,12 +83,19 @@ public:
      */
     void release() override;
 
+    /**
+     * @brief accessor to the reason of the last write() failure
+     * @return the message describing the reason, or empty if it is not available
+     */
+    [[nodiscard]] std::string_view error_message() const noexcept override;
+
 private:
     record_channel_adapter* parent_{};
     std::shared_ptr<api::writer> writer_{};
     maybe_shared_ptr<meta::record_meta> meta_{};
     std::shared_ptr<value_writer> value_writer_{};
     std::size_t write_record_count_{};
+    std::string_view error_message_{};
 };
 
 }  // namespace jogasaki::executor::io

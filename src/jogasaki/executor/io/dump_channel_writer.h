@@ -86,6 +86,12 @@ public:
      */
     void release() override;
 
+    /**
+     * @brief accessor to the reason of the last write() failure
+     * @return the message describing the reason, or empty if it is not available
+     */
+    [[nodiscard]] std::string_view error_message() const noexcept override;
+
 private:
     dump_channel* parent_{};
     maybe_shared_ptr<record_writer> writer_{};
@@ -94,6 +100,7 @@ private:
     std::size_t current_sequence_number_{};
     dump_config cfg_{};
     std::size_t max_recs_per_file_{};
+    std::string error_message_{};
 
     [[nodiscard]] std::string create_file_name(std::string_view prefix, dump_config const& cfg) const;
     void write_file_path(std::string_view path);

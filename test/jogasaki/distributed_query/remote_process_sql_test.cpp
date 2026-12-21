@@ -52,6 +52,7 @@
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/api/impl/executable_statement.h>
+#include <jogasaki/api/impl/prepared_statement.h>
 #include <jogasaki/api/impl/request_context_factory.h>
 #include <jogasaki/api/impl/result_store_channel.h>
 #include <jogasaki/api/transaction_handle.h>
@@ -75,6 +76,7 @@
 #include <jogasaki/executor/common/execute.h>
 #include <jogasaki/executor/process/step.h>
 #include <jogasaki/plan/mirror_container.h>
+#include <jogasaki/plan/statement_work_level.h>
 #include <takatori/relation/scan.h>
 #include <jogasaki/executor/global.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
@@ -272,6 +274,11 @@ public:
         auto config = std::make_shared<configuration>();
         bool single_worker = std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()}.find("single_worker_") == 0;
         config->thread_pool_size(single_worker ? 1 : 4);
+        if (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()}.find("lightweight_") == 0) {
+            // Statements up to find + offer would run as lightweight (serial) jobs.
+            config->lightweight_job_level(
+                static_cast<std::size_t>(plan::statement_work_level_kind::simple_multirecord_operation));
+        }
         config->distributed_query_coordinator_enabled(std::getenv("JOGASAKI_DQ_TEST_WORKER_READY_FD") == nullptr);
         config->distributed_query_remote_servers({distributed_query::remote_server_configuration{"worker", "dns:///127.0.0.1:" + std::to_string(external ? worker_port_ : port_), false, distributed_query::root_certificate_source::none, {}}});
         db_setup(config);
@@ -1133,6 +1140,20 @@ TEST_F(remote_process_sql_test, malformed_sql_status_details_fall_back_to_transp
     ASSERT_EQ(status::ok, tx->error_info(info));
     ASSERT_TRUE(info);
     EXPECT_EQ("[distributed-query] ExecuteRemoteProcess failed: unclassified RPC error", info->message());
+}
+TEST_F(remote_process_sql_test, remote_statement_has_the_maximum_work_level) {
+    // A remote process waits for its RPC, which a lightweight (serial) job cannot resume from.
+    api::statement_handle handle{};
+    ASSERT_EQ(status::ok, db_->prepare("SELECT C0 FROM remote.worker_schema.T WHERE C0 = 10", handle));
+    auto level = reinterpret_cast<api::impl::prepared_statement*>(handle.get())->body()->mirrors()->work_level();
+    EXPECT_EQ(static_cast<std::int32_t>(plan::statement_work_level_kind::infinity), level.value());
+    ASSERT_EQ(status::ok, db_->destroy_statement(handle));
+}
+TEST_F(remote_process_sql_test, lightweight_job_level_does_not_stall_remote_find) {
+    std::vector<mock::basic_record> rows{};
+    query("SELECT C0 FROM remote.worker_schema.T WHERE C0 = 10", rows);
+    ASSERT_EQ(1, rows.size());
+    EXPECT_EQ(10, rows[0].get_value<std::int64_t>(0));
 }
 TEST_F(remote_process_sql_test, find_and_group_downstream_use_remote_rows) {
     std::vector<mock::basic_record> rows{};

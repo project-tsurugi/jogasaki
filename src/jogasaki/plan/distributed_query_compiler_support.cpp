@@ -119,6 +119,9 @@ bool process_remote_table(
             "Remote table has no owning catalog.", status::err_invalid_state)));
     }
     container->add_remote_catalog_dependency(catalog);
+    // A remote process waits for its RPC, so the statement must never run as a lightweight (serial) job,
+    // which cannot resume a task that waited. The same level as a local scan.
+    container->work_level().set_minimum(statement_work_level_kind::infinity);
     return true;
 }
 

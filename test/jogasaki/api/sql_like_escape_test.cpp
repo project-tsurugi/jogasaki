@@ -382,6 +382,18 @@ TEST_F(sql_like_escape_test, invalid_utf8_input) {
     execute_query(query, result);
     ASSERT_EQ(0, result.size()) << "Query failed: " << query;
 }
+TEST_F(sql_like_escape_test, invalid_utf8_ill_formed_input) {
+    execute_statement("create table t1 (c0 varchar)");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"p0", api::field_type_kind::character}};
+    auto ps = api::create_parameter_set();
+    ps->set_character("p0", "\xED\xA0\x80");
+    execute_statement("INSERT INTO t1 (c0) VALUES (:p0)", variables, *ps);
+    std::string query = std::string("SELECT c0 FROM t1 WHERE c0 LIKE '%'");
+    std::vector<mock::basic_record> result{};
+    execute_query(query, result);
+    ASSERT_EQ(0, result.size()) << "Query failed: " << query;
+}
 TEST_F(sql_like_escape_test, invalid_utf8_like) {
     execute_statement("create table t1 (c0 varchar,c1 varchar)");
     std::unordered_map<std::string, api::field_type_kind> variables{
@@ -403,6 +415,28 @@ TEST_F(sql_like_escape_test, invalid_utf8_escape) {
     execute_statement("INSERT INTO t1 (c0,c1,c2) VALUES ('abc','a%',:p0)", variables, *ps);
     std::string query = std::string("SELECT c0 FROM t1 WHERE c0 LIKE c1 ESCAPE c2");
     std::vector<mock::basic_record> result{};
+    test_stmt_err(query, error_code::value_evaluation_exception);
+}
+TEST_F(sql_like_escape_test, invalid_utf8_escape_surrogate) {
+    // a surrogate code point is not a valid UTF-8 character
+    execute_statement("create table t1 (c0 varchar,c1 varchar,c2 varchar)");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"p0", api::field_type_kind::character}};
+    auto ps = api::create_parameter_set();
+    ps->set_character("p0", "\xED\xA0\x80");
+    execute_statement("INSERT INTO t1 (c0,c1,c2) VALUES ('abc','a%',:p0)", variables, *ps);
+    std::string query = std::string("SELECT c0 FROM t1 WHERE c0 LIKE c1 ESCAPE c2");
+    test_stmt_err(query, error_code::value_evaluation_exception);
+}
+TEST_F(sql_like_escape_test, invalid_utf8_escape_overlong) {
+    // an overlong encoding is not a valid UTF-8 character
+    execute_statement("create table t1 (c0 varchar,c1 varchar,c2 varchar)");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"p0", api::field_type_kind::character}};
+    auto ps = api::create_parameter_set();
+    ps->set_character("p0", "\xE0\x80\x80");
+    execute_statement("INSERT INTO t1 (c0,c1,c2) VALUES ('abc','a%',:p0)", variables, *ps);
+    std::string query = std::string("SELECT c0 FROM t1 WHERE c0 LIKE c1 ESCAPE c2");
     test_stmt_err(query, error_code::value_evaluation_exception);
 }
 TEST_F(sql_like_escape_test, input_like_empty) {

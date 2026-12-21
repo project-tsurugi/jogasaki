@@ -425,7 +425,6 @@ status database::stop() {
 }
 
 status database::shutdown() {
-    distributed_query_support_->shutdown();
     stop_requested_ = true;
     if (maintenance_thread_.joinable()) {
         maintenance_stop_requested_ = true;
@@ -436,6 +435,8 @@ status database::shutdown() {
         task_scheduler_->stop();
         task_scheduler_.reset();
     }
+    // after the scheduler has stopped, so that no remote process task reads the channels or catalogs being released
+    distributed_query_support_->shutdown();
     sequence_manager_.reset();
     deinit();
     prepared_statements_.clear();

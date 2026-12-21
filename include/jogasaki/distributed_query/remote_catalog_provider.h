@@ -28,8 +28,6 @@
 #include <yugawara/storage/index.h>
 #include <yugawara/storage/table.h>
 
-#include <jogasaki/distributed_query/remote_server_configuration.h>
-
 namespace jogasaki::distributed_query {
 
 enum class remote_declaration_kind { table, index, function, aggregate_function };

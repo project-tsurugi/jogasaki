@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <future>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -653,13 +654,19 @@ TEST_F(remote_process_sql_test, task_generation_preserves_failures_without_sendi
         auto& body = *api::impl::get_impl(*statement).body();
         auto snapshot = body.mirrors()->remote_catalogs();
         auto definitions = snapshot->definitions();
-        if (failure == 0) definitions.clear();
+        if (failure == 0) {
+            // the table stays remote, but its index can no longer be mapped
+            for (auto it = definitions.begin(); it != definitions.end();) {
+                it = it->second.kind == distributed_query::remote_declaration_kind::index ? definitions.erase(it)
+                                                                                          : std::next(it);
+            }
+        }
         if (failure == 1) {
             for (auto& entry : definitions) entry.second.remote_definition_id.reset();
         }
         // Inject invalid retained metadata after compilation to exercise the final task guard.
         body.mirrors()->remote_catalogs(std::make_shared<distributed_query::remote_catalog_snapshot>(
-            snapshot->catalogs(), snapshot->locations(), std::move(definitions)));
+            snapshot->catalogs(), std::move(definitions)));
         auto& execute = dynamic_cast<executor::common::execute&>(*body.operators());
         bool remote{};
         for (auto const& step : execute.operators().steps()) {

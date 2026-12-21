@@ -560,7 +560,7 @@ TEST(remote_execution_block_test, requires_index_identity_and_preserves_zero) {
     using identity = distributed_query::remote_declaration_identity;
     using kind = distributed_query::remote_declaration_kind;
     auto make_snapshot = [&](identity value) {
-        return distributed_query::remote_catalog_snapshot{{}, {}, {{index.get(), std::move(value)}}};
+        return distributed_query::remote_catalog_snapshot{{}, {{index.get(), std::move(value)}}};
     };
     auto remote = make_snapshot({"worker", kind::index, 5678});
     auto forwarded = distributed_query::create_remote_execution_block(graph, nullptr, nullptr, nullptr, &remote, "worker");

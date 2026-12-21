@@ -111,7 +111,7 @@ protected:
         table_ = storages_.add_table({"T0", {{"C0", type::int8{}}}});
         index_ = storages_.add_index({table_, "I0"});
         catalogs_ = std::make_shared<distributed_query::remote_catalog_snapshot>(
-            distributed_query::remote_catalog_snapshot::catalogs_type{}, distributed_query::remote_catalog_snapshot::locations_type{},
+            distributed_query::remote_catalog_snapshot::catalogs_type{},
             distributed_query::remote_catalog_snapshot::definitions_type{{index_.get(), {"worker", distributed_query::remote_declaration_kind::index, 1257}}});
     }
 
@@ -180,7 +180,8 @@ TEST_F(operation_location_test, rejects_remote_placement_when_request_role_forbi
     auto [source, consumer] = add_fenced_processes();
     auto snapshot = std::make_shared<distributed_query::remote_catalog_snapshot>(
         distributed_query::remote_catalog_snapshot::catalogs_type{},
-        distributed_query::remote_catalog_snapshot::locations_type{{table_.get(), "worker"}});
+        distributed_query::remote_catalog_snapshot::definitions_type{
+            {table_.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}}});
     for (bool captured : {false, true}) {
         for (bool coordinator : {false, true}) {
             for (bool worker : {false, true}) {
@@ -214,7 +215,8 @@ TEST_F(operation_location_test, requires_captured_remote_placement_when_dispatch
     request_context request{config};
     request.remote_catalogs(std::make_shared<distributed_query::remote_catalog_snapshot>(
         distributed_query::remote_catalog_snapshot::catalogs_type{},
-        distributed_query::remote_catalog_snapshot::locations_type{{table_.get(), "worker"}}));
+        distributed_query::remote_catalog_snapshot::definitions_type{
+            {table_.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}}}));
     auto processor = std::make_shared<executor::process::processor_info>(source->operators(), info());
     auto selected = distributed_query::select_remote_execution_server(request, *processor);
     EXPECT_FALSE(selected.server);
@@ -236,7 +238,8 @@ TEST_F(operation_location_test, explicit_local_placement_does_not_route_again_on
     processor.captured_location({});
     auto snapshot = std::make_shared<distributed_query::remote_catalog_snapshot>(
         distributed_query::remote_catalog_snapshot::catalogs_type{},
-        distributed_query::remote_catalog_snapshot::locations_type{{table_.get(), "worker"}});
+        distributed_query::remote_catalog_snapshot::definitions_type{
+            {table_.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}}});
     for (bool coordinator : {false, true}) {
         for (bool worker : {false, true}) {
             auto config = std::make_shared<configuration>();
@@ -310,7 +313,8 @@ TEST_F(operation_location_test, preserves_generation_failure_status_at_capture) 
     auto [source, consumer] = add_fenced_processes();
     dummy_operation_locations query{{{source, {7}}, {consumer, {0}}}, {{7, "worker"}}};
     // The table is remote, but this snapshot cannot map its index declaration.
-    distributed_query::remote_catalog_snapshot missing{{}, {{table_.get(), "worker"}}};
+    distributed_query::remote_catalog_snapshot missing{
+        {}, {{table_.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}}}};
     auto captured = distributed_query::capture_process_locations(plan_, query, &missing);
     EXPECT_FALSE(captured.locations);
     EXPECT_EQ(error_code::compile_exception, captured.code);

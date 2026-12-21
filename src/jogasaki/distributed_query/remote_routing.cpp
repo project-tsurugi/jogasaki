@@ -45,8 +45,7 @@ bool has_remote_source(takatori::relation::graph_type const& graph, remote_catal
         }
         if (!source) continue;
         auto const& index = yugawara::binding::extract<yugawara::storage::index>(*source);
-        if (catalogs->remote_server(index.table()) || catalogs->remote_definition(index.table()) ||
-            catalogs->remote_definition(index)) return true;
+        if (catalogs->remote_definition(index.table()) || catalogs->remote_definition(index)) return true;
     }
     return false;
 }

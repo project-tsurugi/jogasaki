@@ -36,7 +36,7 @@ namespace {
 using takatori::util::unsafe_downcast;
 
 bool remote_table(yugawara::storage::table const& table, remote_catalog_snapshot const& catalogs) {
-    return catalogs.remote_definition(table) != nullptr || catalogs.remote_server(table) != nullptr;
+    return catalogs.remote_definition(table) != nullptr;
 }
 
 bool remote_index(takatori::descriptor::relation const& descriptor, remote_catalog_snapshot const& catalogs) {

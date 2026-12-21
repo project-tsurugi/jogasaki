@@ -80,7 +80,7 @@ protected:
         ctx_.storage_provider(tables());
         auto index = ctx_.storage_provider()->find_index("I0");
         ctx_.remote_catalogs(std::make_shared<distributed_query::remote_catalog_snapshot>(
-            distributed_query::remote_catalog_snapshot::catalogs_type{}, distributed_query::remote_catalog_snapshot::locations_type{},
+            distributed_query::remote_catalog_snapshot::catalogs_type{},
             distributed_query::remote_catalog_snapshot::definitions_type{{index.get(), {"worker", distributed_query::remote_declaration_kind::index, 1257}}}));
     }
 
@@ -157,7 +157,8 @@ TEST_F(operation_location_compiler_test, remote_writes_do_not_use_same_named_loc
     auto catalog = std::make_shared<yugawara::schema::catalog>("branch", std::nullopt, schemas);
     auto snapshot = std::make_shared<distributed_query::remote_catalog_snapshot>(
         distributed_query::remote_catalog_snapshot::catalogs_type{catalog},
-        distributed_query::remote_catalog_snapshot::locations_type{{table.get(), "worker"}});
+        distributed_query::remote_catalog_snapshot::definitions_type{
+            {table.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}}});
     ASSERT_TRUE(global::storage_manager()->find_by_name("T0").has_value());
     struct sample { std::string_view sql; status result; error_code code; };
     for (auto const& test : {
@@ -192,8 +193,9 @@ protected:
         auto catalog = std::make_shared<yugawara::schema::catalog>("branch", std::nullopt, schemas);
         auto snapshot = std::make_shared<distributed_query::remote_catalog_snapshot>(
             distributed_query::remote_catalog_snapshot::catalogs_type{catalog},
-            distributed_query::remote_catalog_snapshot::locations_type{{table.get(), "worker"}},
-            distributed_query::remote_catalog_snapshot::definitions_type{{index.get(), {"worker", distributed_query::remote_declaration_kind::index, 1257}}});
+            distributed_query::remote_catalog_snapshot::definitions_type{
+                {table.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}},
+                {index.get(), {"worker", distributed_query::remote_declaration_kind::index, 1257}}});
         ctx_.remote_catalogs(snapshot);
         ctx_.symbol_locations(std::make_shared<distributed_query::symbol_locations>(snapshot,
             std::make_shared<distributed_query::location_registry const>(std::vector<std::string>{"worker"}), ctx_.storage_provider()));
@@ -350,7 +352,8 @@ TEST_F(native_location_compiler_test, missing_worker_definition_id_fails_before_
     auto catalogs = ctx_.remote_catalogs()->catalogs();
     auto table = catalogs.front()->schema_provider().find("remote_schema")->storage_provider().find_table("T0");
     ctx_.remote_catalogs(std::make_shared<distributed_query::remote_catalog_snapshot>(catalogs,
-        distributed_query::remote_catalog_snapshot::locations_type{{table.get(), "worker"}}));
+        distributed_query::remote_catalog_snapshot::definitions_type{
+            {table.get(), {"worker", distributed_query::remote_declaration_kind::table, std::nullopt}}}));
     EXPECT_EQ(status::err_compiler_error, plan::prepare("SELECT C0 FROM branch.remote_schema.T0", ctx_));
     ASSERT_TRUE(ctx_.error_info());
     EXPECT_NE(std::string::npos, message().find("remote identity")) << message();

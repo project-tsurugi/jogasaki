@@ -58,7 +58,8 @@ TEST(symbol_locations_test, uses_callback_relation_without_recursive_lookup) {
     auto catalog = std::make_shared<yugawara::schema::catalog>("branch", std::nullopt, schemas);
     auto snapshot = std::make_shared<remote_catalog_snapshot>(
         remote_catalog_snapshot::catalogs_type{catalog},
-        remote_catalog_snapshot::locations_type{{table.get(), "worker"}});
+        remote_catalog_snapshot::definitions_type{
+            {table.get(), {"worker", remote_declaration_kind::table, std::nullopt}}});
     auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
     symbol_locations query{snapshot, registry};
     auto locations = query.find(*table);
@@ -96,7 +97,8 @@ TEST(symbol_locations_test, same_names_use_identity_and_snapshot_keeps_catalog_a
     std::weak_ptr<yugawara::schema::catalog> weak = catalog;
     auto snapshot = std::make_shared<remote_catalog_snapshot>(
         remote_catalog_snapshot::catalogs_type{catalog},
-        remote_catalog_snapshot::locations_type{{remote_table.get(), "worker"}});
+        remote_catalog_snapshot::definitions_type{
+            {remote_table.get(), {"worker", remote_declaration_kind::table, std::nullopt}}});
     auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
     symbol_locations query{snapshot, registry, local};
     auto remote_id = *query.find(*remote_table).begin();
@@ -150,7 +152,8 @@ TEST(symbol_locations_test, placement_on_unconfigured_server_is_rejected) {
     auto catalog = std::make_shared<yugawara::schema::catalog>("remote", std::nullopt, schemas);
     auto snapshot = std::make_shared<remote_catalog_snapshot>(
         remote_catalog_snapshot::catalogs_type{catalog},
-        remote_catalog_snapshot::locations_type{{table.get(), "unknown"}});
+        remote_catalog_snapshot::definitions_type{
+            {table.get(), {"unknown", remote_declaration_kind::table, std::nullopt}}});
     auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
     EXPECT_THROW((symbol_locations{snapshot, registry}), std::invalid_argument);
 }

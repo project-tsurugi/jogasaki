@@ -34,7 +34,7 @@ namespace jogasaki::executor::io {
 /**
  * @brief writes a non-null field value of the record in the serialized value format.
  * @details Values with time zone are written in the configured zone offset. BLOB, CLOB and other field types not
- * listed here are left to the caller, because how to refer to them depends on the destination.
+ * handled by this function are left to the caller, because how to refer to them depends on the destination.
  * @tparam ValueWriter the serializer::value_writer type
  * @param out the destination
  * @param record the record that holds the value

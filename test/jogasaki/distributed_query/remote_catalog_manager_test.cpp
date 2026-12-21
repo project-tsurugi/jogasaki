@@ -206,8 +206,6 @@ TEST_F(remote_catalog_manager_test, functions_are_restored_with_coordinator_ids_
     EXPECT_EQ(7, function_identity->remote_definition_id);
     EXPECT_EQ(7, aggregate_identity->remote_definition_id);
     EXPECT_EQ("worker", function_identity->remote_server_name);
-    // functions have no remote executable location: only tables are placed
-    EXPECT_EQ(1, snapshot->locations().size());
 }
 
 TEST_F(remote_catalog_manager_test, function_ids_are_not_reused_after_drop) {

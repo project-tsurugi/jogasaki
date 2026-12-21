@@ -52,15 +52,13 @@ struct remote_declaration_identity {
 class remote_catalog_snapshot {
 public:
     using catalogs_type = std::vector<std::shared_ptr<yugawara::schema::catalog const>>;
-    using locations_type = std::unordered_map<yugawara::storage::table const*, std::string>;
     // Keyed by the address of a table, index, or function declaration owned by catalogs().
     using definitions_type = std::unordered_map<void const*, remote_declaration_identity>;
 
-    explicit remote_catalog_snapshot(catalogs_type catalogs = {}, locations_type locations = {},
-                                     definitions_type definitions = {});
+    explicit remote_catalog_snapshot(catalogs_type catalogs = {}, definitions_type definitions = {});
     [[nodiscard]] catalogs_type const& catalogs() const noexcept;
-    [[nodiscard]] locations_type const& locations() const noexcept;
     [[nodiscard]] definitions_type const& definitions() const noexcept;
+    /** @brief Returns the remote server holding a table, or null for a local table. */
     [[nodiscard]] std::string const* remote_server(yugawara::storage::table const& table) const noexcept;
     /** @brief Finds the catalog owning a table declaration without looking up its name again. */
     [[nodiscard]] std::shared_ptr<yugawara::schema::catalog const>
@@ -76,7 +74,6 @@ public:
 
 private:
     catalogs_type catalogs_{};
-    locations_type locations_{};
     definitions_type definitions_{};
 };
 

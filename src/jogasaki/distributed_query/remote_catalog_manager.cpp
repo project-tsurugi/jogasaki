@@ -498,14 +498,12 @@ build(remote_catalog_reference const& reference, remote_catalog_information cons
         }
         tables[t] = std::move(table);
     }
-    remote_catalog_snapshot::locations_type locations{};
     remote_catalog_snapshot::definitions_type definitions{};
     auto schemas = std::make_shared<yugawara::schema::configurable_provider>();
     for (auto const& schema : info.schemas) {
         auto storage = std::make_shared<yugawara::storage::configurable_provider>();
         for (auto t : schema.tables) {
             storage->add_table(tables[t]);
-            locations.emplace(tables[t].get(), reference.remote_server_name);
             definitions.emplace(tables[t].get(), remote_declaration_identity{reference.remote_server_name,
                                                                              remote_declaration_kind::table,
                                                                              info.tables[t].remote_definition_id});
@@ -561,7 +559,7 @@ build(remote_catalog_reference const& reference, remote_catalog_information cons
     }
     auto catalog = std::make_shared<yugawara::schema::catalog>(reference.catalog_name, std::nullopt, schemas);
     return std::make_shared<remote_catalog_snapshot>(remote_catalog_snapshot::catalogs_type{std::move(catalog)},
-                                                     std::move(locations), std::move(definitions));
+                                                     std::move(definitions));
 }
 
 bool valid_remote_catalog_identifier(std::string_view name) noexcept {
@@ -577,18 +575,15 @@ std::shared_ptr<remote_catalog_manager::published const>
 remote_catalog_manager::make_published(std::vector<remote_catalog_entry> entries,
                                        std::vector<std::shared_ptr<remote_catalog_snapshot const>> parts) {
     remote_catalog_snapshot::catalogs_type catalogs{};
-    remote_catalog_snapshot::locations_type locations{};
     remote_catalog_snapshot::definitions_type definitions{};
     for (auto const& part : parts) {
         catalogs.insert(catalogs.end(), part->catalogs().begin(), part->catalogs().end());
-        locations.insert(part->locations().begin(), part->locations().end());
         definitions.insert(part->definitions().begin(), part->definitions().end());
     }
     auto result = std::make_shared<published>();
     result->entries = std::make_shared<entry_list_type const>(std::move(entries));
     result->parts = std::move(parts);
-    result->snapshot = std::make_shared<remote_catalog_snapshot const>(std::move(catalogs), std::move(locations),
-                                                                       std::move(definitions));
+    result->snapshot = std::make_shared<remote_catalog_snapshot const>(std::move(catalogs), std::move(definitions));
     return result;
 }
 

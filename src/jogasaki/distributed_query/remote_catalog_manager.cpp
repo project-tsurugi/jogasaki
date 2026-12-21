@@ -138,6 +138,9 @@ validate_parameter_types(std::vector<remote_catalog_information::type_ptr> const
         if (!type) {
             return "missing parameter type";
         }
+        if (type->kind() == takatori::type::type_kind::table) {
+            return "table type is not a parameter type";
+        }
     }
     return {};
 }
@@ -737,10 +740,12 @@ error_code remote_catalog_manager::create(remote_catalog_reference const& refere
         diagnostic = std::string{"remote catalog construction failed: "} + e.what();
         st = error_code::sql_execution_exception;
         part.reset();
+        if (failure) failure->reset();
     } catch (...) {
         diagnostic = "remote catalog construction threw an unknown exception";
         st = error_code::sql_execution_exception;
         part.reset();
+        if (failure) failure->reset();
     }
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
     if (st == error_code::none) {
@@ -806,6 +811,8 @@ error_code remote_catalog_manager::publish(remote_catalog_reference const& refer
 }
 
 error_code remote_catalog_manager::drop(std::string_view catalog_name) {
+    // built before unpublishing, so that releasing the name below does not allocate
+    std::string const name{catalog_name};
     auto expected = current();
     while (true) {
         if (!expected) {
@@ -830,7 +837,7 @@ error_code remote_catalog_manager::drop(std::string_view catalog_name) {
         }
     }
     // release the name only after the catalog is unpublished, so that a new create() never publishes it twice
-    names_.erase(std::string{catalog_name});
+    names_.erase(name);
     LOG_LP(INFO) << "dropped remote catalog catalog:" << catalog_name;
     return error_code::none;
 }

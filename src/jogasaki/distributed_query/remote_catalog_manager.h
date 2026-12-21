@@ -94,8 +94,9 @@ public:
  * Nothing is persisted: start() always begins with no entries.
  * create(), drop() and the accessors may be called concurrently. Publication swaps the snapshot atomically and
  * catalog names are reserved in a concurrent hash map, as storage names are in storage_manager, so no lock is used.
- * start() and stop() must not run concurrently with each other or with the other member functions; the database
- * calls start() before serving requests and stop() after the requests in process have finished.
+ * start() and stop() must not run concurrently with each other, and start() must not run concurrently with the
+ * other member functions. stop() may run while create() is in progress: the catalog being created is then not
+ * published and its name is released.
  */
 class remote_catalog_manager {
 public:
@@ -127,6 +128,10 @@ public:
 
     /**
      * @brief create() that also reports the reason of a failure.
+     * @param diagnostic receives the reason on failure
+     * @param failure if not null, receives the error information for the client when the remote catalog cannot be
+     * fetched or is invalid. It stays empty for the other failures, such as an invalid or reserved name, a name
+     * already in use or an unavailable manager; the caller reports them from the returned code and diagnostic.
      * @return error_code::none, error_code::target_already_exists_exception if the catalog is published or being
      * created, the error code of the fetch failure, or the code of another failure
      */

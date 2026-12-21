@@ -247,11 +247,13 @@ TEST_F(remote_catalog_manager_test, invalid_function_declarations_reject_whole_c
     edit([](auto& i) { i.schemas[0].functions = {1}; });
     edit([](auto& i) { i.schemas[0].aggregate_functions.clear(); });
     edit([](auto& i) { i.functions.push_back(i.functions[0]); i.schemas[0].functions.push_back(1); });
-    for (auto const& info : invalid) {
-        fetcher->info = info;
-        EXPECT_NE(error_code::none, manager.create({"bad", "worker"}, channels, diagnostic));
+    for (std::size_t i = 0; i < invalid.size(); ++i) {
+        SCOPED_TRACE(i);
+        fetcher->info = invalid[i];
+        // every case is a malformed declaration, not a type outside the transfer scope
+        EXPECT_EQ(error_code::sql_execution_exception, manager.create({"bad", "worker"}, channels, diagnostic));
         EXPECT_TRUE(manager.entries()->empty());
-        EXPECT_FALSE(diagnostic.empty());
+        EXPECT_NE(std::string::npos, diagnostic.find("invalid remote catalog")) << diagnostic;
     }
 }
 

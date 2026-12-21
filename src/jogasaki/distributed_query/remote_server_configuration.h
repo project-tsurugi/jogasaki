@@ -16,8 +16,15 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 namespace jogasaki::distributed_query {
+
+/**
+ * @brief the name of the local location, whose location ID is 0 (L3-03).
+ * @details Remote servers are named in the same location name space, so none of them takes this name.
+ */
+inline constexpr std::string_view local_location_name{"local"};
 
 enum class root_certificate_source {
     none,

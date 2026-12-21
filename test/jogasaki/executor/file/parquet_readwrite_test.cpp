@@ -691,5 +691,38 @@ TEST_F(parquet_readwrite_test, variable_len_binary) {
     EXPECT_TRUE(reader->close());
 }
 
+TEST_F(parquet_readwrite_test, write_fails_in_later_column) {
+    // the later column fails after the former column is written, which made the columns have different lengths
+    // and crashed the server on closing the file
+    boost::filesystem::path p{path()};
+    p = p / "write_fails_in_later_column.parquet";
+    std::tuple types{meta::field_type{meta::field_enum_tag<kind::int4>}, meta::time_point_type(false)};
+    auto valid = mock::typed_nullable_record<kind::int4, kind::time_point>(
+        types,
+        1,
+        time_point{date{2000, 1, 1}, time_of_day{0, 0, 0}}
+    );
+    // 2300-01-01 is outside the int64 nanosecond range, which is the default time unit
+    auto invalid = mock::typed_nullable_record<kind::int4, kind::time_point>(
+        types,
+        2,
+        time_point{date{2300, 1, 1}, time_of_day{0, 0, 0}}
+    );
+    auto writer = parquet_writer::open(
+        std::make_shared<meta::external_record_meta>(
+            valid.record_meta(),
+            std::vector<std::optional<std::string>>{"C0", "C1"}
+        ), p.string(), parquet_writer_option{});
+    ASSERT_TRUE(writer);
+
+    EXPECT_TRUE(writer->write(valid.ref()));
+    EXPECT_FALSE(writer->write(invalid.ref()));
+    EXPECT_NE(std::string_view::npos, writer->error_message().find("column=1")) << writer->error_message();
+
+    // the writer rejects the records after the failure, and closing it fails without crashing
+    EXPECT_FALSE(writer->write(valid.ref()));
+    EXPECT_FALSE(writer->close());
+}
+
 }
 

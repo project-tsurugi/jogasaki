@@ -41,8 +41,6 @@ Arrowファイルを利用した際の仕様を下記に記述する。
 | TIMESTAMP                   | time_point        | Timestamp unit:MILLISECOND/MICROSECOND/NANOSECOND timezone:empty | (*1) (*4) |
 | TIMESTAMP WITH TIME ZONE    | time_point        | Timestamp unit:MILLISECOND/MICROSECOND/NANOSECOND timezone:UTC | (*2) (*4) |
 | INTERVAL                    | datetime_interval | 対応なし |       |
-| BIT                         | bit               | 対応なし |       |
-| BIT VARYING                 | bit varying       | 対応なし |       |
 | BINARY(n)                   | octet             | FixedSizeBinary byteWidth:n |       |
 | VARBINARY(n)                | octet varying     | Binary |       |
 | ARRAY                       | array             | 対応なし |       |

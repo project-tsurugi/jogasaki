@@ -43,8 +43,6 @@
 | TIMESTAMP                   | time_point        | Primitive Type: INT64 <br>Logical Type: TIMESTAMP <br> utc adjustment: false<br> unit: MILLIS/MICROS/NANOS | (*1) (*4) |
 | TIMESTAMP WITH TIME ZONE    | time_point        | Primitive Type: INT64 <br>Logical Type: TIMESTAMP <br> utc adjustment: true<br> unit: MILLIS/MICROS/NANOS  | (*2) (*4) |
 | INTERVAL                    | datetime_interval | 対応なし                                                                                                       |       |
-| BIT                         | bit               | 対応なし                                                                                                       |       |
-| BIT VARYING                 | bit varying       | 対応なし                                                                                                       |       |
 | BINARY                      | octet             | Primitive Type: BYTE_ARRAY                                                                                 |       |
 | VARBINARY                   | octet varying     | Primitive Type: BYTE_ARRAY                                                                                 |       |
 | ARRAY                       | array             | 対応なし                                                                                                       |       |

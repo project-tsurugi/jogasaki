@@ -366,7 +366,7 @@ TEST_F(resource_bridge_test, table_metadata_lock_shards_cfg_out_of_range) {
     }
 }
 
-TEST_F(resource_bridge_test, request_factory_uses_same_scheduler_for_request_statement_and_job) {  // NOLINT(google-readability-avoid-underscore-in-googletest-name)
+TEST_F(resource_bridge_test, request_factory_uses_same_scheduler_for_request_statement_and_job) {
     scheduler::serial_task_scheduler override{};
     for (auto* selected : {static_cast<scheduler::task_scheduler*>(nullptr),
                           static_cast<scheduler::task_scheduler*>(&override)}) {
@@ -377,7 +377,7 @@ TEST_F(resource_bridge_test, request_factory_uses_same_scheduler_for_request_sta
         EXPECT_NO_THROW(expected->unregister_job(request->job()->id()));
     }
 }
-TEST_F(resource_bridge_test, maintenance_and_quiescent_bridge_do_not_create_database) {  // NOLINT(google-readability-avoid-underscore-in-googletest-name)
+TEST_F(resource_bridge_test, maintenance_and_quiescent_bridge_do_not_create_database) {
     for (auto mode : {framework::boot_mode::maintenance_standalone, framework::boot_mode::maintenance_server,
                       framework::boot_mode::quiescent_server}) {
         framework::environment env{mode, {}};
@@ -389,7 +389,7 @@ TEST_F(resource_bridge_test, maintenance_and_quiescent_bridge_do_not_create_data
 }
 
 #ifdef JOGASAKI_ENABLE_GRPC
-TEST_F(resource_bridge_test, remote_catalog_failure_allows_database_start_retry) {
+TEST_F(resource_bridge_test, missing_remote_servers_fail_start_and_allow_retry) {
     ASSERT_EQ(status::ok, db_impl()->stop());
     auto cfg = db_impl()->configuration();
     cfg->distributed_query_coordinator_enabled(true);

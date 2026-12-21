@@ -563,7 +563,10 @@ TEST_F(remote_process_handler_test, record_sink_exception_during_execution_is_in
     std::size_t batches{};
     auto result = distributed_query::remote_process_handler{*db_}.execute_records(
         distributed_query::serialize_remote_execution_block_proto(large_row_block()), {},
-        [&](std::vector<std::string> const&) -> bool { ++batches; throw 42; }); // NOLINT
+        [&](std::vector<std::string> const&) -> bool {
+            ++batches;
+            throw std::runtime_error("record sink failed during execution");
+        });
     EXPECT_FALSE(result.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, result.error_kind);
     EXPECT_EQ(1, batches);
@@ -701,7 +704,7 @@ TEST_F(remote_process_handler_test, non_standard_sink_exception_during_scan_is_i
     auto response = distributed_query::remote_process_handler{*db_}.execute_stream(
         distributed_query::serialize_remote_execution_block_proto(large_row_block()), {}, [&](std::string_view) -> bool {
             ++calls;
-            throw 42;  // NOLINT
+            throw std::runtime_error("stream sink failed");
         });
     EXPECT_EQ(1, calls);
     EXPECT_FALSE(response.success);
@@ -776,7 +779,7 @@ TEST_F(remote_process_handler_test, escaped_task_exception_discards_job_before_n
         return handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(large_row_block()), [&] {
             if (flushed && !thrown) {
                 thrown = true;
-                throw 42;  // NOLINT
+                throw std::runtime_error("flush check failed");
             }
             return false;
         }, [&](std::string_view) {

@@ -107,8 +107,8 @@ public:
     /**
      * @param fetcher the GetRemoteCatalog client; create() fails if absent
      * @param fetch_timeout the deadline given to each fetch
-     * @param function_ids the generator of coordinator-side definition IDs, owned by the caller (the database)
-     * so that the IDs stay unique while the database runs, even after a catalog is dropped and created again.
+     * @param function_ids the generator of coordinator-side definition IDs, owned by the caller (the database) and
+     * kept across stop() and start(), so that IDs held by earlier declarations are never taken again.
      * create() of a catalog with function declarations fails if it is absent.
      */
     explicit remote_catalog_manager(

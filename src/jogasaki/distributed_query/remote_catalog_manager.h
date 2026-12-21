@@ -27,7 +27,7 @@
 
 #include <jogasaki/distributed_query/remote_catalog_information.h>
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
-#include <jogasaki/distributed_query/remote_function_id_registry.h>
+#include <jogasaki/distributed_query/remote_function_id_generator.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/error_code.h>
 #include <jogasaki/error/error_info.h>
@@ -106,13 +106,14 @@ public:
     /**
      * @param fetcher the GetRemoteCatalog client; create() fails if absent
      * @param fetch_timeout the deadline given to each fetch
-     * @param function_ids the coordinator-side definition ID registry owned by the caller (the database).
-     * The manager only refers to it; create() of a catalog with function declarations fails if it is absent.
+     * @param function_ids the generator of coordinator-side definition IDs, owned by the caller (the database)
+     * so that the IDs stay unique while the database runs, even after a catalog is dropped and created again.
+     * create() of a catalog with function declarations fails if it is absent.
      */
     explicit remote_catalog_manager(
         std::shared_ptr<remote_catalog_fetcher> fetcher = {},
         std::chrono::milliseconds fetch_timeout = default_fetch_timeout,
-        std::shared_ptr<remote_function_id_registry> const& function_ids = {});
+        std::shared_ptr<remote_function_id_generator> function_ids = {});
 
     ~remote_catalog_manager() = default;
     remote_catalog_manager(remote_catalog_manager const&) = delete;
@@ -163,7 +164,7 @@ private:
 
     std::shared_ptr<remote_catalog_fetcher> fetcher_{};
     std::chrono::milliseconds fetch_timeout_{};
-    std::weak_ptr<remote_function_id_registry> function_ids_{};
+    std::shared_ptr<remote_function_id_generator> function_ids_{};
     bool started_{};
     bool stopped_{};
     // empty unless started and not stopped; accessed only through std::atomic_load and friends
@@ -199,7 +200,6 @@ private:
     [[nodiscard]] error_code resolve(
         remote_catalog_reference const& reference,
         remote_catalog_information const& info,
-        std::shared_ptr<remote_function_id_lease>& lease,
         std::shared_ptr<remote_catalog_snapshot const>& part,
         std::string& diagnostic,
         std::shared_ptr<error::error_info>* failure) const;
@@ -214,9 +214,9 @@ private:
         std::shared_ptr<remote_catalog_snapshot const> const& part,
         std::string& diagnostic);
 
-    [[nodiscard]] error_code reserve_function_ids(
+    [[nodiscard]] error_code take_function_ids(
         remote_catalog_information const& info,
-        std::shared_ptr<remote_function_id_lease>& lease,
+        remote_function_id_generator::definition_id_type& first,
         std::string& diagnostic) const;
 };
 

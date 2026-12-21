@@ -219,6 +219,9 @@ public:
     [[nodiscard]] std::shared_ptr<yugawara::aggregate::configurable_provider> const&
         aggregate_functions() const noexcept;
 
+    [[nodiscard]] std::shared_ptr<yugawara::function::configurable_provider> const&
+        regular_functions() const noexcept;
+
     [[nodiscard]] scheduler::task_scheduler* task_scheduler() const noexcept;
 
     [[nodiscard]] executor::sequence::manager* sequence_manager() const noexcept;

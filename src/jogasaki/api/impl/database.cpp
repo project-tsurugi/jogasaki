@@ -174,6 +174,10 @@ std::shared_ptr<yugawara::aggregate::configurable_provider> const& database::agg
     return global::function_registry().aggregate_provider();
 }
 
+std::shared_ptr<yugawara::function::configurable_provider> const& database::regular_functions() const noexcept {
+    return global::function_registry().regular_provider();
+}
+
 #define LOGCFG (LOG(INFO) << lp << std::boolalpha)
 static void dump_public_configurations(configuration const& cfg) {
     constexpr std::string_view lp = "/:jogasaki:config: ";

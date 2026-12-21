@@ -292,6 +292,9 @@ public:
         if (block->operators.size() < 2) {
             return "operator sequence must contain a source and an offer";
         }
+        if (block->operators.size() > remote_operator_limit) {
+            return "too many operators";
+        }
         if (auto error = collect_ids()) {
             return error;
         }
@@ -444,8 +447,31 @@ private:
             if (variable_ids.count(column.destination_variable_id) == 0) {
                 return id_error("stream variable", column.destination_variable_id, "is undefined");
             }
+            if (!add_unique(defined_variable_ids, column.destination_variable_id)) {
+                return id_error("stream variable", column.destination_variable_id, "is defined more than once");
+            }
         }
         return {};
+    }
+
+    // operands precede their expressions (checked by validate_expressions()), so this walk terminates
+    [[nodiscard]] bool refers_to_variable(std::uint64_t index) const {
+        std::vector<std::uint64_t> pending{index};
+        std::unordered_set<std::uint64_t> visited{};
+        while (!pending.empty()) {
+            auto current = pending.back();
+            pending.pop_back();
+            if (!visited.emplace(current).second) {
+                continue;
+            }
+            auto const& expression = block->scalar_expressions[current];
+            if (expression.kind == remote_scalar_expression_kind::variable_reference) {
+                return true;
+            }
+            pending.insert(pending.end(), expression.operand_expression_indexes.begin(),
+                           expression.operand_expression_indexes.end());
+        }
+        return false;
     }
 
     std::optional<std::string> validate_source_keys(remote_operator const& op) {
@@ -466,6 +492,15 @@ private:
         }
         if (op.kind == remote_operator_kind::scan && !op.source->find_key_expression_indexes.empty()) {
             return "scan operator must not have find keys";
+        }
+        // the source has no upstream, so its keys cannot refer to stream variables (including its own columns)
+        for (auto const* keys : {&op.source->lower_key_expression_indexes, &op.source->upper_key_expression_indexes,
+                                 &op.source->find_key_expression_indexes}) {
+            for (auto id : *keys) {
+                if (refers_to_variable(id)) {
+                    return id_error("source key expression", id, "must not refer to a stream variable");
+                }
+            }
         }
         if (op.kind == remote_operator_kind::find &&
             (!op.source->lower_key_expression_indexes.empty() || !op.source->upper_key_expression_indexes.empty() ||
@@ -497,6 +532,9 @@ private:
         for (auto const& column : op.project_columns) {
             if (variable_ids.count(column.destination_variable_id) == 0) {
                 return id_error("stream variable", column.destination_variable_id, "is undefined");
+            }
+            if (!add_unique(defined_variable_ids, column.destination_variable_id)) {
+                return id_error("stream variable", column.destination_variable_id, "is defined more than once");
             }
             if (expression_indexes.count(column.expression_index) == 0) {
                 return id_error("project expression", column.expression_index, "is undefined");
@@ -638,6 +676,8 @@ private:
     bool* unsupported_{};
     std::unordered_set<std::uint64_t> value_ids{};
     std::unordered_set<std::uint64_t> variable_ids{};
+    // stream variables defined by source or project columns; each is defined at most once, as the generator does
+    std::unordered_set<std::uint64_t> defined_variable_ids{};
     std::unordered_set<std::uint64_t> external_relation_ids{};
     std::unordered_set<std::uint64_t> result_column_ids{};
     std::unordered_set<std::uint64_t> expression_indexes{};
@@ -801,6 +841,9 @@ remote_execution_block_decode_result decode_remote_execution_block(std::string_v
         block.scalar_expressions.emplace_back(std::move(target));
     }
 
+    if (source.operators_size() > static_cast<int>(remote_operator_limit)) {
+        return failure("too many operators");
+    }
     for (auto const& op : source.operators()) {
         remote_operator target{};
         bool unsupported{};

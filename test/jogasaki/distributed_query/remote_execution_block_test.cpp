@@ -662,6 +662,59 @@ TEST(remote_execution_block_test, rejects_non_operator_sequence) {
     EXPECT_EQ("operator graph must contain exactly one source", decoded.error);
 }
 
+TEST(remote_execution_block_test, rejects_stream_variable_defined_twice) {
+    // the generator defines each stream variable once; a peer must not rebind one to another column or type
+    tateyama::grpc::proto::RemoteExecutionBlock block{};
+    block.set_version(3);
+    block.add_value_ids(0);
+    block.add_stream_variable_ids(0);
+    block.add_external_relation_ids(0);
+    block.set_result_value_id(0);
+    auto* result_column = block.mutable_result_schema()->add_columns();
+    result_column->set_column_id(0);
+    result_column->set_type_payload(distributed_query::encode_remote_type(type::int8{}));
+
+    auto* scan = block.add_operators();
+    scan->set_operator_id(0);
+    scan->set_kind(tateyama::grpc::proto::OPERATOR_KIND_SCAN);
+    scan->set_output_value_id(0);
+    scan->mutable_source()->mutable_storage()->set_table_name("T0");
+    scan->mutable_source()->mutable_storage()->set_index_name("I0");
+    scan->mutable_source()->mutable_storage()->set_remote_definition_id("1257");
+    scan->mutable_source()->mutable_lower()->set_kind(tateyama::grpc::proto::ENDPOINT_KIND_UNBOUND);
+    scan->mutable_source()->mutable_upper()->set_kind(tateyama::grpc::proto::ENDPOINT_KIND_UNBOUND);
+    for (std::uint32_t index : {0U, 1U}) {
+        auto* column = scan->mutable_source()->add_columns();
+        column->set_column_name(index == 0 ? "C0" : "C1");
+        column->set_destination_variable_id(0);
+        column->set_column_index(index);
+        column->set_type_payload(distributed_query::encode_remote_type(type::int8{}));
+    }
+
+    auto* offer = block.add_operators();
+    offer->set_operator_id(1);
+    offer->set_kind(tateyama::grpc::proto::OPERATOR_KIND_OFFER);
+    offer->set_input_value_id(0);
+    offer->mutable_offer()->set_external_relation_id(0);
+
+    auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
+    EXPECT_FALSE(decoded.block);
+    EXPECT_EQ("stream variable 0 is defined more than once", decoded.error);
+}
+
+TEST(remote_execution_block_test, rejects_too_many_operators_before_decoding_them) {
+    tateyama::grpc::proto::RemoteExecutionBlock block{};
+    block.set_version(3);
+    for (std::size_t i = 0; i <= distributed_query::remote_operator_limit; ++i) {
+        auto* op = block.add_operators();
+        op->set_operator_id(i);
+        op->set_kind(tateyama::grpc::proto::OPERATOR_KIND_PROJECT);
+    }
+    auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
+    EXPECT_FALSE(decoded.block);
+    EXPECT_EQ("too many operators", decoded.error);
+}
+
 TEST(remote_execution_block_test, creates_find_source_payload) {
     yugawara::binding::factory bindings{};
     yugawara::storage::configurable_provider storages{};

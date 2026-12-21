@@ -40,6 +40,8 @@ struct remote_execution_block_decode_result {
 // Implementation resource guards, independent of the wire version.
 inline constexpr std::size_t remote_scalar_expression_limit = 512;
 inline constexpr std::size_t remote_scalar_expression_expansion_limit = 10000;
+// bounds the operator chain, whose compilation and execution recurse once per operator
+inline constexpr std::size_t remote_operator_limit = 512;
 
 /** @brief Validate all scalar definitions without evaluating them, and bound referenced tree expansion. */
 [[nodiscard]] std::optional<std::string> validate_remote_scalar_expressions(

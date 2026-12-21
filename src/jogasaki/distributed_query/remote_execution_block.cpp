@@ -577,6 +577,9 @@ std::optional<remote_execution_block> create_remote_execution_block(relation::gr
                 return failure(error_code::compile_exception,
                                "missing storage definition identity, column position, or type");
             }
+            if (block.operators.size() >= remote_operator_limit) {
+                return failure(error_code::compile_exception, "too many operators");
+            }
             block.operators.emplace_back(std::move(op));
             if (!terminal) {
                 block.values.emplace_back(operator_id);

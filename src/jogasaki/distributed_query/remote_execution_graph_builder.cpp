@@ -273,6 +273,12 @@ private:
                 if (!mappings || !find_keys) {
                     return {};
                 }
+                // find looks up one complete index key; a partial key would be matched as a different key
+                if (resolver_->resolve_storage_key_column(source, find_keys->size())) {
+                    invalid_request_ = true;
+                    error_ = "find keys do not cover the index key";
+                    return {};
+                }
                 return std::make_unique<relation::find>(*storage, std::move(*mappings), std::move(*find_keys));
             }
             case remote_operator_kind::filter: {

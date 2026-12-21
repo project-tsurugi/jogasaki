@@ -1067,6 +1067,22 @@ TEST_F(remote_process_handler_test, executes_find_when_offer_is_stored_first) {
     EXPECT_EQ(20, result->rows[0][0]);
 }
 
+TEST_F(remote_process_handler_test, rejects_find_with_partial_index_key) {
+    create_with_identity("CREATE TABLE T(C0 BIGINT, C1 BIGINT, PRIMARY KEY(C0, C1))");
+    execute_statement("INSERT INTO T VALUES (10, 1), (10, 2)");
+    auto block = scan_block();
+    block.operators.front().kind = distributed_query::remote_operator_kind::find;
+    block.operators.front().source->find_key_count = 1;
+    block.operators.front().source->find_key_expression_indexes = {0};
+    block.scalar_expressions = {
+        int8_literal(10),
+    };
+    distributed_query::remote_process_handler handler{*db_};
+    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    EXPECT_FALSE(response.success);
+    EXPECT_NE(std::string::npos, response.error.find("find keys do not cover the index key")) << response.error;
+}
+
 TEST_F(remote_process_handler_test, executes_every_operator_storage_permutation) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     execute_statement("INSERT INTO T VALUES (10), (20)");

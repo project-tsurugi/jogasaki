@@ -143,6 +143,7 @@
 #include <jogasaki/utils/validate_table_definition.h>
 
 #include "request_context_factory.h"
+#include "database_distributed_query_support.h"
 
 namespace jogasaki::api::impl {
 
@@ -160,6 +161,22 @@ static std::shared_ptr<yugawara::storage::configurable_provider> create_tables(c
         return std::make_shared<yugawara::storage::configurable_provider>(nullptr, shards);
     }
     return std::make_shared<yugawara::storage::configurable_provider>();
+}
+
+distributed_query::remote_server_channel_manager& database::remote_server_channels() noexcept {
+    return distributed_query_support_->remote_server_channels();
+}
+
+std::shared_ptr<distributed_query::remote_catalog_manager> database::remote_catalogs_manager() const noexcept {
+    return distributed_query_support_->remote_catalogs_manager();
+}
+
+std::shared_ptr<distributed_query::remote_function_id_generator> const& database::remote_function_ids() const noexcept {
+    return distributed_query_support_->remote_function_ids();
+}
+
+void database::configure_distributed_query(request_context& context) {
+    distributed_query_support_->configure_request_context(context);
 }
 
 void database::reset_tables() {
@@ -292,6 +309,16 @@ status database::init_kvs_db() noexcept {
     }
     return status::ok;
 }
+void database::cleanup_failed_start() noexcept {
+    try {
+        (void) shutdown();
+    } catch (std::exception const& e) {
+        LOG_LP(ERROR) << "start failure cleanup failed: " << e.what();
+    } catch (...) {
+        LOG_LP(ERROR) << "start failure cleanup failed with an unknown exception";
+    }
+}
+
 status database::start() {
     LOG_LP(INFO) << "SQL engine configuration " << *cfg_;
     dump_public_configurations(*cfg_);
@@ -306,15 +333,12 @@ status database::start() {
     bool startup_completed = false;
     utils::finally rollback{[this, &startup_completed] {
         if (!startup_completed) {
-            try {
-                (void) shutdown();
-            } catch (std::exception const& e) {
-                LOG_LP(ERROR) << "start failure cleanup failed: " << e.what();
-            } catch (...) {
-                LOG_LP(ERROR) << "start failure cleanup failed with an unknown exception";
-            }
+            cleanup_failed_start();
         }
     }};
+    if (auto st = distributed_query_support_->start(*this); st != status::ok) {
+        return st;
+    }
     if(auto st = init_kvs_db(); st != status::ok) {
         return st;
     }
@@ -414,6 +438,8 @@ status database::shutdown() {
         task_scheduler_->stop();
         task_scheduler_.reset();
     }
+    // after the scheduler has stopped, so that no running request reads the channels or catalogs being released
+    distributed_query_support_->shutdown();
     sequence_manager_.reset();
     deinit();
     prepared_statements_.clear();
@@ -446,14 +472,16 @@ static void custom_external_log_cfg(std::shared_ptr<class configuration> const& 
 database::database(
     std::shared_ptr<class configuration> cfg
 ) :
-    cfg_(std::move(cfg))
+    cfg_(std::move(cfg)),
+    distributed_query_support_(create_database_distributed_query_support())
 {
     custom_external_log_cfg(cfg_);
 }
 
 database::database(std::shared_ptr<class configuration> cfg, sharksfin::DatabaseHandle db) :
     cfg_(std::move(cfg)),
-    kvs_db_(std::make_shared<kvs::database>(db))
+    kvs_db_(std::make_shared<kvs::database>(db)),
+    distributed_query_support_(create_database_distributed_query_support())
 {
     custom_external_log_cfg(cfg_);
     global::db(kvs_db_);
@@ -464,6 +492,8 @@ std::shared_ptr<class configuration> const& database::configuration() const noex
 }
 
 database::database() : database(std::make_shared<class configuration>()) {}
+
+database::~database() = default;
 
 bool database::init() {
     global::storage_manager()->clear(); // clean up global objects first

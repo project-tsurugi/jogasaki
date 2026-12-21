@@ -37,7 +37,8 @@ error_code execute_create_foreign_catalog(
         return error_code::sql_execution_exception;
     }
     if (reference.catalog_name == local_location_name) {
-        // the name of the current catalog (L3-03), rejected like an invalid name before the existence checks
+        // L3-03 keeps this name from remote catalogs; rejected like an invalid name before the existence checks.
+        // It is not the name of the current catalog, which is default_catalog_name.
         diagnostic = "remote catalog name 'local' is reserved";
         return error_code::sql_execution_exception;
     }

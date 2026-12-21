@@ -621,7 +621,7 @@ error_code remote_catalog_manager::reserve_name(remote_catalog_reference const& 
         return error_code::sql_execution_exception;
     }
     if (reference.catalog_name == local_location_name) {
-        // the name of the current catalog (L3-03)
+        // L3-03 keeps this name from remote catalogs
         diagnostic = "remote catalog name 'local' is reserved";
         return error_code::sql_execution_exception;
     }

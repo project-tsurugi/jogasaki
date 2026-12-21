@@ -33,7 +33,7 @@
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
 #include <jogasaki/distributed_query/remote_execution_result.h>
 #include <jogasaki/distributed_query/remote_record_codec.h>
-#include <jogasaki/distributed_query/remote_result_slot.h>
+#include <jogasaki/distributed_query/remote_result_handoff.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/error/error_info_factory.h>
@@ -103,7 +103,7 @@ public:
 
 private:
     grpc::ClientContext context{};
-    remote_result_slot result_{};
+    remote_result_handoff result_{};
     grpc::Status final_status{};
     bool has_rpc_status_{};
     local_failure failure_{};

@@ -398,6 +398,45 @@ TEST(remote_catalog_codec_test, missing_definition_id_preserves_absence) {
     EXPECT_EQ(0, message.index_list_size());
 }
 
+TEST(remote_catalog_codec_test, column_features_round_trip) {
+    using yugawara::storage::column_feature;
+    using yugawara::storage::column_feature_set;
+    std::vector<std::pair<char const*, column_feature_set>> const columns{
+        {"plain", {}},
+        {"generated", {column_feature::synthesized, column_feature::hidden}},
+        {"fixed", {column_feature::read_only}},
+        {"all", {column_feature::synthesized, column_feature::hidden, column_feature::read_only}},
+    };
+    auto storage = std::make_shared<yugawara::storage::configurable_provider>();
+    auto table = std::make_shared<yugawara::storage::table>("T",
+        takatori::util::reference_vector<yugawara::storage::column>{});
+    for (auto const& [name, features] : columns) {
+        table->columns().emplace_back(name, int8_type(), yugawara::variable::criteria{yugawara::variable::nullity{false}},
+            yugawara::storage::column_value{}, features);
+    }
+    storage->add_table(table);
+    wire::RemoteCatalog message{};
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*catalog_of(storage), message));
+    ASSERT_EQ(columns.size(), message.column_list_size());
+    EXPECT_EQ(0, message.column_list(0).features_size());
+    ASSERT_EQ(2, message.column_list(1).features_size());
+    EXPECT_EQ(wire::REMOTE_COLUMN_FEATURE_SYNTHESIZED, message.column_list(1).features(0));
+    EXPECT_EQ(wire::REMOTE_COLUMN_FEATURE_HIDDEN, message.column_list(1).features(1));
+    ASSERT_EQ(1, message.column_list(2).features_size());
+    EXPECT_EQ(wire::REMOTE_COLUMN_FEATURE_READ_ONLY, message.column_list(2).features(0));
+
+    wire::RemoteCatalog received{};
+    ASSERT_TRUE(received.ParseFromString(message.SerializeAsString()));
+    remote_catalog_information decoded{};
+    std::string diagnostic{};
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(received, decoded, diagnostic)) << diagnostic;
+    ASSERT_EQ(columns.size(), decoded.columns.size());
+    for (std::size_t i = 0; i < columns.size(); ++i) {
+        EXPECT_EQ(columns[i].first, decoded.columns[i].name);
+        EXPECT_EQ(columns[i].second, decoded.columns[i].features) << columns[i].first;
+    }
+}
+
 TEST(remote_catalog_codec_test, table_and_index_ids_distinguish_zero_from_absence) {
     for (auto id : {std::optional<std::uint64_t>{}, std::optional<std::uint64_t>{0}}) {
         auto storage = std::make_shared<yugawara::storage::configurable_provider>();
@@ -474,6 +513,17 @@ TEST(remote_catalog_codec_test, decoder_rejects_malformed_and_unknown_wire_value
         }, error_code::sql_execution_exception},
         {"zero precision", [](auto& c) { c.mutable_column_list(1)->mutable_data_type()->mutable_decimal_type()->set_precision(0); },
             error_code::sql_execution_exception},
+        {"unspecified column feature", [](auto& c) {
+            c.mutable_column_list(0)->add_features(wire::REMOTE_COLUMN_FEATURE_UNSPECIFIED); },
+            error_code::sql_execution_exception},
+        {"duplicate column feature", [](auto& c) {
+            auto* column = c.mutable_column_list(0);
+            column->add_features(wire::REMOTE_COLUMN_FEATURE_HIDDEN);
+            column->add_features(wire::REMOTE_COLUMN_FEATURE_HIDDEN); },
+            error_code::sql_execution_exception},
+        {"unknown column feature", [](auto& c) {
+            c.mutable_column_list(0)->add_features(static_cast<wire::RemoteColumnFeature>(99)); },
+            error_code::unsupported_runtime_feature_exception},
         {"unspecified index feature", [](auto& c) { c.mutable_index_list(0)->add_features(wire::REMOTE_INDEX_FEATURE_UNSPECIFIED); },
             error_code::sql_execution_exception},
         {"duplicate index feature", [](auto& c) {

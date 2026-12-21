@@ -98,8 +98,9 @@ private:
     [[nodiscard]] bool decode_columns(wire::RemoteCatalog const& source, remote_catalog_information& out) {
         for (auto const& c : source.column_list()) {
             if (!c.has_data_type()) return corrupt("column has no data type: " + c.column_name());
-            remote_catalog_information::column column{c.column_name(), {}, c.nullable()};
+            remote_catalog_information::column column{c.column_name(), {}, c.nullable(), {}};
             if (!type(c.data_type(), column.type)) return context("column " + c.column_name());
+            if (!column_features(c, column.features)) return false;
             out.columns.push_back(std::move(column));
         }
         return true;
@@ -286,6 +287,23 @@ private:
             if (value == 0) return corrupt(std::string{"unspecified "} + what);
             if (!seen.insert(value).second) return corrupt(std::string{"duplicate "} + what + " " + std::to_string(value));
             out.push_back(value);
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool column_features(wire::RemoteColumn const& source, yugawara::storage::column_feature_set& out) {
+        using yugawara::storage::column_feature;
+        std::vector<int> values{};
+        if (!feature_values(source.features(), wire::RemoteColumnFeature_IsValid, values, "column feature")) {
+            return context("column " + source.column_name());
+        }
+        for (auto value : values) {
+            switch (static_cast<wire::RemoteColumnFeature>(value)) {
+                case wire::REMOTE_COLUMN_FEATURE_SYNTHESIZED: out.insert(column_feature::synthesized); break;
+                case wire::REMOTE_COLUMN_FEATURE_HIDDEN: out.insert(column_feature::hidden); break;
+                case wire::REMOTE_COLUMN_FEATURE_READ_ONLY: out.insert(column_feature::read_only); break;
+                default: return unsupported("unhandled column feature " + std::to_string(value));
+            }
         }
         return true;
     }

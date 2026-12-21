@@ -110,7 +110,7 @@ private:
             out_table.columns.emplace_back(result.columns.size());
             result.columns.push_back({std::string{column.simple_name()},
                 std::shared_ptr<takatori::type::data const>{column.type().clone()},
-                column.criteria().nullity().nullable()});
+                column.criteria().nullity().nullable(), column.features()});
         }
         out_schema.tables.emplace_back(result.tables.size());
         result.tables.push_back(std::move(out_table));

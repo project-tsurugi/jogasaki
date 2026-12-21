@@ -150,6 +150,20 @@ namespace wire = ::tateyama::grpc::proto;
     return encode_type(*type, out, error);
 }
 
+[[nodiscard]] static error_code encode_feature(yugawara::storage::column_feature feature, wire::RemoteColumn& out) {
+    using yugawara::storage::column_feature;
+    if (feature == column_feature::synthesized) {
+        out.add_features(wire::REMOTE_COLUMN_FEATURE_SYNTHESIZED);
+    } else if (feature == column_feature::hidden) {
+        out.add_features(wire::REMOTE_COLUMN_FEATURE_HIDDEN);
+    } else if (feature == column_feature::read_only) {
+        out.add_features(wire::REMOTE_COLUMN_FEATURE_READ_ONLY);
+    } else {
+        return error_code::unsupported_runtime_feature_exception;
+    }
+    return error_code::none;
+}
+
 [[nodiscard]] static error_code encode_feature(yugawara::storage::index_feature feature, wire::RemoteIndex& out) {
     using yugawara::storage::index_feature;
     if (feature == index_feature::primary) {
@@ -245,6 +259,12 @@ template <class Source, class Target>
             return rc;
         }
         target->set_nullable(source.nullable);
+        for (auto feature : source.features) {
+            if (encode_feature(feature, *target) != error_code::none) {
+                error = "unsupported column feature in column " + source.name;
+                return error_code::unsupported_runtime_feature_exception;
+            }
+        }
     }
     return error_code::none;
 }

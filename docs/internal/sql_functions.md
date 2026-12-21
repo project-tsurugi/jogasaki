@@ -98,7 +98,9 @@ SQL実行エンジンが関数定義(実行内容や本体)を保持し検索し
 
 - 登録主体ごとのID範囲分割
   - 10000〜19999: ビルトイン (参照：`yugawara::aggregate::declaration::minimum_builtin_function_id`)
-  - 20000〜: user defined (参照：`yugawara::aggregate::declaration::minimum_user_function_id`)
+  - 20000〜2^48-1: user defined (参照：`yugawara::aggregate::declaration::minimum_user_function_id`)
+  - 2^48〜: 分散クエリでリモートのカタログから復元した関数宣言 (参照：`jogasaki::distributed_query::remote_function_id_generator::minimum_id`)
+    - スカラ関数・集約関数で共通の範囲から、昇順に割り当てる
 - DDLにより永続化される情報となる可能性もあるので変更・再利用禁止
 
 ## その他注意

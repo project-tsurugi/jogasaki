@@ -450,6 +450,18 @@ TEST_F(resource_bridge_test, invalid_coordinator_flag_is_rejected) {
     EXPECT_FALSE(api::resource::convert_config(cfg));
 }
 
+TEST_F(resource_bridge_test, reserved_or_duplicate_remote_server_names_are_rejected) {
+    for (auto const* client : {
+             "name=local\nuri=dns:///localhost:12345\n",
+             "name=worker|worker\nuri=dns:///localhost:12345|dns:///localhost:12346\n",
+         }) {
+        SCOPED_TRACE(client);
+        std::stringstream ss{std::string{"[distributed_query_coordinator]\nenabled=true\n[distributed_query_client]\n"} + client};
+        tateyama::api::configuration::whole cfg{ss, "[distributed_query_coordinator]\nenabled=false\n[distributed_query_remote]\nenabled=false\n[distributed_query_client]\nname=\nuri=\n"};
+        EXPECT_FALSE(api::resource::convert_config(cfg));
+    }
+}
+
 TEST_F(resource_bridge_test, disabled_coordinator_does_not_initialize_channels_or_catalogs) {
     ASSERT_EQ(status::ok, db_impl()->stop());
     auto cfg = db_impl()->configuration();

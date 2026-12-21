@@ -101,6 +101,8 @@ public:
             return status::err_invalid_argument;
         }
         if (remote_server_channels_->start(db.configuration()->distributed_query_remote_servers()) != error_code::none) {
+            LOG_LP(ERROR) << "distributed query coordinator rejected the remote server configuration "
+                             "(empty, reserved or duplicate name, or invalid uri or credentials)";
             return status::err_invalid_argument;
         }
         // fix the location IDs of all configured servers here, so that compilation reads them without locks

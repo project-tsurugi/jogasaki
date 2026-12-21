@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -147,9 +148,20 @@ bool process_distributed_query_client_config(
 
     std::vector<distributed_query::remote_server_configuration> remote_servers{};
     remote_servers.reserve(names->size());
+    std::unordered_set<std::string> seen_names{};
     for (std::size_t i = 0; i < names->size(); ++i) {
         if (! distributed_query::valid_remote_catalog_identifier((*names)[i])) {
             LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains an invalid identifier";
+            return false;
+        }
+        // "local" names the coordinator itself as a location (L3-03)
+        if ((*names)[i] == "local") {
+            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name must not be local";
+            return false;
+        }
+        if (! seen_names.emplace((*names)[i]).second) {
+            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains a duplicate name:"
+                          << (*names)[i];
             return false;
         }
         if ((*uris)[i].empty() || ! distributed_query::valid_remote_server_uri((*uris)[i], secure_values[i])) {

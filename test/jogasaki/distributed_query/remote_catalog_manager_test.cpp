@@ -657,8 +657,9 @@ TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_catal
 }
 
 TEST_F(remote_catalog_manager_test, reference_names_are_checked_before_conditional_skip) {
+    // ill-formed UTF-8 includes a surrogate (ED A0 80) and an overlong encoding (E0 80 80)
     std::vector<std::string> invalid{"", "__reserved", std::string{"bad\0name", 8},
-        std::string(1, static_cast<char>(0xFF))};
+        std::string(1, static_cast<char>(0xFF)), std::string{"\xED\xA0\x80"}, std::string{"\xE0\x80\x80"}};
     auto before = manager.snapshot();
     for (auto const& name : invalid) {
         EXPECT_FALSE(valid_remote_catalog_identifier(name));

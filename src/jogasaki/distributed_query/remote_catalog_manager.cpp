@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -51,6 +50,7 @@
 #include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/utils/finally.h>
+#include <jogasaki/utils/utf8_utils.h>
 
 namespace jogasaki::distributed_query {
 
@@ -60,53 +60,8 @@ using index_type = remote_catalog_information::index_type;
 
 } // namespace
 
-[[nodiscard]] static bool valid_utf8(std::string_view text) noexcept {
-    std::size_t i = 0;
-    while (i < text.size()) {
-        auto c = static_cast<unsigned char>(text[i]);
-        if (c < 0x80U) {
-            ++i;
-            continue;
-        }
-        std::size_t length{};
-        std::uint32_t code{};
-        std::uint32_t minimum{};
-        if ((c & 0xE0U) == 0xC0U) {
-            length = 2;
-            code = c & 0x1FU;
-            minimum = 0x80U;
-        } else if ((c & 0xF0U) == 0xE0U) {
-            length = 3;
-            code = c & 0x0FU;
-            minimum = 0x800U;
-        } else if ((c & 0xF8U) == 0xF0U) {
-            length = 4;
-            code = c & 0x07U;
-            minimum = 0x10000U;
-        } else {
-            return false;
-        }
-        if (text.size() - i < length) {
-            return false;
-        }
-        for (std::size_t k = 1; k < length; ++k) {
-            auto next = static_cast<unsigned char>(text[i + k]);
-            if ((next & 0xC0U) != 0x80U) {
-                return false;
-            }
-            code = (code << 6U) | (next & 0x3FU);
-        }
-        // overlong forms, surrogates, and values above U+10FFFF
-        if (code < minimum || code > 0x10FFFFU || (code >= 0xD800U && code <= 0xDFFFU)) {
-            return false;
-        }
-        i += length;
-    }
-    return true;
-}
-
 [[nodiscard]] static bool valid_name(std::string_view name) noexcept {
-    return !name.empty() && std::find(name.begin(), name.end(), '\0') == name.end() && valid_utf8(name);
+    return !name.empty() && std::find(name.begin(), name.end(), '\0') == name.end() && utils::is_valid_utf8(name);
 }
 
 // Column types accepted by local table definitions; remote execution does not widen them (Current Jogasaki Execution

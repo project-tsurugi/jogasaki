@@ -106,6 +106,44 @@ void expand_scalar_default(
     }
 }
 
+bool set_root_certificate(
+    tateyama::api::configuration::whole& cfg,
+    std::string const& value,
+    distributed_query::remote_server_configuration& remote_server)
+{
+    if (boost::algorithm::iequals(value, "grpc_default")) {
+        remote_server.root_certificate = distributed_query::root_certificate_source::grpc_default_roots;
+        return true;
+    }
+    auto pem = read_root_certificate(cfg, value);
+    if (! pem) {
+        return false;
+    }
+    remote_server.root_certificate = distributed_query::root_certificate_source::pem;
+    remote_server.pem_root_certs = std::move(*pem);
+    return true;
+}
+
+bool valid_remote_server_names(std::vector<std::string> const& names) {
+    std::unordered_set<std::string> seen_names{};
+    for (auto const& name : names) {
+        if (! distributed_query::valid_remote_catalog_identifier(name)) {
+            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains an invalid identifier";
+            return false;
+        }
+        // "local" names the coordinator itself as a location (L3-03)
+        if (name == "local") {
+            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name must not be local";
+            return false;
+        }
+        if (! seen_names.emplace(name).second) {
+            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains a duplicate name:" << name;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool process_distributed_query_client_config(
     std::shared_ptr<configuration>& ret,
     tateyama::api::configuration::whole& cfg)
@@ -148,22 +186,10 @@ bool process_distributed_query_client_config(
 
     std::vector<distributed_query::remote_server_configuration> remote_servers{};
     remote_servers.reserve(names->size());
-    std::unordered_set<std::string> seen_names{};
+    if (! valid_remote_server_names(*names)) {
+        return false;
+    }
     for (std::size_t i = 0; i < names->size(); ++i) {
-        if (! distributed_query::valid_remote_catalog_identifier((*names)[i])) {
-            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains an invalid identifier";
-            return false;
-        }
-        // "local" names the coordinator itself as a location (L3-03)
-        if ((*names)[i] == "local") {
-            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name must not be local";
-            return false;
-        }
-        if (! seen_names.emplace((*names)[i]).second) {
-            LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains a duplicate name:"
-                          << (*names)[i];
-            return false;
-        }
         if ((*uris)[i].empty() || ! distributed_query::valid_remote_server_uri((*uris)[i], secure_values[i])) {
             LOG_LP(ERROR) << "invalid configuration - distributed_query_client.uri contains unsupported value: scheme="
                           << distributed_query::remote_server_uri_scheme((*uris)[i]);
@@ -176,15 +202,8 @@ bool process_distributed_query_client_config(
             distributed_query::root_certificate_source::none,
             {},
         };
-        if (remote_server.secure) {
-            if (boost::algorithm::iequals(root_cert_values[i], "grpc_default")) {
-                remote_server.root_certificate = distributed_query::root_certificate_source::grpc_default_roots;
-            } else if (auto pem = read_root_certificate(cfg, root_cert_values[i]); pem) {
-                remote_server.root_certificate = distributed_query::root_certificate_source::pem;
-                remote_server.pem_root_certs = std::move(*pem);
-            } else {
-                return false;
-            }
+        if (remote_server.secure && ! set_root_certificate(cfg, root_cert_values[i], remote_server)) {
+            return false;
         }
         remote_servers.emplace_back(std::move(remote_server));
     }

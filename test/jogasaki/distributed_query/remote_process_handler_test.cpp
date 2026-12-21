@@ -779,7 +779,7 @@ TEST_F(remote_process_handler_test, escaped_task_exception_discards_job_before_n
         return handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(large_row_block()), [&] {
             if (flushed && !thrown) {
                 thrown = true;
-                throw std::runtime_error("flush check failed");
+                throw 42;
             }
             return false;
         }, [&](std::string_view) {

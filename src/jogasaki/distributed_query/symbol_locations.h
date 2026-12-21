@@ -37,6 +37,7 @@
 #include <yugawara/variable/provider.h>
 
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
+#include <jogasaki/distributed_query/remote_server_configuration.h>
 
 namespace jogasaki::distributed_query {
 struct location_info {
@@ -56,12 +57,12 @@ public:
     using id_type = location_info::location_id_type;
 
     /**
-     * @throws std::invalid_argument if a name is empty, "local", or duplicated
+     * @throws std::invalid_argument if a name is empty, local_location_name, or duplicated
      */
     explicit location_registry(std::vector<std::string> const& server_names = {}) {
-        locations_.emplace_back(location_info{location_info::local_location_id, "local"});
+        locations_.emplace_back(location_info{location_info::local_location_id, std::string{local_location_name}});
         for (auto const& name : server_names) {
-            if (name.empty() || name == "local") {
+            if (name.empty() || name == local_location_name) {
                 throw std::invalid_argument("invalid remote location name");
             }
             auto id = static_cast<id_type>(locations_.size());

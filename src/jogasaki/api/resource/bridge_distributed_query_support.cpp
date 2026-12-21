@@ -131,8 +131,8 @@ bool valid_remote_server_names(std::vector<std::string> const& names) {
             LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name contains an invalid identifier";
             return false;
         }
-        // "local" names the coordinator itself as a location (L3-03)
-        if (name == "local") {
+        // the local location is the coordinator itself (L3-03)
+        if (name == distributed_query::local_location_name) {
             LOG_LP(ERROR) << "invalid configuration - distributed_query_client.name must not be local";
             return false;
         }

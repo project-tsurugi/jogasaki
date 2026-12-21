@@ -616,11 +616,11 @@ error_code remote_catalog_manager::reserve_name(remote_catalog_reference const& 
         diagnostic = "remote catalog manager is not available";
         return error_code::sql_execution_exception;
     }
-    if (reference.remote_server_name == "local") {
+    if (reference.remote_server_name == local_location_name) {
         diagnostic = "remote server name 'local' is reserved";
         return error_code::sql_execution_exception;
     }
-    if (reference.catalog_name == "local") {
+    if (reference.catalog_name == local_location_name) {
         // the name of the current catalog (L3-03)
         diagnostic = "remote catalog name 'local' is reserved";
         return error_code::sql_execution_exception;

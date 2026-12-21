@@ -36,7 +36,7 @@ error_code execute_create_foreign_catalog(
         diagnostic = "invalid remote catalog or server name";
         return error_code::sql_execution_exception;
     }
-    if (reference.catalog_name == "local") {
+    if (reference.catalog_name == local_location_name) {
         // the name of the current catalog (L3-03), rejected like an invalid name before the existence checks
         diagnostic = "remote catalog name 'local' is reserved";
         return error_code::sql_execution_exception;
@@ -49,7 +49,7 @@ error_code execute_create_foreign_catalog(
         diagnostic = "remote catalog already exists: " + reference.catalog_name;
         return error_code::target_already_exists_exception;
     }
-    if (reference.remote_server_name == "local") {
+    if (reference.remote_server_name == local_location_name) {
         diagnostic = "remote server name 'local' is reserved";
         return error_code::sql_execution_exception;
     }

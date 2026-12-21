@@ -79,7 +79,11 @@ protected:
             out.unsigned_integer(location->id);
             out.property_end();
             out.property_begin("location_name");
-            out.string(location->server.empty() ? "local" : location->server);
+            if (location->server.empty()) {
+                out.string(distributed_query::local_location_name);
+            } else {
+                out.string(location->server);
+            }
             out.property_end();
         }
     }

@@ -112,17 +112,28 @@ public:
      * @brief factory function to construct the new parquet_writer object
      * @param meta metadata of the written records
      * @param opt writer options
+     * @param error_message if not nullptr, receives the reason when opening the file fails
      * @return newly created object on success
      * @return nullptr otherwise
      */
-    static std::shared_ptr<parquet_writer>
-    open(maybe_shared_ptr<meta::external_record_meta> meta, std::string_view path, parquet_writer_option opt);
+    static std::shared_ptr<parquet_writer> open(
+        maybe_shared_ptr<meta::external_record_meta> meta,
+        std::string_view path,
+        parquet_writer_option opt,
+        std::string* error_message = nullptr
+    );
 
     /**
      * @brief accessor to the (approx.) maximum size stored in a row group
      * @details 0 is returned if max is not set
      */
     [[nodiscard]] std::size_t row_group_max_records() const noexcept override;
+
+    /**
+     * @brief accessor to the reason of the last failure
+     * @return the message describing why the last operation failed, or empty if no failure occurred
+     */
+    [[nodiscard]] std::string_view error_message() const noexcept override;
 
 private:
     class impl;

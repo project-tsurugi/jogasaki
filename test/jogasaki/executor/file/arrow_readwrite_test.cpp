@@ -991,5 +991,39 @@ TEST_F(arrow_readwrite_test, record_size_for_types) {
     verify_single_field_record_size(mock::typed_nullable_record<kind::time_of_day>(std::tuple{meta::time_of_day_type(false)}, t12_0_0), 8);
     verify_single_field_record_size(mock::typed_nullable_record<kind::time_point>(std::tuple{meta::time_point_type(false)}, tp2000_1_1_12_0_0), 8);
 }
+
+TEST_F(arrow_readwrite_test, write_fails_in_later_column) {
+    // the later column fails after the former column is written, which made the columns have different lengths
+    // and crashed the server on closing the file
+    boost::filesystem::path p{path()};
+    p = p / "write_fails_in_later_column.arrow";
+    std::tuple types{meta::field_type{meta::field_enum_tag<kind::int4>}, meta::time_point_type(false)};
+    auto valid = mock::typed_nullable_record<kind::int4, kind::time_point>(
+        types,
+        1,
+        time_point{date{2000, 1, 1}, time_of_day{0, 0, 0}}
+    );
+    // 2300-01-01 is outside the int64 nanosecond range, which is the default time unit
+    auto invalid = mock::typed_nullable_record<kind::int4, kind::time_point>(
+        types,
+        2,
+        time_point{date{2300, 1, 1}, time_of_day{0, 0, 0}}
+    );
+    auto writer = arrow_writer::open(
+        std::make_shared<meta::external_record_meta>(
+            valid.record_meta(),
+            std::vector<std::optional<std::string>>{"C0", "C1"}
+        ), p.string());
+    ASSERT_TRUE(writer);
+
+    EXPECT_TRUE(writer->write(valid.ref()));
+    EXPECT_FALSE(writer->write(invalid.ref()));
+    EXPECT_NE(std::string_view::npos, writer->error_message().find("column=1")) << writer->error_message();
+
+    // the writer rejects the records after the failure, and closing it fails without crashing
+    EXPECT_FALSE(writer->write(valid.ref()));
+    EXPECT_FALSE(writer->close());
+}
+
 }
 

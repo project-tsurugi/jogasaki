@@ -16,7 +16,10 @@
 #include "dump_channel_writer.h"
 
 #include <algorithm>
+#include <memory>
 #include <ostream>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -70,20 +73,22 @@ io::write_result dump_channel_writer::write(accessor::record_ref rec) {
         auto fn = create_file_name(parent_->prefix(), cfg_);
         boost::filesystem::path p(std::string{parent_->directory()});
         p = p / fn;
+        std::string reason{};
         if(cfg_.file_format_ == dump_file_format_kind::arrow) {
             file::arrow_writer_option opt{};
             opt.record_batch_size(cfg_.record_batch_size_);
             opt.record_batch_in_bytes(cfg_.record_batch_in_bytes_);
             opt.use_fixed_size_binary_for_char(cfg_.arrow_use_fixed_size_binary_for_char_);
             opt.time_unit(cfg_.time_unit_kind_);
-            file_writer_ = file::arrow_writer::open(parent_->meta(), p.string(), opt);
+            file_writer_ = file::arrow_writer::open(parent_->meta(), p.string(), opt, std::addressof(reason));
         } else {
             file::parquet_writer_option opt{};
             opt.time_unit(cfg_.time_unit_kind_);
-            file_writer_ = file::parquet_writer::open(parent_->meta(), p.string(), opt);
+            file_writer_ = file::parquet_writer::open(parent_->meta(), p.string(), opt, std::addressof(reason));
         }
         if (! file_writer_) {
             VLOG_LP(log_error) << "dump file creation failed on path " << p.string();
+            error_message_ = "failed to create dump file: " + reason;
             return io::write_result::error;
         }
 
@@ -98,6 +103,7 @@ io::write_result dump_channel_writer::write(accessor::record_ref rec) {
         }
     }
     if(auto res = file_writer_->write(rec); ! res) {
+        error_message_ = std::string{file_writer_->error_message()};
         return io::write_result::error;
     }
 
@@ -118,6 +124,10 @@ void dump_channel_writer::write_file_path(std::string_view path) {
     writer_->write(ref);
     writer_->flush();
     parent_->add_output_file(path);
+}
+
+std::string_view dump_channel_writer::error_message() const noexcept {
+    return error_message_;
 }
 
 void dump_channel_writer::close_file_writer() {

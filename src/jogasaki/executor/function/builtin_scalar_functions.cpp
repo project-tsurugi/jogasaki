@@ -78,6 +78,7 @@
 #include <jogasaki/utils/fail.h>
 #include <jogasaki/utils/round.h>
 #include <jogasaki/utils/string_utils.h>
+#include <jogasaki/utils/utf8_utils.h>
 namespace jogasaki::executor::function {
 
 using takatori::util::sequence_view;
@@ -637,89 +638,33 @@ data::any localtimestamp(
 }
 
 namespace impl {
-enum class encoding_type { ASCII_1BYTE, UTF8_2BYTE, UTF8_3BYTE, UTF8_4BYTE, INVALID };
-//
-//  mizugaki/src/mizugaki/parser/sql_scanner.ll
-//  ASCII   [\x00-\x7f]
-//  UTF8_2  [\xc2-\xdf]
-//  UTF8_3  [\xe0-\xef]
-//  UTF8_4  [\xf0-\xf4]
-//  U       [\x80-\xbf]
-//
+using utils::detect_next_encoding;
+using utils::get_byte;
 
-static bool is_continuation_byte(unsigned char c) { return (c & 0xC0U) == 0x80U; }
-static encoding_type detect_next_encoding(std::string_view view, const size_t offset) {
-    if (view.empty()) return encoding_type::INVALID;
-    if (offset >= view.size()) return encoding_type::INVALID;
-    const auto offset_2nd = offset + 1;
-    const auto offset_3rd = offset + 2;
-    auto first            = static_cast<unsigned char>(view[offset]);
-    if (first <= 0x7FU) { return encoding_type::ASCII_1BYTE; }
-    if (first >= 0xC2U && first <= 0xDFU) {
-        return (offset_2nd < view.size() && is_continuation_byte(view[offset_2nd]))
-                   ? encoding_type::UTF8_2BYTE
-                   : encoding_type::INVALID;
-    }
-    if (first >= 0xE0U && first <= 0xEFU) {
-        return (offset_3rd < view.size() && is_continuation_byte(view[offset_2nd]) &&
-                   is_continuation_byte(view[offset_3rd]))
-                   ? encoding_type::UTF8_3BYTE
-                   : encoding_type::INVALID;
-    }
-    if (first >= 0xF0U && first <= 0xF4U) {
-        const auto offset_4th = offset + 3;
-        return (offset_4th < view.size() && is_continuation_byte(view[offset_2nd]) &&
-                   is_continuation_byte(view[offset_3rd]) && is_continuation_byte(view[offset_4th]))
-                   ? encoding_type::UTF8_4BYTE
-                   : encoding_type::INVALID;
-    }
-    return encoding_type::INVALID;
-}
-static size_t get_byte(encoding_type e) {
-    switch (e) {
-        case encoding_type::ASCII_1BYTE: return 1;
-        case encoding_type::UTF8_2BYTE: return 2;
-        case encoding_type::UTF8_3BYTE: return 3;
-        case encoding_type::UTF8_4BYTE: return 4;
-        case encoding_type::INVALID: return 0;
-    }
-    return 0;
-}
-static size_t get_start_index_byte(
-    std::string_view view, const int64_t zero_based_start, bool is_character_type) {
-    if (!is_character_type) { return zero_based_start; }
-    size_t tmp_byte = 0;
-    size_t offset   = 0;
-    for (int64_t i = 0; i < zero_based_start; ++i) {
-        tmp_byte = get_byte(detect_next_encoding(view, offset));
-        offset += tmp_byte;
-    }
-    // offset is sum of tmp_bytes
-    return offset;
-}
-static size_t get_size_byte(std::string_view view, const size_t start_byte, const size_t letter_count,
-    bool is_character_type) {
-    if (!is_character_type) { return letter_count; }
-    size_t tmp_byte = 0;
-    size_t offset   = start_byte;
-    for (size_t i = 0; i < letter_count && offset < view.size(); ++i) {
-        tmp_byte = get_byte(detect_next_encoding(view, offset));
-        if (tmp_byte == 0) { break; }
-        offset += tmp_byte;
-    }
-    // offset is sum of tmp_bytes
-    return offset - start_byte;
-}
-static bool is_valid_utf8(std::string_view view) {
-    size_t offset = 0;
-    while (offset < view.size()) {
-        size_t char_size = get_byte(detect_next_encoding(view, offset));
-        if (char_size == 0) { return false; }
-        offset += char_size;
+/**
+ * @brief Validates the UTF-8 text and finds the byte range of the given characters in a single pass.
+ * @param view the text to inspect
+ * @param start the zero-based index of the first character
+ * @param length the number of characters, or empty to the end of the text
+ * @param[out] start_byte the byte offset of the first character, or the text size if the text is shorter
+ * @param[out] end_byte the byte offset just after the last character, clamped to the text size
+ * @return true if the text is well-formed UTF-8, false otherwise
+ */
+static bool find_character_range(std::string_view view, std::size_t start, std::optional<std::size_t> length,
+    std::size_t& start_byte, std::size_t& end_byte) {
+    start_byte = view.size();
+    end_byte   = view.size();
+    std::size_t offset = 0;
+    for (std::size_t index = 0; offset < view.size(); ++index) {
+        if (index == start) { start_byte = offset; }
+        if (length && index >= start && index - start == *length) { end_byte = offset; }
+        std::uint32_t code_point{};
+        auto size = utils::decode_utf8_character(view, offset, code_point);
+        if (size == 0) { return false; }
+        offset += size;
     }
     return true;
 }
-
 static std::optional<size_t> get_utf8_length(std::string_view view) {
     size_t offset = 0;
     size_t count  = 0;
@@ -742,26 +687,20 @@ static data::any extract_substring(std::string_view view, TypeTag type_tag, int6
         static_cast<std::size_t>(zero_based_start) >= view_size) {
         return {};
     }
-    const auto start_byte = impl::get_start_index_byte(view, zero_based_start, is_character_type);
-    if (start_byte >= view_size) { return {}; }
-    std::string_view sub_view;
+    const auto start = static_cast<std::size_t>(zero_based_start);
+    std::optional<std::size_t> length{};
     if (casted_length) {
-        const auto casted_length_value = casted_length.value();
-        if (casted_length_value == 0) { return data::any{type_tag, ""}; }
-        if (casted_length_value > 0) {
-            const auto substr_length_byte =
-                impl::get_size_byte(view, start_byte, casted_length_value, is_character_type);
-            if (view_size < substr_length_byte + start_byte) {
-                sub_view = view.substr(start_byte, view_size - start_byte);
-            } else {
-                sub_view = view.substr(start_byte, substr_length_byte);
-            }
-        } else {
-            return {};
-        }
-    } else {
-        sub_view = view.substr(start_byte);
+        if (*casted_length < 0) { return {}; }
+        length = static_cast<std::size_t>(*casted_length);
     }
+    std::size_t start_byte = start;
+    std::size_t end_byte = length ? start + std::min(*length, view_size - start) : view_size;
+    if constexpr (is_character_type) {
+        if (!impl::find_character_range(view, start, length, start_byte, end_byte)) { return {}; }
+        if (start_byte >= view_size) { return {}; }
+    }
+    if (length && *length == 0) { return data::any{type_tag, ""}; }
+    auto sub_view = view.substr(start_byte, end_byte - start_byte);
     return data::any{type_tag, sub_view};
 }
 template <typename T, typename Func>
@@ -788,32 +727,24 @@ static int64_t abs_val(int64_t x) {
     return (x + mask) ^ mask; // NOLINT(hicpp-signed-bitwise)
 }
 
-static size_t count_utf8_chars(std::string_view str, size_t i) {
-    size_t offset     = 0;
-    size_t char_count = 1;
-    while (offset < i) {
-        char_count++;
-        size_t char_size = get_byte(detect_next_encoding(str, offset));
-        if (offset + char_size >= i) break;
-        offset += char_size;
-    }
-    return char_count;
-}
+/**
+ * @brief Validates the UTF-8 text and finds the 1-origin character position of the pattern in a single pass.
+ * @details The pattern only matches at character boundaries.
+ * @param substr the pattern to find
+ * @param str the text to search
+ * @return the character position (0 if not found), or empty if the text is not well-formed UTF-8
+ */
 static data::any extract_position(std::string_view substr, std::string_view str) {
-    const std::size_t str_size    = str.size();
-    const std::size_t substr_size = substr.size();
-    std::size_t pos               = std::string_view::npos;
-    for (std::size_t i = 0; i + substr_size <= str_size; ++i) {
-        if (std::memcmp(str.data() + i, substr.data(), substr_size) == 0) {
-            pos = i;
-            break;
-        }
+    std::size_t position = 0;
+    std::size_t offset = 0;
+    for (std::size_t index = 1; offset < str.size(); ++index) {
+        if (position == 0 && str.compare(offset, substr.size(), substr) == 0) { position = index; }
+        std::uint32_t code_point{};
+        auto size = utils::decode_utf8_character(str, offset, code_point);
+        if (size == 0) { return {}; }
+        offset += size;
     }
-    if (pos == std::string_view::npos) {
-        return data::any{std::in_place_type<runtime_t<kind::int8>>, 0};
-    }
-    const std::size_t char_count = count_utf8_chars(str, pos);
-    return data::any{std::in_place_type<runtime_t<kind::int8>>, char_count};
+    return data::any{std::in_place_type<runtime_t<kind::int8>>, position};
 }
 
 static data::any round_decimal(data::any src, int32_t precision, evaluator_context& ctx,
@@ -954,7 +885,6 @@ data::any substring(evaluator_context&, sequence_view<data::any> args) {
     if (src.type_index() == data::any::index<accessor::text>) {
         auto text = src.to<runtime_t<kind::character>>();
         auto str  = static_cast<std::string_view>(text);
-        if (!impl::is_valid_utf8(str)) { return {}; }
         return impl::extract_substring(
             str, std::in_place_type<runtime_t<kind::character>>, zero_based_start, casted_length);
     }
@@ -1053,8 +983,6 @@ data::any position(evaluator_context&, sequence_view<data::any> args) {
         if (rstr.type_index() == data::any::index<accessor::text>) {
             auto rtext = rstr.to<runtime_t<kind::character>>();
             auto str   = static_cast<std::string_view>(rtext);
-            if (!impl::is_valid_utf8(str)) { return {}; }
-            if (str.empty()) { return data::any{std::in_place_type<runtime_t<kind::int8>>, 0}; }
             return impl::extract_position(substr, str);
         }
     }

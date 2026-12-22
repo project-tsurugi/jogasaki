@@ -63,7 +63,7 @@ TEST(symbol_locations_test, finds_remote_table_without_enumerating_the_catalog) 
     EXPECT_EQ("worker", query.of(*locations.begin()).name);
     // A configured server that holds no table of the snapshot is not an available location.
     EXPECT_EQ((symbol_locations::id_set_type{0, *locations.begin()}), query.available_location_ids());
-    EXPECT_THROW(query.of(*registry->find("unused")), std::out_of_range);
+    EXPECT_THROW((void) query.of(*registry->find("unused")), std::out_of_range);
     EXPECT_EQ(0U, storage->enumerations);
 }
 
@@ -110,7 +110,7 @@ TEST(symbol_locations_test, same_names_use_identity_and_snapshot_keeps_catalog_a
     snapshot.reset(); catalog.reset();
     EXPECT_FALSE(weak.expired());
     EXPECT_EQ(remote_id, *query.find(*remote_table).begin());
-    EXPECT_THROW(query.of(999), std::out_of_range);
+    EXPECT_THROW((void) query.of(999), std::out_of_range);
 }
 TEST(symbol_locations_test, only_registered_local_callable_and_variable_identities_are_local) {
     auto functions = std::make_shared<yugawara::function::configurable_provider>();

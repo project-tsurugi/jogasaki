@@ -128,7 +128,9 @@ public:
             available_.insert(*id);
         }
     }
-    [[nodiscard]] remote_catalog_snapshot::catalogs_type const& external_catalogs() const noexcept { return snapshot_->catalogs(); }
+    [[nodiscard]] remote_catalog_snapshot::catalogs_type const& external_catalogs() const noexcept {
+        return snapshot_->catalogs();
+    }
     /**
      * @throws std::out_of_range if the ID is not one of available_location_ids()
      */

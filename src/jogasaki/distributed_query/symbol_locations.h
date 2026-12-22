@@ -128,18 +128,18 @@ public:
             available_.insert(*id);
         }
     }
-    remote_catalog_snapshot::catalogs_type const& external_catalogs() const noexcept { return snapshot_->catalogs(); }
+    [[nodiscard]] remote_catalog_snapshot::catalogs_type const& external_catalogs() const noexcept { return snapshot_->catalogs(); }
     /**
      * @throws std::out_of_range if the ID is not one of available_location_ids()
      */
-    location_info const& of(id_type id) const {
+    [[nodiscard]] location_info const& of(id_type id) const {
         if (available_.count(id) == 0) {
             throw std::out_of_range("unknown location");
         }
         return registry_->of(id);
     }
-    id_set_type const& available_location_ids() const noexcept { return available_; }
-    id_set_type find(yugawara::storage::table const& table) const {
+    [[nodiscard]] id_set_type const& available_location_ids() const noexcept { return available_; }
+    [[nodiscard]] id_set_type find(yugawara::storage::table const& table) const {
         if (auto const* server = snapshot_->remote_server(table)) {
             // The constructor has checked that every server of the snapshot is configured.
             if (auto id = registry_->find(*server)) {
@@ -152,13 +152,13 @@ public:
         }
         return {};
     }
-    id_set_type find(yugawara::function::declaration const& symbol) const {
+    [[nodiscard]] id_set_type find(yugawara::function::declaration const& symbol) const {
         return contains(functions_, symbol) ? id_set_type{0} : id_set_type{};
     }
-    id_set_type find(yugawara::aggregate::declaration const& symbol) const {
+    [[nodiscard]] id_set_type find(yugawara::aggregate::declaration const& symbol) const {
         return contains(aggregates_, symbol) ? id_set_type{0} : id_set_type{};
     }
-    id_set_type find(yugawara::variable::declaration const& symbol) const {
+    [[nodiscard]] id_set_type find(yugawara::variable::declaration const& symbol) const {
         return contains(variables_, symbol) ? id_set_type{0} : id_set_type{};
     }
 

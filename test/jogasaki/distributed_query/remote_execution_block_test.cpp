@@ -54,7 +54,6 @@
 
 #include <tateyama/proto/distributed_query/remote_execution_block.pb.h>
 
-#include <jogasaki/proto/distributed_query/remote_execution_block.pb.h>
 #include <jogasaki/proto/distributed_query/portable_type.pb.h>
 #include <jogasaki/distributed_query/remote_execution_block.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
@@ -63,7 +62,6 @@
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
 #include <jogasaki/distributed_query/remote_execution_graph_builder.h>
 #include <jogasaki/distributed_query/remote_execution_graph_compiler.h>
-#include <jogasaki/test_utils/int8_remote_result.h>
 #include <jogasaki/distributed_query/remote_process_execution_block_shape.h>
 #include <jogasaki/executor/process/process_preparation.h>
 #include <jogasaki/executor/process/processor_info.h>
@@ -91,34 +89,6 @@ std::shared_ptr<executor::process::processor_info> create_empty_processor_info()
         return result;
     }();
     return std::make_shared<executor::process::processor_info>(graph, yugawara::compiled_info{});
-}
-
-TEST(remote_execution_result_test, round_trips_multiple_rows_columns_and_null) {
-    test_utils::int8_remote_result source{
-        {{0, "int8()", false, distributed_query::encode_remote_type(type::int8{})},
-         {1, "int8()", true, distributed_query::encode_remote_type(type::int8{})}},
-        {{10, 20}, {30, std::nullopt}},
-    };
-
-    auto payload = test_utils::serialize_int8_remote_result(source);
-    std::string error{};
-    auto result = test_utils::deserialize_int8_remote_result(payload, error);
-
-    ASSERT_TRUE(result) << error;
-    ASSERT_EQ(2, result->columns.size());
-    ASSERT_EQ(2, result->rows.size());
-    EXPECT_EQ(10, result->rows[0][0]);
-    EXPECT_EQ(20, result->rows[0][1]);
-    EXPECT_EQ(30, result->rows[1][0]);
-    EXPECT_FALSE(result->rows[1][1]);
-}
-
-TEST(remote_execution_result_test, does_not_supply_a_missing_type_payload) {
-    test_utils::int8_remote_result source{{{0, "int8()", false}}, {{7}}};
-    auto payload = test_utils::serialize_int8_remote_result(source);
-    std::string error{};
-    EXPECT_FALSE(distributed_query::deserialize_remote_execution_result(payload, error));
-    EXPECT_EQ("invalid remote result schema", error);
 }
 
 class test_graph_resolver final : public distributed_query::remote_execution_graph_resolver {
@@ -1160,24 +1130,5 @@ TEST(remote_execution_block_test, rejects_non_graph) {
 }
 
 } // namespace
-
-TEST(remote_execution_result_test, rejects_version_legacy_rows_and_duplicate_columns) {
-    for (int sample = 0; sample != 3; ++sample) {
-        SCOPED_TRACE(sample);
-        jogasaki::proto::distributed_query::RemoteExecutionResult message{};
-        message.set_version(sample == 0 ? 1 : 2);
-        if (sample == 1) message.add_rows();
-        if (sample == 2) {
-            for (int i = 0; i != 2; ++i) {
-                auto* column = message.mutable_schema()->add_columns();
-                column->set_column_id(1055);
-                column->set_type_payload(distributed_query::encode_remote_type(type::int8{}));
-            }
-        }
-        std::string error{};
-        EXPECT_FALSE(distributed_query::deserialize_remote_execution_result(message.SerializeAsString(), error));
-        EXPECT_FALSE(error.empty());
-    }
-}
 
 } // namespace jogasaki::testing

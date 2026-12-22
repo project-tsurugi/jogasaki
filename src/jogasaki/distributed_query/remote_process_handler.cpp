@@ -24,9 +24,6 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
-#include <google/protobuf/io/coded_stream.h>
-#include <google/protobuf/io/zero_copy_stream_impl_lite.h>
-#include <google/protobuf/wire_format_lite.h>
 
 #include <takatori/plan/forward.h>
 #include <takatori/relation/step/offer.h>
@@ -53,7 +50,6 @@
 #include <jogasaki/distributed_query/remote_execution_block_decoder.h>
 #include <jogasaki/distributed_query/remote_execution_graph_builder.h>
 #include <jogasaki/distributed_query/remote_execution_graph_compiler.h>
-#include <jogasaki/distributed_query/remote_execution_result.h>
 #include <jogasaki/distributed_query/remote_record_stream.h>
 #include <jogasaki/executor/common/graph.h>
 #include <jogasaki/executor/exchange/forward/step.h>
@@ -75,7 +71,6 @@
 #include <jogasaki/executor/process/step.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/plan/compiler.h>
-#include <jogasaki/proto/distributed_query/remote_execution_block.pb.h>
 #include <jogasaki/scheduler/flat_task.h>
 #include <jogasaki/scheduler/serial_task_scheduler.h>
 #include <jogasaki/utils/field_types.h>
@@ -208,18 +203,13 @@ private:
 // so this object is accessed by one thread only and needs no lock.
 class bounded_remote_result {
 public:
-    bounded_remote_result(remote_execution_result const& result, meta::record_meta const& meta,
-                          dq::remote_process_handler::result_sink sink,
-                          dq::remote_process_handler::record_sink const& records,
+    bounded_remote_result(meta::record_meta const& meta, dq::remote_process_handler::record_sink const& records,
                           std::function<bool()> const& cancelled)
-        : header_(records ? std::string{} : serialize_remote_execution_result(result)), payload_(header_), meta_(std::addressof(meta)), sink_(std::move(sink)) {
-        if (records) {
-            records_ = std::make_unique<remote_record_stream_writer>([records](auto const& batch) {
-                std::vector<std::string> rows{batch.record_list().begin(), batch.record_list().end()};
-                return records(rows) ? error_code::none : error_code::request_canceled;
-            }, remote_message_limit, cancelled);
-        }
-    }
+        : records_([records](auto const& batch) {
+              std::vector<std::string> rows{batch.record_list().begin(), batch.record_list().end()};
+              return records(rows) ? error_code::none : error_code::request_canceled;
+          }, remote_message_limit, cancelled),
+          meta_(std::addressof(meta)) {}
     bool write(accessor::record_ref record) {
         // Runs inside an executor task; no exception may escape to the scheduler.
         try {
@@ -232,7 +222,7 @@ public:
     }
     bool finish() {
         try {
-            return !overflow_ && !failed_ && (records_ ? update_status(records_->finish()) : (!sink_ || flush_payload()));
+            return !overflow_ && !failed_ && update_status(records_.finish());
         } catch (...) {
             internal_error_ = true;
             failed_ = true;
@@ -247,7 +237,6 @@ public:
         if (internal_error_) return remote_output_failure(error_code::sql_execution_exception);
         return remote_output_failure(failed_ ? error_code::request_canceled : error_code::sql_execution_exception);
     }
-    std::string release() { return sink_ || records_ ? std::string{} : std::move(payload_); }
 
 private:
     bool update_status(error_code code) {
@@ -257,68 +246,22 @@ private:
     }
     bool write_impl(accessor::record_ref record) {
         auto row = encode_remote_record(record, *meta_);
-        if (records_) {
-            if (!update_status(records_->append(row))) return false;
-            record_bytes_ += row.size();
-            if (record_bytes_ >= std::size_t{1024} * 1024U) {
-                record_bytes_ = 0;
-                return update_status(records_->flush());
-            }
-            return true;
+        if (!update_status(records_.append(row))) return false;
+        record_bytes_ += row.size();
+        if (record_bytes_ >= std::size_t{1024} * 1024U) {
+            record_bytes_ = 0;
+            return update_status(records_.flush());
         }
-        using wire = google::protobuf::internal::WireFormatLite;
-        constexpr auto field = proto::distributed_query::RemoteExecutionResult::kEncodedRowsFieldNumber;
-        auto overhead = static_cast<std::size_t>(wire::TagSize(field, wire::TYPE_BYTES)) +
-                        google::protobuf::io::CodedOutputStream::VarintSize32(static_cast<std::uint32_t>(row.size()));
-        // Reserve the outer sequence/tag/length envelope. Never split an encoded record.
-        auto limit = std::size_t{64} * 1024U * 1024U - (sink_ ? 32U : 0U);
-        if (overflow_ || failed_) {
-            return false;
-        }
-        if (header_.size() > limit || row.size() > limit - header_.size() ||
-            overhead > limit - header_.size() - row.size()) {
-            overflow_ = true;
-            return false;
-        }
-        if (sink_ && payload_.size() > header_.size() &&
-            (payload_.size() >= std::size_t{1024} * 1024U || row.size() + overhead > limit - payload_.size())) {
-            if (!flush_payload()) {
-                return false;
-            }
-        }
-        if (payload_.size() > limit || row.size() + overhead > limit - payload_.size()) {
-            overflow_ = true;
-            return false;
-        }
-        google::protobuf::io::StringOutputStream stream{&payload_};
-        google::protobuf::io::CodedOutputStream out{&stream};
-        wire::WriteBytes(field, row, &out);
         return true;
     }
-    bool flush_payload() {
-        try {
-            if (!sink_(payload_)) {
-                failed_ = true;
-                return false;
-            }
-        } catch (...) {
-            internal_error_ = true;
-            failed_ = true;
-            return false;
-        }
-        payload_ = header_;
-        return true;
-    }
-    std::unique_ptr<remote_record_stream_writer> records_{};
+    remote_record_stream_writer records_;
     std::size_t record_bytes_{};
-    std::string header_{};
-    std::string payload_{};
     meta::record_meta const* meta_{};
-    dq::remote_process_handler::result_sink sink_{};
     bool overflow_{};
     bool failed_{};
     bool internal_error_{};
 };
+
 class remote_result_writer final : public executor::io::record_writer {
 public:
     remote_result_writer(bounded_remote_result& result, executor::io::record_writer& writer)
@@ -567,10 +510,9 @@ validate_output_types(remote_execution_block const& block) {
 }
 
 static dq::remote_process_result
-execute_remote_graph(api::impl::database& database, remote_execution_block const& block,
-                     takatori::relation::graph_type const& graph, remote_execution_graph_compile_result const& compiled,
+execute_remote_graph(api::impl::database& database, takatori::relation::graph_type const& graph,
+                     remote_execution_graph_compile_result const& compiled,
                      executor::exchange::forward::step&& forward, std::function<bool()> const& is_cancelled,
-                     dq::remote_process_handler::result_sink const& sink,
                      dq::remote_process_handler::record_sink const& records, dq::remote_process_observation& observed) {
     std::shared_ptr<transaction_context> transaction{};
     api::transaction_option option{transaction_type_kind::rtx};
@@ -629,9 +571,7 @@ execute_remote_graph(api::impl::database& database, remote_execution_block const
     exchange_map->add_output(0, std::addressof(forward_step));
     executor::process::bind_process_io(process_step, std::move(exchange_map));
 
-    remote_execution_result remote_result{};
-    remote_result.columns = block.result_schema;
-    bounded_remote_result result{remote_result, *forward_step.output_meta(), sink, records, is_cancelled};
+    bounded_remote_result result{*forward_step.output_meta(), records, is_cancelled};
     process_step.executor_factory(std::make_shared<executor::process::abstract::process_executor_factory>(
         [&process_step, &result](std::shared_ptr<executor::process::abstract::processor> processor,
                                  std::vector<std::shared_ptr<executor::process::abstract::task_context>> contexts) {
@@ -700,36 +640,21 @@ execute_remote_graph(api::impl::database& database, remote_execution_block const
     }
     abort_guard.release();
 
-    auto encoded = result.release();
-    if (encoded.size() > std::size_t{64} * 1024U * 1024U) {
-        return {false, {}, "remote result exceeds 64 MiB", remote_error::resource_exhausted};
-    }
     observed.phase = "done";
-    return {true, std::move(encoded), {}};
+    return {true, {}, {}};
 }
 
 remote_process_handler::remote_process_handler(api::database& database) noexcept
     : database_(std::addressof(database)) {}
 
-dq::remote_process_result remote_process_handler::operator()(std::string_view payload) { return execute(payload, {}); }
-
-dq::remote_process_result remote_process_handler::execute(std::string_view payload,
-                                                          cancellation_check const& is_cancelled) {
-    return execute_impl(payload, is_cancelled, {});
+// The interface requires this entry, but it has no way to return records. The RPC service calls execute_records().
+dq::remote_process_result remote_process_handler::operator()(std::string_view /* payload */) {
+    return {false, {}, "remote record sink is required", remote_error::invalid_request};
 }
 
 dq::remote_process_result remote_process_handler::execute_records(std::string_view payload,
     cancellation_check const& is_cancelled, record_sink const& sink) {
     if (!sink) return {false, {}, "remote record sink is required", remote_error::invalid_request};
-    return execute_impl(payload, is_cancelled, {}, sink);
-}
-
-dq::remote_process_result remote_process_handler::execute_stream(std::string_view payload,
-                                                                 cancellation_check const& is_cancelled,
-                                                                 result_sink const& sink) {
-    if (!sink) {
-        return {false, {}, "remote result sink is required", remote_error::invalid_request};
-    }
     return execute_impl(payload, is_cancelled, sink);
 }
 
@@ -779,7 +704,6 @@ validate_result_schema(remote_execution_block const& block, meta::record_meta co
 // Decode, validation, transaction setup, and result streaming intentionally share one ordered failure path.
 dq::remote_process_result remote_process_handler::execute_impl(std::string_view payload,
                                                                cancellation_check const& is_cancelled,
-                                                               result_sink const& sink,
                                                                record_sink const& records) {
     auto& database = api::impl::get_impl(*database_);
     [[maybe_unused]] auto inprocess_requests = database.requests_inprocess();
@@ -829,8 +753,8 @@ dq::remote_process_result remote_process_handler::execute_impl(std::string_view 
     dq::remote_process_observation observed{};
     dq::remote_process_result result{};
     try {
-        result = execute_remote_graph(api::impl::get_impl(*database_), *decoded.block, *graph.graph, compiled,
-                                std::move(forward), is_cancelled, sink, records, observed);
+        result = execute_remote_graph(api::impl::get_impl(*database_), *graph.graph, compiled,
+                                std::move(forward), is_cancelled, records, observed);
     } catch (std::exception const& e) {
         result = {false, {}, e.what(), remote_error::internal};
     } catch (...) {

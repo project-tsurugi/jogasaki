@@ -54,7 +54,9 @@
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
 #include <jogasaki/distributed_query/remote_execution_block_decoder.h>
 #include <jogasaki/test_utils/int8_remote_result.h>
+#include <jogasaki/test_utils/remote_process_run.h>
 #include <jogasaki/distributed_query/remote_process_handler.h>
+#include <jogasaki/distributed_query/remote_record_stream.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/executor/expr/details/cast_evaluation.h>
 #include <jogasaki/executor/expr/details/decimal_context.h>
@@ -64,7 +66,6 @@
 #include <jogasaki/storage/unique_lock.h>
 #include <jogasaki/storage/storage_manager.h>
 #include <jogasaki/storage/storage_list.h>
-#include <jogasaki/proto/distributed_query/remote_execution_block.pb.h>
 #include <jogasaki/proto/distributed_query/portable_type.pb.h>
 #include <jogasaki/proto/sql/response.pb.h>
 #include <jogasaki/request_cancel_config.h>
@@ -238,7 +239,7 @@ TEST_F(remote_process_handler_test, rebound_worker_process_executes_locally_with
     config->distributed_query_coordinator_enabled(true);
     auto before = db_impl()->transaction_count();
     distributed_query::remote_process_handler handler{*db_};
-    auto result = handler(distributed_query::serialize_remote_execution_block_proto(scan_block()));
+    auto result = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(scan_block()));
     config->distributed_query_coordinator_enabled(was_enabled);
     ASSERT_TRUE(result.success) << result.error;
     std::string error{};
@@ -250,7 +251,7 @@ TEST_F(remote_process_handler_test, rebound_worker_process_executes_locally_with
     EXPECT_EQ(before, db_impl()->transaction_count());
 }
 
-TEST_F(remote_process_handler_test, releases_transaction_registration_after_success_for_all_entry_points) {
+TEST_F(remote_process_handler_test, releases_transaction_registration_after_success) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     execute_statement("INSERT INTO T VALUES (205)");
     auto before = db_impl()->transaction_count();
@@ -258,7 +259,7 @@ TEST_F(remote_process_handler_test, releases_transaction_registration_after_succ
     distributed_query::remote_process_handler handler{*db_};
     // No other SQL or RPC runs concurrently while the test reads transaction_count().
     for (int attempt = 0; attempt < 2; ++attempt) {
-        auto result = handler(payload);
+        auto result = test_utils::run_remote_process(handler, payload);
         ASSERT_TRUE(result.success) << result.error;
         EXPECT_EQ("done", result.observation.phase);
         EXPECT_TRUE(result.observation.local_job_id);
@@ -283,7 +284,7 @@ TEST_F(remote_process_handler_test, releases_transaction_registration_after_succ
         EXPECT_TRUE(records.observation.local_job_id);
         EXPECT_EQ(1, batches);
         EXPECT_EQ(before, db_impl()->transaction_count());
-        auto stream = handler.execute_stream(payload, {}, [&](auto) {
+        auto stream = test_utils::stream_remote_process(handler, payload, {}, [&](auto) {
             EXPECT_EQ(before + 1, db_impl()->transaction_count());
             return true;
         });
@@ -444,13 +445,13 @@ TEST_F(remote_process_handler_test, rejects_missing_worker_definition_without_na
             block.operators.front().kind = distributed_query::remote_operator_kind::find;
             source.find_key_expression_indexes = {0};
         }
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(error_kind::failed_precondition, response.error_kind);
         EXPECT_EQ(before, db_impl()->transaction_count());
         // Malformed IR must still be rejected before consulting the worker's catalog.
         block.scalar_expressions.front().literal_payload.clear();
-        auto malformed = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto malformed = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(malformed.success);
         EXPECT_EQ(error_kind::invalid_request, malformed.error_kind);
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -462,10 +463,10 @@ TEST_F(remote_process_handler_test, resolves_identity_and_rejects_mismatched_col
     execute_statement("INSERT INTO T VALUES(205)");
     distributed_query::remote_process_handler handler{*db_};
     auto valid = scan_block();
-    ASSERT_TRUE(handler(distributed_query::serialize_remote_execution_block_proto(valid)).success);
+    ASSERT_TRUE(test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(valid)).success);
     using error_kind = tateyama::grpc::distributed_query::remote_process_error_kind;
     auto check = [&](distributed_query::remote_execution_block const& block, error_kind expected = error_kind::failed_precondition) {
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(expected, response.error_kind);
     };
@@ -492,17 +493,17 @@ TEST_F(remote_process_handler_test, rejects_recreated_same_name_and_duplicate_de
     execute_statement("DROP TABLE T");
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)", 1258);
     distributed_query::remote_process_handler handler{*db_};
-    auto stale = handler(distributed_query::serialize_remote_execution_block_proto(old));
+    auto stale = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(old));
     EXPECT_FALSE(stale.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::failed_precondition, stale.error_kind);
     auto current = old;
     current.operators[0].source->definition_id = 1258;
-    ASSERT_TRUE(handler(distributed_query::serialize_remote_execution_block_proto(current)).success);
+    ASSERT_TRUE(test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(current)).success);
     auto original = db_impl()->tables()->find_index("T");
     auto duplicate = std::make_shared<yugawara::storage::index>(*original);
     duplicate->simple_name("other");
     db_impl()->tables()->add_index(std::move(duplicate));
-    auto ambiguous = handler(distributed_query::serialize_remote_execution_block_proto(current));
+    auto ambiguous = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(current));
     EXPECT_FALSE(ambiguous.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::failed_precondition, ambiguous.error_kind);
 }
@@ -512,11 +513,11 @@ TEST_F(remote_process_handler_test, accepts_definition_id_zero) {
     auto block = scan_block();
     block.operators[0].source->definition_id = 0;
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_TRUE(response.success) << response.error;
 }
 
-TEST_F(remote_process_handler_test, rejects_missing_sinks_before_cancellation_and_decoding) {
+TEST_F(remote_process_handler_test, rejects_missing_sink_before_cancellation_and_decoding) {
     distributed_query::remote_process_handler handler{*db_};
     std::size_t cancellation_checks{};
     auto cancelled = [&] { ++cancellation_checks; return true; };
@@ -525,11 +526,11 @@ TEST_F(remote_process_handler_test, rejects_missing_sinks_before_cancellation_an
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, records.error_kind);
     EXPECT_EQ("remote record sink is required", records.error);
     EXPECT_TRUE(records.payload.empty());
-    auto stream = handler.execute_stream("not protobuf", cancelled, {});
-    EXPECT_FALSE(stream.success);
-    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, stream.error_kind);
-    EXPECT_EQ("remote result sink is required", stream.error);
-    EXPECT_TRUE(stream.payload.empty());
+    auto direct = handler("not protobuf");
+    EXPECT_FALSE(direct.success);
+    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, direct.error_kind);
+    EXPECT_EQ("remote record sink is required", direct.error);
+    EXPECT_TRUE(direct.payload.empty());
     EXPECT_EQ(0, cancellation_checks);
 }
 TEST_F(remote_process_handler_test, record_sink_reads_fresh_rows_and_nullable_values) {
@@ -632,7 +633,7 @@ TEST_F(remote_process_handler_test, record_sink_rejection_during_execution_stops
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::cancelled, result.error_kind);
     EXPECT_EQ("remote result sink was closed", result.error);
     EXPECT_EQ(1, batches);
-    auto next = handler(distributed_query::serialize_remote_execution_block_proto(scan_block()));
+    auto next = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(scan_block()));
     EXPECT_TRUE(next.success) << next.error;
 }
 TEST_F(remote_process_handler_test, record_sink_exception_during_execution_is_internal) {
@@ -649,59 +650,12 @@ TEST_F(remote_process_handler_test, record_sink_exception_during_execution_is_in
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, result.error_kind);
     EXPECT_EQ(1, batches);
 }
-TEST_F(remote_process_handler_test, stream_sink_rejection_during_execution_stops_output) {
-    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
-    execute_statement("INSERT INTO T VALUES (10), (20), (30)");
-    std::size_t chunks{};
-    auto result = distributed_query::remote_process_handler{*db_}.execute_stream(
-        distributed_query::serialize_remote_execution_block_proto(large_row_block()), {},
-        [&](std::string_view payload) {
-            ++chunks;
-            std::string error{};
-            auto decoded = distributed_query::deserialize_remote_execution_result(payload, error);
-            EXPECT_TRUE(decoded) << error;
-            if (decoded) EXPECT_EQ(1, decoded->encoded_rows.size());
-            return false;
-        });
-    EXPECT_FALSE(result.success);
-    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::cancelled, result.error_kind);
-    EXPECT_EQ("remote result sink was closed", result.error);
-    EXPECT_EQ(1, chunks);
-}
-TEST_F(remote_process_handler_test, stream_emits_schema_for_empty_result) {
-    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
-    distributed_query::remote_process_handler handler{*db_};
-    std::size_t chunks{};
-    auto result = handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(scan_block()), {},
-        [&](std::string_view payload) {
-            ++chunks;
-            std::string error{};
-            auto rows = distributed_query::deserialize_remote_execution_result(payload, error);
-            EXPECT_TRUE(rows);
-            if (rows) { EXPECT_EQ(1, rows->columns.size()); EXPECT_TRUE(rows->encoded_rows.empty()); }
-            return true;
-        });
-    EXPECT_TRUE(result.success) << result.error;
-    EXPECT_TRUE(result.payload.empty());
-    EXPECT_EQ(1, chunks);
-}
-TEST_F(remote_process_handler_test, stream_stops_when_sink_rejects_result) {
-    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
-    execute_statement("INSERT INTO T VALUES(1)");
-    distributed_query::remote_process_handler handler{*db_};
-    std::size_t calls{};
-    auto result = handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(scan_block()), {},
-        [&](std::string_view) { ++calls; return false; });
-    EXPECT_FALSE(result.success);
-    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::cancelled, result.error_kind);
-    EXPECT_EQ(1, calls);
-}
 TEST_F(remote_process_handler_test, scan_observes_cancel_on_rpc_thread) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     execute_statement("INSERT INTO T VALUES (10), (20), (30)");
     std::atomic_int observed{};
     std::atomic_bool on_shared_worker{};
-    auto response = distributed_query::remote_process_handler{*db_}.execute(
+    auto response = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, 
         distributed_query::serialize_remote_execution_block_proto(scan_block()), [&] {
             // The remote job runs on the calling thread, never on the shared worker pool.
             if (scheduler::thread_local_info_.is_worker_thread()) on_shared_worker = true;
@@ -739,7 +693,7 @@ TEST_F(remote_process_handler_single_worker_test, blocked_stream_sink_does_not_o
         if (local.joinable()) local.join();
     }};
     remote = std::thread{[&] {
-        stream_result = distributed_query::remote_process_handler{*db_}.execute_stream(
+        stream_result = test_utils::stream_remote_process(distributed_query::remote_process_handler{*db_}, 
             distributed_query::serialize_remote_execution_block_proto(large_row_block()), {}, [&](std::string_view) {
                 if (scheduler::thread_local_info_.is_worker_thread()) sink_on_shared_worker = true;
                 std::unique_lock lock{mutex};
@@ -774,19 +728,6 @@ TEST_F(remote_process_handler_single_worker_test, blocked_stream_sink_does_not_o
     EXPECT_EQ(4, local_rows);
     EXPECT_FALSE(sink_on_shared_worker.load());
     EXPECT_TRUE(stream_result.success) << stream_result.error;
-}
-TEST_F(remote_process_handler_test, non_standard_sink_exception_during_scan_is_internal_failure) {
-    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
-    execute_statement("INSERT INTO T VALUES (1), (2), (3)");
-    std::size_t calls{};
-    auto response = distributed_query::remote_process_handler{*db_}.execute_stream(
-        distributed_query::serialize_remote_execution_block_proto(large_row_block()), {}, [&](std::string_view) -> bool {
-            ++calls;
-            throw std::runtime_error("stream sink failed");
-        });
-    EXPECT_EQ(1, calls);
-    EXPECT_FALSE(response.success);
-    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, response.error_kind);
 }
 TEST_F(remote_process_handler_test, rpc_cancel_reaches_filtered_scan_when_scan_cancel_is_disabled) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
@@ -833,7 +774,7 @@ TEST_F(remote_process_handler_test, rpc_cancel_reaches_filtered_scan_when_scan_c
     config->req_cancel_config(std::make_shared<request_cancel_config>());
     ASSERT_FALSE(utils::request_cancel_enabled(request_cancel_kind::scan));
     call = std::async(std::launch::async, [&] {
-        return distributed_query::remote_process_handler{*db_}.execute_stream(payload,
+        return test_utils::stream_remote_process(distributed_query::remote_process_handler{*db_}, payload,
             [&] { return ++checks >= cancel_at || force_cancel.load(); },
             [](std::string_view) { return true; });
     });
@@ -854,7 +795,7 @@ TEST_F(remote_process_handler_test, escaped_task_exception_discards_job_before_n
     // The task wrapper converts only std/boost exceptions, so a non-standard exception from the
     // cancellation check inside the scan leaves the serial scheduler while the job is unfinished.
     auto run_failing = [&] {
-        return handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(large_row_block()), [&] {
+        return test_utils::stream_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(large_row_block()), [&] {
             if (flushed && !thrown) {
                 thrown = true;
                 throw 42;
@@ -875,10 +816,10 @@ TEST_F(remote_process_handler_test, escaped_task_exception_discards_job_before_n
 
     // The next RPC on the same thread must see none of the discarded work and complete normally.
     std::size_t rows{};
-    auto next = handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(scan_block()), {},
+    auto next = test_utils::stream_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(scan_block()), {},
         [&](std::string_view payload) {
             std::string error{};
-            auto result = distributed_query::deserialize_remote_execution_result(payload, error);
+            auto result = test_utils::deserialize_remote_execution_result(payload, error);
             EXPECT_TRUE(result) << error;
             if (result) rows += result->encoded_rows.size();
             return true;
@@ -887,7 +828,7 @@ TEST_F(remote_process_handler_test, escaped_task_exception_discards_job_before_n
     EXPECT_EQ(4, rows);
     EXPECT_EQ(before, db_impl()->transaction_count());
 }
-TEST_F(remote_process_handler_test, stops_when_encoded_output_exceeds_limit) {
+TEST_F(remote_process_handler_test, record_total_may_exceed_message_limit) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     std::string sql = "INSERT INTO T VALUES ";
     for (int i = 0; i < 70; ++i) { if (i) sql += ','; sql += '(' + std::to_string(i) + ')'; }
@@ -913,68 +854,23 @@ TEST_F(remote_process_handler_test, stops_when_encoded_output_exceeds_limit) {
     offer.offer->columns[0].source_variable_id = 1;
     block.operators = {block.operators.front(), project, offer};
     block.result_schema = {{0, "character()", true, distributed_query::encode_remote_type(takatori::type::character{takatori::type::varying})}};
-    auto response = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
-    EXPECT_FALSE(response.success);
-    EXPECT_TRUE(response.payload.empty());
-    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::resource_exhausted, response.error_kind);
-}
-TEST_F(remote_process_handler_test, stream_result_total_may_exceed_message_limit) {
-    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
-    std::string sql = "INSERT INTO T VALUES ";
-    for (int i = 0; i < 70; ++i) { if (i) sql += ','; sql += '(' + std::to_string(i) + ')'; }
-    execute_statement(sql);
-    auto block = scan_block();
-    block.values = {0, 1};
-    block.stream_variables = {0, 1};
-    block.result_value_id = 1;
-    auto literal = takatori::value::character{std::string(1024 * 1024, 'x')};
-    distributed_query::remote_scalar_expression expression{};
-
-    expression.kind = distributed_query::remote_scalar_expression_kind::immediate;
-    expression.type_payload = distributed_query::encode_remote_type(takatori::type::character{takatori::type::varying});
-    expression.literal_payload = distributed_query::encode_remote_literal(literal);
-    block.scalar_expressions = {expression};
-    distributed_query::remote_operator project{};
-    project.operator_id = 1;
-    project.kind = distributed_query::remote_operator_kind::project;
-    project.input_value_id = 0; project.output_value_id = 1;
-    project.project_columns = {{1, 0}};
-    auto offer = block.operators.back();
-    offer.operator_id = 2; offer.input_value_id = 1;
-    offer.offer->columns[0].source_variable_id = 1;
-    block.operators = {block.operators.front(), project, offer};
-    block.result_schema = {{0, "character()", true, distributed_query::encode_remote_type(takatori::type::character{takatori::type::varying})}};
-    std::size_t chunks{}, rows{}, total{};
-    auto response = distributed_query::remote_process_handler{*db_}.execute_stream(
-        distributed_query::serialize_remote_execution_block_proto(block), {}, [&](std::string_view payload) {
-            ++chunks;
-            total += payload.size();
-            EXPECT_LT(payload.size(), std::size_t{64} * 1024U * 1024U);
-            std::string error{};
-            auto result = distributed_query::deserialize_remote_execution_result(payload, error);
-            EXPECT_TRUE(result) << error;
-            if (result) rows += result->encoded_rows.size();
-            // Model a slow consumer: the synchronous sink provides backpressure.
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    // The limit applies to each record batch. 70 rows of 1 MiB pass 64 MiB in total.
+    std::size_t rows{};
+    std::size_t bytes{};
+    auto response = distributed_query::remote_process_handler{*db_}.execute_records(
+        distributed_query::serialize_remote_execution_block_proto(block), {}, [&](std::vector<std::string> const& batch) {
+            std::size_t batch_bytes{};
+            for (auto const& row : batch) batch_bytes += row.size();
+            EXPECT_LE(batch_bytes, distributed_query::remote_message_limit);
+            rows += batch.size();
+            bytes += batch_bytes;
             return true;
         });
     EXPECT_TRUE(response.success) << response.error;
     EXPECT_TRUE(response.payload.empty());
-    EXPECT_GT(chunks, 1);
     EXPECT_EQ(70, rows);
-    EXPECT_GT(total, std::size_t{64} * 1024U * 1024U);
+    EXPECT_GT(bytes, distributed_query::remote_message_limit);
 }
-
-TEST_F(remote_process_handler_test, sink_exception_is_internal_failure_not_client_cancellation) {
-    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY, C1 BIGINT)");
-    execute_statement("INSERT INTO T VALUES (10, 99)");
-    distributed_query::remote_process_handler handler{*db_};
-    auto response = handler.execute_stream(distributed_query::serialize_remote_execution_block_proto(scan_block()), {},
-        [](std::string_view) -> bool { throw std::runtime_error("sink failed"); });
-    EXPECT_FALSE(response.success);
-    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, response.error_kind);
-}
-
 TEST_F(remote_process_handler_test, resolves_sales_output_in_schema_column_order) {
     create_with_identity("CREATE TABLE sales(sale_number BIGINT PRIMARY KEY, amount BIGINT)");
     execute_statement("INSERT INTO sales VALUES (308, 20000), (101, 12000), (205, 18000)");
@@ -991,7 +887,7 @@ TEST_F(remote_process_handler_test, resolves_sales_output_in_schema_column_order
         block.result_schema = reversed
             ? std::vector<distributed_query::remote_result_column>{int8_column(1900, true), int8_column(1055, false)}
             : std::vector<distributed_query::remote_result_column>{int8_column(1055, false), int8_column(1900, true)};
-        auto response = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
         ASSERT_TRUE(response.success) << response.error;
         std::string error{};
         auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1020,7 +916,7 @@ TEST_F(remote_process_handler_test, resolves_sparse_external_ids_and_schema_colu
     block.result_schema = {int8_column(1900, true), int8_column(1055, false)};
     block.operators.back().offer = distributed_query::remote_offer{42, {{123, 1055}, {987, 1900}}};
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     ASSERT_TRUE(response.success) << response.error;
     std::string error{};
     auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1033,7 +929,7 @@ TEST_F(remote_process_handler_test, rejects_unknown_external_binding_before_exec
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     auto block = scan_block();
     block.operators.back().offer->external_relation_id = 999;
-    auto response = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
 }
@@ -1044,7 +940,7 @@ TEST_F(remote_process_handler_test, rejects_unknown_output_column_before_executi
     block.result_schema[0].column_id = 1055;
     // The destination column is absent from result_schema, although the relation is valid.
     block.operators.back().offer = distributed_query::remote_offer{42, {{0, 1055}, {0, 1900}}};
-    auto response = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
     EXPECT_NE(std::string::npos, response.error.find("result column"));
@@ -1056,7 +952,7 @@ TEST_F(remote_process_handler_test, rejects_duplicate_and_missing_output_columns
         auto block = scan_block();
         if (duplicate) block.operators.back().offer->columns.push_back({0, 0});
         else block.result_schema.push_back(int8_column(42, false));
-        auto response = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
     }
@@ -1069,7 +965,7 @@ TEST_F(remote_process_handler_test, declared_output_type_does_not_override_infer
     block.result_schema[0].type = "int4()";
     block.result_schema[0].type_payload = distributed_query::encode_remote_type(takatori::type::int4{});
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
     EXPECT_EQ("remote result schema type mismatch", response.error);
@@ -1079,7 +975,7 @@ TEST_F(remote_process_handler_test, reads_worker_table_in_independent_rtx) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     execute_statement("INSERT INTO T VALUES (10), (20)");
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(scan_block()));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(scan_block()));
     ASSERT_TRUE(response.success) << response.error;
     std::string error{};
     auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1119,7 +1015,7 @@ TEST_F(remote_process_handler_test, filters_and_projects_worker_rows) {
     offer.offer->columns[0].source_variable_id = 1;
     block.operators = {block.operators.front(), filter, project, offer};
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     ASSERT_TRUE(response.success) << response.error;
     std::string error{};
     auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1139,7 +1035,7 @@ TEST_F(remote_process_handler_test, executes_find_when_offer_is_stored_first) {
     };
     std::reverse(block.operators.begin(), block.operators.end());
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     ASSERT_TRUE(response.success) << response.error;
     std::string error{};
     auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1159,7 +1055,7 @@ TEST_F(remote_process_handler_test, rejects_find_with_partial_index_key) {
         int8_literal(10),
     };
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_NE(std::string::npos, response.error.find("find keys do not cover the index key")) << response.error;
 }
@@ -1206,7 +1102,7 @@ TEST_F(remote_process_handler_test, executes_every_operator_storage_permutation)
     do {
         SCOPED_TRACE(++count);
         for (std::size_t i = 0; i < permutation.size(); ++i) block.operators[i] = operators[permutation[i]];
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         ASSERT_TRUE(response.success) << response.error;
         std::string error{};
         auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1217,7 +1113,7 @@ TEST_F(remote_process_handler_test, executes_every_operator_storage_permutation)
     EXPECT_EQ(24, count);
     block.operators = operators;
     block.operators[2].input_value_id = operators[0].output_value_id;
-    auto invalid = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto invalid = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(invalid.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, invalid.error_kind);
 }
@@ -1261,10 +1157,10 @@ TEST_F(remote_process_handler_test, evaluates_and_returns_all_output_types) {
         offer.input_value_id = 1;
         offer.offer->columns[0].source_variable_id = 1;
         block.operators = {block.operators.front(), project, offer};
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         ASSERT_TRUE(response.success) << *sample.type << ": " << response.error;
         std::string error{};
-        auto result = distributed_query::deserialize_remote_execution_result(response.payload, error);
+        auto result = test_utils::deserialize_remote_execution_result(response.payload, error);
         ASSERT_TRUE(result) << error;
         ASSERT_EQ(1, result->encoded_rows.size());
         char const* pos = result->encoded_rows[0].data();
@@ -1312,7 +1208,7 @@ TEST_F(remote_process_handler_test, rejects_literals_outside_declared_length_and
         offer.offer->columns[0].source_variable_id = 1;
         block.operators = {block.operators.front(), project, offer};
         auto before = db_impl()->transaction_count();
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1363,10 +1259,10 @@ TEST_F(remote_process_handler_test, accepts_literal_boundaries_nulls_and_exact_d
         offer.offer->columns[0].source_variable_id = 1;
         block.operators = {block.operators.front(), project, offer};
         auto before = db_impl()->transaction_count();
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         ASSERT_TRUE(response.success) << response.error;
         std::string diagnostic{};
-        auto result = distributed_query::deserialize_remote_execution_result(response.payload, diagnostic);
+        auto result = test_utils::deserialize_remote_execution_result(response.payload, diagnostic);
         ASSERT_TRUE(result) << diagnostic;
         EXPECT_EQ(1U, result->encoded_rows.size());
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1397,7 +1293,7 @@ TEST_F(remote_process_handler_test, returns_native_sql_error_details) {
     block.operators = {block.operators.front(), project, offer};
     distributed_query::remote_process_handler handler{*db_};
     auto before = db_impl()->transaction_count();
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(before, db_impl()->transaction_count());
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::sql_error, response.error_kind);
@@ -1446,10 +1342,10 @@ TEST_F(remote_process_handler_test, evaluates_supported_intermediate_records) {
         auto offer = block.operators.back();
         offer.operator_id = 3; offer.input_value_id = 2; offer.offer->columns[0].source_variable_id = 2;
         block.operators = {block.operators.front(), first, second, offer};
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         ASSERT_TRUE(response.success) << response.error;
         std::string error;
-        auto result = distributed_query::deserialize_remote_execution_result(response.payload, error);
+        auto result = test_utils::deserialize_remote_execution_result(response.payload, error);
         ASSERT_TRUE(result) << error;
         ASSERT_EQ(1, result->encoded_rows.size());
         char const* pos = result->encoded_rows[0].data();
@@ -1481,7 +1377,7 @@ TEST_F(remote_process_handler_test, rejects_boolean_and_octet_operation_extensio
         auto offer = block.operators.back(); offer.operator_id = 2; offer.input_value_id = 1;
         offer.offer->columns[0].source_variable_id = 1;
         block.operators = {block.operators.front(), project, offer};
-        auto response = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unsupported, response.error_kind);
     };
@@ -1599,14 +1495,14 @@ TEST_F(remote_process_handler_test, distinguishes_unsupported_ir_from_malformed_
     base.scalar_expressions = {int8_literal(7)};
     wire::RemoteExecutionBlock valid{};
     ASSERT_TRUE(valid.ParseFromString(distributed_query::serialize_remote_execution_block_proto(base)));
-    ASSERT_TRUE(distributed_query::remote_process_handler{*db_}(valid.SerializeAsString()).success);
+    ASSERT_TRUE(test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, valid.SerializeAsString()).success);
     auto before = db_impl()->transaction_count();
     auto check = [&](wire::RemoteExecutionBlock const& block, bool unsupported) {
         auto payload = block.SerializeAsString();
         auto decoded = distributed_query::decode_remote_execution_block(payload);
         EXPECT_FALSE(decoded.block);
         EXPECT_EQ(unsupported, decoded.unsupported) << decoded.error;
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         EXPECT_FALSE(result.success);
         EXPECT_EQ(unsupported ? kind::unsupported : kind::invalid_request, result.error_kind) << result.error;
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1657,7 +1553,7 @@ TEST_F(remote_process_handler_test, distinguishes_unknown_type_kinds_from_invali
                 case 3: type.set_kind("int8"); type.set_precision(9); *payload = type.SerializeAsString(); break;
             }
             auto before = db_impl()->transaction_count();
-            auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+            auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
             EXPECT_FALSE(result.success);
             EXPECT_EQ(problem == 0 ? kind::unsupported : kind::invalid_request, result.error_kind) << result.error;
             EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1688,7 +1584,7 @@ TEST_F(remote_process_handler_test, distinguishes_unknown_scalar_operations_from
             offer.offer->columns[0].source_variable_id = 1;
             block.operators = {block.operators.front(), project, offer};
             auto before = db_impl()->transaction_count();
-            auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+            auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
             EXPECT_FALSE(result.success);
             EXPECT_EQ(*name ? kind::unsupported : kind::invalid_request, result.error_kind) << result.error;
             EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1719,7 +1615,7 @@ TEST_F(remote_process_handler_test, requires_type_payload_at_each_explicit_type_
     offer.offer->columns[0].source_variable_id = 1;
     valid.operators = {valid.operators.front(), project, offer};
     distributed_query::remote_process_handler handler{*db_};
-    auto success = handler(distributed_query::serialize_remote_execution_block_proto(valid));
+    auto success = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(valid));
     ASSERT_TRUE(success.success) << success.error;
     for (int position = 0; position < 4; ++position) {
         SCOPED_TRACE(position);
@@ -1733,7 +1629,7 @@ TEST_F(remote_process_handler_test, requires_type_payload_at_each_explicit_type_
         // Both entry forms must reject before graph resolution or RTX creation.
         EXPECT_TRUE(distributed_query::validate_remote_execution_block(block));
         auto before = db_impl()->transaction_count();
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -1744,7 +1640,7 @@ TEST_F(remote_process_handler_test, requires_type_payload_at_each_explicit_type_
     valid.scalar_expressions[0].value = "999";
     valid.scalar_expressions[1].type = "int4()";
     valid.result_schema[0].type = "int4()";
-    auto displayed = handler(distributed_query::serialize_remote_execution_block_proto(valid));
+    auto displayed = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(valid));
     ASSERT_TRUE(displayed.success) << displayed.error;
     std::string diagnostic{};
     auto result = test_utils::deserialize_int8_remote_result(displayed.payload, diagnostic);
@@ -1771,7 +1667,7 @@ TEST_F(remote_process_handler_test, rejects_unsupported_types_before_execution) 
                     expression.literal_payload = distributed_query::encode_remote_literal(takatori::value::unknown{takatori::value::unknown_kind::null});
                 }
                 distributed_query::remote_process_handler handler{*db_};
-                auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+                auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
                 EXPECT_FALSE(response.success);
                 EXPECT_EQ(typed_payload ? tateyama::grpc::distributed_query::remote_process_error_kind::unsupported
                                         : tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request,
@@ -1786,7 +1682,7 @@ TEST_F(remote_process_handler_test, rejects_unsupported_output_before_runtime_la
     unsupported_type.set_kind("int1");
     block.result_schema[0].type_payload = unsupported_type.SerializeAsString();
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unsupported, response.error_kind);
 }
@@ -1797,7 +1693,7 @@ TEST_F(remote_process_handler_test, rejects_blob_source_even_when_not_offered) {
     // An INT8 wire hint must not hide the actual unsupported BLOB column.
     block.operators[0].source->columns.push_back({"C1", 1, 1, distributed_query::encode_remote_type(takatori::type::int8{})});
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unsupported, response.error_kind);
 }
@@ -1805,20 +1701,20 @@ TEST_F(remote_process_handler_test, rejects_cyclic_expression_graph) {
     auto block = scan_block();
     block.scalar_expressions = {{distributed_query::remote_scalar_expression_kind::unary, "plus", {}, {}, {}, {}, {1}}};
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
 }
 TEST_F(remote_process_handler_test, rejects_invalid_payload) {
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler("not-protobuf");
+    auto response = test_utils::run_remote_process(handler, "not-protobuf");
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
 }
 TEST_F(remote_process_handler_test, cancels_before_execution) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler.execute(distributed_query::serialize_remote_execution_block_proto(scan_block()), [] { return true; });
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(scan_block()), [] { return true; });
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::cancelled, response.error_kind);
 }
@@ -1845,7 +1741,7 @@ TEST_F(remote_process_handler_test, rejects_unknown_scalar_operator_as_unsupport
     offer.offer->columns[0].source_variable_id = 1;
     block.operators = {block.operators.front(), project, offer};
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unsupported, response.error_kind);
     EXPECT_NE(std::string::npos, response.error.find("unary operator"));
@@ -1860,7 +1756,7 @@ TEST_F(remote_process_handler_test, rejects_find_with_ignored_scan_options) {
         if (option == 0) source.limit = 0;
         if (option == 1) source.lower_endpoint_kind = distributed_query::remote_endpoint_kind::inclusive;
         if (option == 2) source.upper_endpoint_kind = distributed_query::remote_endpoint_kind::exclusive;
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
         EXPECT_NE(std::string::npos, response.error.find("find operator"));
@@ -1874,7 +1770,7 @@ TEST_F(remote_process_handler_test, rejects_unbound_scan_endpoint_with_keys) {
     block.operators.front().source->lower_key_count = 1;
     block.operators.front().source->lower_key_expression_indexes = {0};
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, response.error_kind);
     EXPECT_NE(std::string::npos, response.error.find("unbound scan endpoint"));
@@ -1896,17 +1792,17 @@ TEST_F(remote_process_handler_test, holds_database_request_reference_until_execu
     EXPECT_TRUE(response.success) << response.error;
     EXPECT_TRUE(called);
     EXPECT_EQ(1U, database.requests_inprocess().count());
-    auto invalid = handler("not protobuf");
+    auto invalid = test_utils::run_remote_process(handler, "not protobuf");
     EXPECT_FALSE(invalid.success);
     EXPECT_EQ(1U, database.requests_inprocess().count());
-    auto cancelled = handler.execute({}, [] { return true; });
+    auto cancelled = test_utils::run_remote_process(handler, {}, [] { return true; });
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::cancelled, cancelled.error_kind);
     EXPECT_EQ(1U, database.requests_inprocess().count());
 }
 TEST_F(remote_process_handler_test, rejects_execution_after_database_stop) {
     distributed_query::remote_process_handler handler{*db_};
     ASSERT_EQ(status::ok, db_->stop());
-    auto response = handler("not protobuf");
+    auto response = test_utils::run_remote_process(handler, "not protobuf");
     EXPECT_FALSE(response.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unavailable, response.error_kind);
     EXPECT_EQ(status::ok, db_->start());
@@ -1934,7 +1830,7 @@ TEST_F(remote_process_handler_test, executes_find_and_bounded_scan_keys) {
             source.lower_key_expression_indexes = {0};
             source.upper_key_expression_indexes = {0};
         }
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         ASSERT_TRUE(response.success) << response.error;
         std::string error{};
         auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -1944,7 +1840,7 @@ TEST_F(remote_process_handler_test, executes_find_and_bounded_scan_keys) {
         EXPECT_EQ(205, result->rows.front().front());
         if (!find) {
             source.upper_endpoint_kind = distributed_query::remote_endpoint_kind::prefixed_exclusive;
-            auto excluded = handler(distributed_query::serialize_remote_execution_block_proto(block));
+            auto excluded = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
             ASSERT_TRUE(excluded.success) << excluded.error;
             auto empty = test_utils::deserialize_int8_remote_result(excluded.payload, error);
             ASSERT_TRUE(empty) << error;
@@ -1957,7 +1853,7 @@ TEST_F(remote_process_handler_test, executes_find_and_bounded_scan_keys) {
             source.lower_key_count = 2;
             source.lower_key_expression_indexes = {0, 0};
         }
-        auto excessive_keys = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto excessive_keys = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(excessive_keys.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, excessive_keys.error_kind);
         EXPECT_NE(std::string::npos, excessive_keys.error.find("storage key column"));
@@ -1995,7 +1891,7 @@ TEST_F(remote_process_handler_test, creator_schema_order_and_nullability_reach_w
     EXPECT_FALSE(block->result_schema[0].nullable);
     EXPECT_TRUE(block->result_schema[1].nullable);
     distributed_query::remote_process_handler handler{*db_};
-    auto response = handler(distributed_query::serialize_remote_execution_block_proto(*block));
+    auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(*block));
     ASSERT_TRUE(response.success) << response.error;
     std::string error{};
     auto result = test_utils::deserialize_int8_remote_result(response.payload, error);
@@ -2020,7 +1916,7 @@ TEST_F(remote_process_handler_test, rejects_unexecutable_scan_endpoint_before_tr
         source.lower_key_count = 1;
         source.lower_key_expression_indexes = {0};
         source.lower_endpoint_kind = kind;
-        auto response = handler(distributed_query::serialize_remote_execution_block_proto(block));
+        auto response = test_utils::run_remote_process(handler, distributed_query::serialize_remote_execution_block_proto(block));
         EXPECT_FALSE(response.success);
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::unsupported, response.error_kind);
         EXPECT_NE(std::string::npos, response.error.find("scan endpoint"));
@@ -2044,7 +1940,7 @@ TEST_F(remote_process_handler_test, validates_l3_storage_identity_before_creatin
         block.mutable_operators(0)->mutable_source()->mutable_storage()->set_remote_definition_id(text);
         auto decoded = distributed_query::decode_remote_execution_block(block.SerializeAsString());
         EXPECT_FALSE(decoded.block) << text;
-        auto result = distributed_query::remote_process_handler{*db_}(block.SerializeAsString());
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, block.SerializeAsString());
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
         EXPECT_EQ(before, db_impl()->transaction_count());
     }
@@ -2076,7 +1972,7 @@ TEST_F(remote_process_handler_test, validates_post_order_expression_indexes_and_
     for (auto operand : {1U, 2U, 999U}) {
         auto broken = valid;
         broken.mutable_scalar_expressions(1)->set_operand_expression_indexes(0, operand);
-        auto result = distributed_query::remote_process_handler{*db_}(broken.SerializeAsString());
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, broken.SerializeAsString());
         EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
         EXPECT_NE(std::string::npos, result.error.find("must precede"));
         EXPECT_EQ(before, db_impl()->transaction_count());
@@ -2108,7 +2004,7 @@ TEST_F(remote_process_handler_test, validates_post_order_expression_indexes_and_
     project_base.operators = {project_base.operators[0], project_op, offer};
     auto project = distributed_query::encode_remote_execution_block(project_base);
     ASSERT_TRUE(distributed_query::decode_remote_execution_block(project.SerializeAsString()).block);
-    auto result = distributed_query::remote_process_handler{*db_}(project.SerializeAsString());
+    auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, project.SerializeAsString());
     ASSERT_TRUE(result.success) << result.error;
     std::string decode_error{};
     auto rows = test_utils::deserialize_int8_remote_result(result.payload, decode_error);
@@ -2131,7 +2027,7 @@ TEST_F(remote_process_handler_test, validates_post_order_expression_indexes_and_
     offer = filter_base.operators.back(); offer.operator_id = 2; offer.input_value_id = 1;
     filter_base.operators = {filter_base.operators[0], filter, offer};
     auto filter_wire = distributed_query::encode_remote_execution_block(filter_base);
-    result = distributed_query::remote_process_handler{*db_}(filter_wire.SerializeAsString());
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, filter_wire.SerializeAsString());
     ASSERT_TRUE(result.success) << result.error;
     rows = test_utils::deserialize_int8_remote_result(result.payload, decode_error);
     ASSERT_TRUE(rows); ASSERT_EQ(1U, rows->rows.size()); EXPECT_EQ(205, rows->rows[0][0]);
@@ -2160,7 +2056,7 @@ TEST_F(remote_process_handler_test, bounds_expansion_of_shared_post_order_operan
     offer.offer->columns[0].source_variable_id = 1;
     block.operators = {block.operators[0], project, offer};
     auto before = db_impl()->transaction_count();
-    auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_FALSE(result.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
     EXPECT_NE(std::string::npos, result.error.find("scalar expression expansion limit exceeded"));
@@ -2188,7 +2084,7 @@ TEST_F(remote_process_handler_test, validates_unused_scalar_semantics_before_beg
             bool unsupported{};
             EXPECT_TRUE(distributed_query::validate_remote_scalar_expressions(block, &unsupported));
             EXPECT_EQ(name[0] != '\0', unsupported);
-            auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+            auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
             EXPECT_FALSE(result.success);
             EXPECT_EQ(name[0] == '\0' ? error_kind::invalid_request : error_kind::unsupported, result.error_kind);
             EXPECT_EQ(before, db_impl()->transaction_count());
@@ -2199,15 +2095,15 @@ TEST_F(remote_process_handler_test, validates_unused_scalar_semantics_before_beg
     literal.type_payload = distributed_query::encode_remote_type(takatori::type::character{takatori::type::varying, 2});
     literal.literal_payload = distributed_query::encode_remote_literal(takatori::value::character{"abc"});
     block.scalar_expressions = {literal};
-    auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_EQ(error_kind::invalid_request, result.error_kind);
     literal.type_payload = distributed_query::encode_remote_type(takatori::type::decimal{3, 1});
     literal.literal_payload = distributed_query::encode_remote_literal(takatori::value::decimal{"1.23"});
     block.scalar_expressions = {literal};
-    result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_EQ(error_kind::invalid_request, result.error_kind);
     block.scalar_expressions[0].type_payload.clear();
-    result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_EQ(error_kind::invalid_request, result.error_kind);
     EXPECT_EQ(before, db_impl()->transaction_count());
 }
@@ -2226,7 +2122,7 @@ TEST_F(remote_process_handler_test, validates_but_does_not_evaluate_unused_expre
     decimal.literal_payload = distributed_query::encode_remote_literal(takatori::value::decimal{"99999999999999999999999999999999999999"});
     block.scalar_expressions.push_back(decimal);
     block.scalar_expressions.push_back({kind::binary, "multiply", {}, {}, {}, {}, {5, 5}});
-    auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     ASSERT_TRUE(result.success) << result.error;
     std::string error{};
     auto rows = test_utils::deserialize_int8_remote_result(result.payload, error);
@@ -2241,12 +2137,12 @@ TEST_F(remote_process_handler_test, enforces_scalar_count_boundary_including_unu
     auto block = scan_block();
     block.scalar_expressions.assign(512, int8_literal(1));
     EXPECT_FALSE(distributed_query::validate_remote_scalar_expressions(block));
-    auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     ASSERT_TRUE(result.success) << result.error;
     block.scalar_expressions.push_back(int8_literal(1));
     EXPECT_EQ("too many scalar expressions", distributed_query::validate_remote_scalar_expressions(block));
     auto before = db_impl()->transaction_count();
-    result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
     EXPECT_EQ(before, db_impl()->transaction_count());
 }
@@ -2281,7 +2177,7 @@ TEST_F(remote_process_handler_test, enforces_expansion_boundary_across_shared_ro
     block.values = {0, 1}; block.result_value_id = 1;
     block.operators = {block.operators.front(), project, offer};
     EXPECT_FALSE(distributed_query::validate_remote_scalar_expressions(block));
-    auto result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     ASSERT_TRUE(result.success) << result.error;
     std::string error{};
     auto rows = test_utils::deserialize_int8_remote_result(result.payload, error);
@@ -2294,7 +2190,7 @@ TEST_F(remote_process_handler_test, enforces_expansion_boundary_across_shared_ro
     block.stream_variables.push_back(95);
     block.operators[1].project_columns.push_back({95, 0});
     EXPECT_EQ("scalar expression expansion limit exceeded", distributed_query::validate_remote_scalar_expressions(block));
-    result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
     EXPECT_EQ(before, db_impl()->transaction_count());
 
@@ -2305,12 +2201,12 @@ TEST_F(remote_process_handler_test, enforces_expansion_boundary_across_shared_ro
     }
     // Exponentially shared, but unused: contributes to storage count, never to expansion or evaluation.
     EXPECT_FALSE(distributed_query::validate_remote_scalar_expressions(unused));
-    result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(unused));
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(unused));
     ASSERT_TRUE(result.success) << result.error;
     block.scalar_expressions = unused.scalar_expressions;
     block.operators[1].project_columns = {{1, 511}};
     EXPECT_EQ("scalar expression expansion limit exceeded", distributed_query::validate_remote_scalar_expressions(block));
-    result = distributed_query::remote_process_handler{*db_}(distributed_query::serialize_remote_execution_block_proto(block));
+    result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, distributed_query::serialize_remote_execution_block_proto(block));
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::invalid_request, result.error_kind);
     EXPECT_EQ(before, db_impl()->transaction_count());
 }

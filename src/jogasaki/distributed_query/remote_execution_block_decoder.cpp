@@ -27,7 +27,6 @@
 
 #include <tateyama/proto/distributed_query/remote_execution_block.pb.h>
 
-#include <jogasaki/proto/distributed_query/remote_execution_block.pb.h>
 
 #include "remote_type_codec.h"
 #include "remote_scalar_expression_operators.h"

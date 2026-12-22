@@ -17,7 +17,6 @@ set(MetadataProtoFiles
 if(ENABLE_GRPC)
     set(DistributedQueryProtoFiles
             ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/portable_type.proto
-            ${CMAKE_SOURCE_DIR}/src/jogasaki/proto/distributed_query/remote_execution_block.proto
             )
 endif()
 

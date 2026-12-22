@@ -50,24 +50,17 @@ class remote_process_handler final :
 public:
     explicit remote_process_handler(api::database& database) noexcept;
 
+    /** @details Always fails: this handler returns records only through execute_records(). */
     [[nodiscard]] tateyama::grpc::distributed_query::remote_process_result operator()(
         std::string_view payload) override;
 
     /** @details The cancellation predicate may be called by executor workers and must be thread-safe. */
-    [[nodiscard]] tateyama::grpc::distributed_query::remote_process_result execute(
-        std::string_view payload,
-        cancellation_check const& is_cancelled) override;
-
     [[nodiscard]] tateyama::grpc::distributed_query::remote_process_result execute_records(
         std::string_view payload, cancellation_check const& is_cancelled, record_sink const& sink) override;
 
-    [[nodiscard]] tateyama::grpc::distributed_query::remote_process_result execute_stream(
-        std::string_view payload, cancellation_check const& is_cancelled, result_sink const& sink) override;
-
 private:
     [[nodiscard]] tateyama::grpc::distributed_query::remote_process_result execute_impl(
-        std::string_view payload, cancellation_check const& is_cancelled, result_sink const& sink,
-        record_sink const& records = {});
+        std::string_view payload, cancellation_check const& is_cancelled, record_sink const& records);
     api::database* database_{};
 };
 

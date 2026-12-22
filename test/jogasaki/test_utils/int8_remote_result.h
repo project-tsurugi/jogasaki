@@ -26,15 +26,15 @@
 
 #include <takatori/type/primitive.h>
 #include <jogasaki/data/small_record_store.h>
-#include <jogasaki/distributed_query/remote_execution_result.h>
 #include <jogasaki/distributed_query/remote_record_codec.h>
 #include <jogasaki/distributed_query/remote_type_codec.h>
 #include <jogasaki/serializer/value_writer.h>
 #include <jogasaki/meta/record_meta.h>
+#include <jogasaki/test_utils/remote_process_run.h>
 
 namespace jogasaki::test_utils {
 
-// Convenience view for tests that use BIGINT rows. Production results only carry encoded rows.
+// Convenience view for tests that use BIGINT rows. Workers return encoded records only.
 struct int8_remote_result {
     std::vector<distributed_query::remote_result_column> columns{};
     std::vector<std::vector<std::optional<std::int64_t>>> rows{};
@@ -55,7 +55,7 @@ private:
 } // namespace detail
 
 inline std::string serialize_int8_remote_result(int8_remote_result const& source) {
-    distributed_query::remote_execution_result result{source.columns, source.encoded_rows};
+    remote_execution_result result{source.columns, source.encoded_rows};
     if (result.encoded_rows.empty()) {
         for (auto const& row : source.rows) {
             detail::remote_result_buffer buffer{};
@@ -68,12 +68,12 @@ inline std::string serialize_int8_remote_result(int8_remote_result const& source
             result.encoded_rows.emplace_back(buffer.release());
         }
     }
-    return distributed_query::serialize_remote_execution_result(result);
+    return serialize_remote_execution_result(result);
 }
 
 inline std::optional<int8_remote_result> deserialize_int8_remote_result(
     std::string_view payload, std::string& error) {
-    auto decoded = distributed_query::deserialize_remote_execution_result(payload, error);
+    auto decoded = deserialize_remote_execution_result(payload, error);
     if (!decoded) return {};
     int8_remote_result result{std::move(decoded->columns), {}, std::move(decoded->encoded_rows)};
     auto const all_int8 = std::all_of(result.columns.begin(), result.columns.end(), [](auto const& column) {

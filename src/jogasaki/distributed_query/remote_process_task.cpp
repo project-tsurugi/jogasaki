@@ -31,7 +31,6 @@
 #include <jogasaki/callback.h>
 #include <jogasaki/data/small_record_store.h>
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
-#include <jogasaki/distributed_query/remote_execution_result.h>
 #include <jogasaki/distributed_query/remote_record_codec.h>
 #include <jogasaki/distributed_query/remote_result_handoff.h>
 #include <jogasaki/distributed_query/remote_server_channel_manager.h>

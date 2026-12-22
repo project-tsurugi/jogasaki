@@ -61,12 +61,12 @@
 #include <jogasaki/data/small_record_store.h>
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
 #include <jogasaki/distributed_query/remote_execution_block_decoder.h>
-#include <jogasaki/distributed_query/remote_execution_result.h>
 #include <jogasaki/distributed_query/remote_process_handler.h>
 #include <jogasaki/distributed_query/remote_record_codec.h>
 #include <jogasaki/distributed_query/remote_record_stream.h>
 #include <jogasaki/distributed_query/remote_server_configuration.h>
 #include <jogasaki/distributed_query/remote_sql_error.h>
+#include <jogasaki/test_utils/remote_process_run.h>
 #include <jogasaki/distributed_query/remote_rpc_error.h>
 #include <jogasaki/executor/executor.h>
 #include <jogasaki/executor/exchange/forward/flow.h>
@@ -89,7 +89,6 @@
 #include <jogasaki/termination_state.h>
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/transaction_state_kind.h>
-#include <jogasaki/proto/distributed_query/remote_execution_block.pb.h>
 #include <jogasaki/utils/create_tx.h>
 #include <jogasaki/utils/runner.h>
 
@@ -130,9 +129,10 @@ grpc::Status sql_failure(proto::sql::response::Error const& error) {
 bool write_message(grpc::ServerWriter<wire::RemoteProcessResult>* writer, std::uint64_t sequence, std::string const& payload) {
     wire::RemoteProcessResult response{};
     response.set_sequence_number(sequence);
-    proto::distributed_query::RemoteExecutionResult result{};
-    if (!result.ParseFromString(payload)) return false;
-    for (auto const& record : result.encoded_rows()) response.add_record_list(record);
+    std::string error{};
+    auto result = test_utils::deserialize_remote_execution_result(payload, error);
+    if (!result) return false;
+    for (auto const& record : result->encoded_rows) response.add_record_list(record);
     return writer->Write(response);
 }
 // Hold the RPC reply until its task has registered a wait. With no result messages,
@@ -224,7 +224,7 @@ public:
                     wire::RemoteProcessResult response{};
                     response.set_sequence_number(sequence++);
                     std::string error{};
-                    auto result = distributed_query::deserialize_remote_execution_result(payload, error);
+                    auto result = test_utils::deserialize_remote_execution_result(payload, error);
                     if (!result) return false;
                     for (auto const& record : result->encoded_rows) response.add_record_list(record);
                     ++chunks;
@@ -237,7 +237,7 @@ public:
         if (!result.success) return {grpc::StatusCode::INVALID_ARGUMENT, result.error};
         if (typed_records) {
             std::string error{};
-            auto records = distributed_query::deserialize_remote_execution_result(result.payload, error);
+            auto records = test_utils::deserialize_remote_execution_result(result.payload, error);
             if (!records) return {grpc::StatusCode::INTERNAL, error};
             // Exercise the formal record-list RPC with a small batch limit.
             distributed_query::remote_record_stream_writer stream{[&](auto const& message) {
@@ -253,7 +253,7 @@ public:
         wire::RemoteProcessResult response{};
         response.set_sequence_number(sequence_offset);
         std::string error{};
-        auto records = distributed_query::deserialize_remote_execution_result(result.payload, error);
+        auto records = test_utils::deserialize_remote_execution_result(result.payload, error);
         if (!records) return {grpc::StatusCode::INTERNAL, error};
         for (auto const& record : records->encoded_rows) response.add_record_list(record);
         return writer->Write(response) ? grpc::Status::OK : grpc::Status{grpc::StatusCode::CANCELLED, "stream closed"};
@@ -283,7 +283,7 @@ public:
         config->distributed_query_remote_servers({distributed_query::remote_server_configuration{"worker", "dns:///127.0.0.1:" + std::to_string(external ? worker_port_ : port_), false, distributed_query::root_certificate_source::none, {}}});
         db_setup(config);
         service_.catalog_handler = [this] { return distributed_query::local_catalog_handler{*db_}(); };
-        service_.handler = [this](std::string_view payload) { return distributed_query::remote_process_handler{*db_}(payload); };
+        service_.handler = [this](std::string_view payload) { return test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload); };
         execute_statement("CREATE TABLE T(C0 BIGINT PRIMARY KEY, C1 VARCHAR(20), C2 DECIMAL(10,2))");
         install_identity("T", 1257);
         execute_statement("INSERT INTO T VALUES (10, 'worker-value', 12.34), (20, NULL, 56.78)");
@@ -515,7 +515,7 @@ TEST_F(remote_process_sql_test, stale_worker_definitions_fail_until_catalog_is_r
     // This fixture uses a loopback RPC and the same database as worker. Observe the real handler classification,
     // then expose its failure to the coordinator. Tateyama's service adapter is tested in its own repository.
     service_.raw = [this](std::string_view payload, auto* writer) {
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         if (!result.success) {
             EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::failed_precondition, result.error_kind);
             return grpc::Status{grpc::StatusCode::FAILED_PRECONDITION, result.error};
@@ -720,7 +720,7 @@ TEST_F(remote_process_sql_test, task_generation_preserves_failures_without_sendi
 
 TEST_F(remote_process_sql_test, streaming_worker_results_reach_existing_downstream_exchange) {
     service_.stream_handler = [this](std::string_view payload, auto const& check, auto const& sink) {
-        return distributed_query::remote_process_handler{*db_}.execute_stream(payload, check, sink);
+        return test_utils::stream_remote_process(distributed_query::remote_process_handler{*db_}, payload, check, sink);
     };
     std::vector<mock::basic_record> rows{};
     query("SELECT C0 FROM remote.worker_schema.T ORDER BY C0", rows);
@@ -742,7 +742,7 @@ TEST_F(remote_process_sql_test, downstream_satisfied_write_preserves_remote_succ
 TEST_F(remote_process_sql_test, downstream_satisfied_write_does_not_hide_final_rpc_failure) {
     db_impl()->config()->enable_early_stop(true);
     service_.raw = [this](std::string_view payload, auto* writer) {
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         if (!result.success) return grpc::Status{grpc::StatusCode::INTERNAL, result.error};
         (void) write_message(writer, 0, result.payload);
         return grpc::Status{grpc::StatusCode::INTERNAL, "worker failed after limited result"};
@@ -774,7 +774,7 @@ TEST_F(remote_process_sql_test, sql_generated_literals_preserve_utf8_and_decimal
         }
         EXPECT_GE(character_literals, 1U);
         EXPECT_GE(decimal_literals, 2U);
-        return distributed_query::remote_process_handler{*db_}.execute_stream(payload, check, sink);
+        return test_utils::stream_remote_process(distributed_query::remote_process_handler{*db_}, payload, check, sink);
     };
     std::vector<mock::basic_record> rows{};
     // Output-only constants stay local with the formal compiler. Put literals in remote
@@ -792,16 +792,16 @@ TEST_F(remote_process_sql_test, sql_generated_literals_preserve_utf8_and_decimal
 
 TEST_F(remote_process_sql_test, multiple_result_messages_preserve_rows_and_contiguous_sequence) {
     service_.stream_handler = [this](std::string_view payload, auto const&, auto const& sink) {
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         if (!result.success) return result;
         std::string error{};
-        auto decoded = distributed_query::deserialize_remote_execution_result(result.payload, error);
+        auto decoded = test_utils::deserialize_remote_execution_result(result.payload, error);
         if (!decoded) return tateyama::grpc::distributed_query::remote_process_result{false, {}, error};
         for (auto const& row : decoded->encoded_rows) {
-            distributed_query::remote_execution_result chunk{};
+            test_utils::remote_execution_result chunk{};
             chunk.columns = decoded->columns;
             chunk.encoded_rows = {row};
-            auto bytes = distributed_query::serialize_remote_execution_result(chunk);
+            auto bytes = test_utils::serialize_remote_execution_result(chunk);
             if (!sink(bytes)) return tateyama::grpc::distributed_query::remote_process_result{false, {}, "closed"};
         }
         result.payload.clear();
@@ -855,7 +855,7 @@ TEST_F(remote_process_sql_test, response_sequence_gap_fails_sql) {
 }
 TEST_F(remote_process_sql_test, response_sequence_duplicate_fails_sql) {
     service_.raw = [this](std::string_view payload, auto* writer) {
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         if (!result.success) return grpc::Status{grpc::StatusCode::INTERNAL, result.error};
         if (write_message(writer, 0, result.payload)) (void) write_message(writer, 0, result.payload);
         return grpc::Status::OK;
@@ -883,13 +883,14 @@ TEST_F(remote_process_sql_test, invalid_row_in_batch_publishes_no_rows_to_forwar
         service_.raw = [this, may_reply, invalid_suffix](std::string_view payload, auto* writer) {
             auto result = service_.handler(payload);
             if (!result.success) return grpc::Status{grpc::StatusCode::INTERNAL, result.error};
-            proto::distributed_query::RemoteExecutionResult decoded{};
-            if (!decoded.ParseFromString(result.payload) || decoded.encoded_rows().empty()) {
+            std::string decode_error{};
+            auto decoded = test_utils::deserialize_remote_execution_result(result.payload, decode_error);
+            if (!decoded || decoded->encoded_rows.empty()) {
                 return grpc::Status{grpc::StatusCode::INTERNAL, "missing valid fixture row"};
             }
             wire::RemoteProcessResult message{};
             message.set_sequence_number(0);
-            message.add_record_list(decoded.encoded_rows(0));
+            message.add_record_list(decoded->encoded_rows[0]);
             if (invalid_suffix) message.add_record_list(std::string(1, '\0'));
             if (may_reply.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
                 return grpc::Status{grpc::StatusCode::DEADLINE_EXCEEDED, "test reply gate timed out"};
@@ -958,15 +959,15 @@ TEST_F(remote_process_sql_test, invalid_row_in_batch_publishes_no_rows_to_forwar
 
 TEST_F(remote_process_sql_test, invalid_record_between_messages_fails_sql) {
     service_.raw = [this](std::string_view payload, auto* writer) {
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         if (!result.success) return grpc::Status{grpc::StatusCode::INTERNAL, result.error};
         std::string error{};
-        auto decoded = distributed_query::deserialize_remote_execution_result(result.payload, error);
+        auto decoded = test_utils::deserialize_remote_execution_result(result.payload, error);
         if (!decoded || decoded->columns.empty()) return grpc::Status{grpc::StatusCode::INTERNAL, "invalid fixture"};
         auto changed = *decoded;
         changed.encoded_rows = {std::string{1, char{0}}};
         if (write_message(writer, 0, result.payload)) {
-            (void) write_message(writer, 1, distributed_query::serialize_remote_execution_result(changed));
+            (void) write_message(writer, 1, test_utils::serialize_remote_execution_result(changed));
         }
         return grpc::Status::OK;
     };
@@ -976,7 +977,7 @@ TEST_F(remote_process_sql_test, invalid_record_between_messages_fails_sql) {
 }
 TEST_F(remote_process_sql_test, error_after_partial_results_fails_whole_sql) {
     service_.raw = [this](std::string_view payload, auto* writer) {
-        auto result = distributed_query::remote_process_handler{*db_}(payload);
+        auto result = test_utils::run_remote_process(distributed_query::remote_process_handler{*db_}, payload);
         if (!result.success) return grpc::Status{grpc::StatusCode::INTERNAL, result.error};
         (void) write_message(writer, 0, result.payload);
         return grpc::Status{grpc::StatusCode::INTERNAL, "worker failed after partial result"};

@@ -52,6 +52,7 @@
 #include <jogasaki/scheduler/conditional_task.h>
 #include <jogasaki/scheduler/flat_task.h>
 #include <jogasaki/scheduler/task_scheduler.h>
+#include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/cancel_request.h>
 #include <jogasaki/utils/field_types.h>
 
@@ -407,7 +408,7 @@ private:
                 if (utils::request_cancel_enabled(self->cancel_kind_) && response && response->check_cancel()) {
                     self->client_cancelled_ = true;
                     self->state_->cancel();
-                } else if (self->context()->status_code() != status::ok) {
+                } else if (self->context()->status_code() != status::ok || self->transaction_aborting()) {
                     self->state_->cancel();
                 }
                 return self->state_->ready();
@@ -417,6 +418,12 @@ private:
                     scheduler::task_enum_tag<scheduler::flat_task_kind::wrapped>, self->context(), self});
             }});
         return model::task_result::complete;
+    }
+    // A remote scan that returns no row never wakes this task, so the wait condition itself must see
+    // a ROLLBACK issued by another request. The task scheduled afterwards reports the inactive transaction.
+    [[nodiscard]] bool transaction_aborting() const {
+        auto const& transaction = context()->transaction();
+        return transaction && transaction->termination_mgr().state().going_to_abort();
     }
     model::task_result fail_local(std::shared_ptr<error::error_info> const& info, std::string_view diagnostic,
                                   std::string_view reason = {}) {

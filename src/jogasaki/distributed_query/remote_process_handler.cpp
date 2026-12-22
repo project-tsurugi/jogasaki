@@ -58,7 +58,13 @@
 #include <jogasaki/executor/common/graph.h>
 #include <jogasaki/executor/exchange/forward/step.h>
 #include <jogasaki/executor/executor.h>
+#include <jogasaki/error/error_info_factory.h>
 #include <jogasaki/executor/global.h>
+#include <jogasaki/logging.h>
+#include <jogasaki/logging_helper.h>
+#include <jogasaki/storage/storage_manager.h>
+#include <jogasaki/storage/storage_list.h>
+#include <jogasaki/storage/shared_lock.h>
 #include <jogasaki/executor/io/write_result.h>
 #include <jogasaki/executor/process/impl/ops/io_info.h>
 #include <jogasaki/executor/process/impl/process_executor.h>
@@ -531,6 +537,26 @@ validate_output_types(remote_execution_block const& block) {
     return std::nullopt;
 }
 
+// Local DML holds a shared storage lock until the request completes, which makes DDL on the table fail
+// as blocked. A remote process bypasses the executor entry that takes it, so take the same lock here.
+// A table that is no longer registered is left to the catalog resolution, which reports the mismatch.
+[[nodiscard]] static std::unique_ptr<storage::shared_lock> lock_source_storages(remote_execution_block const& block,
+                                                                                bool& blocked) {
+    auto& manager = *global::storage_manager();
+    storage::storage_list storages{};
+    for (auto const& op : block.operators) {
+        if (!op.source) {
+            continue;
+        }
+        if (auto entry = manager.find_by_name(op.source->table_name)) {
+            storages.add(*entry);
+        }
+    }
+    auto lock = manager.create_shared_lock(storage::storage_list_view{storages});
+    blocked = !lock;
+    return lock;
+}
+
 [[nodiscard]] static takatori::relation::step::offer const* output_offer(takatori::relation::graph_type const& graph) {
     for (auto const& expression : graph) {
         if (expression.kind() == takatori::relation::expression_kind::offer) {
@@ -645,8 +671,19 @@ execute_remote_graph(api::impl::database& database, remote_execution_block const
     }
     if (request->status_code() != status::ok) {
         if (auto info = request->error_info()) {
+            if (info->code() == error_code::unknown_internal_error) {
+                // The text of an internal error carries this worker's stack trace. It is in the worker log,
+                // found by the execution id; do not send it to another node.
+                return {false, {}, "remote process execution failed with an internal error", remote_error::internal};
+            }
+            bool has_stacktrace{};
+            (void) remote_sql_error_supplemental_text(info->supplemental_text(), std::addressof(has_stacktrace));
+            if (has_stacktrace) {
+                LOG_LP(ERROR) << "distributed query local_job_id:" << job_id
+                              << " stack trace kept on this node: " << info->supplemental_text();
+            }
             return {
-                false, {}, std::string{info->message()}, remote_error::sql_error, serialize_remote_sql_error(*info)};
+                false, {}, remote_sql_error_message(*info), remote_error::sql_error, serialize_remote_sql_error(*info)};
         }
         return {false, {}, "failed to execute remote process task", remote_error::internal};
     }
@@ -762,6 +799,14 @@ dq::remote_process_result remote_process_handler::execute_impl(std::string_view 
 
     if (auto error = validate_output_types(*decoded.block)) {
         return std::move(*error);
+    }
+    // Taken before the catalog is resolved and held until the remote RTX has ended.
+    bool blocked{};
+    auto storage_lock = lock_source_storages(*decoded.block, blocked);
+    if (blocked) {
+        auto info = create_error_info(error_code::sql_execution_exception,
+                                      "DML operation was blocked by DDL operation", status::err_illegal_operation);
+        return {false, {}, remote_sql_error_message(*info), remote_error::sql_error, serialize_remote_sql_error(*info)};
     }
     catalog_graph_resolver resolver{*database_, *decoded.block, decoded.operator_order};
     auto graph = build_remote_execution_graph(*decoded.block, resolver);

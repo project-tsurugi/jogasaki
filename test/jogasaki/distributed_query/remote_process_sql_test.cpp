@@ -1193,6 +1193,30 @@ TEST_F(remote_process_sql_test, cancellation_is_forwarded_after_handler_entry) {
     EXPECT_EQ(error_code::request_canceled, info->code());
 }
 
+TEST_F(remote_process_sql_test, rollback_from_another_request_stops_remote_scan_without_results) {
+    // No result message arrives, so only the wait condition of the remote task can observe the ROLLBACK.
+    service_.delay = std::chrono::seconds(30);
+    auto tx = utils::create_transaction(*db_, true, false);
+    std::thread rollback{[this, tx] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (service_.calls == 0 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        EXPECT_EQ(status::ok, tx->abort());
+    }};
+    status result{};
+    std::shared_ptr<error::error_info> info{};
+    auto begin = std::chrono::steady_clock::now();
+    builder().text("SELECT C0 FROM remote.worker_schema.T ORDER BY C0").tx(*tx).expect_error(true).st(result).error(info).run();
+    auto elapsed = std::chrono::steady_clock::now() - begin;
+    rollback.join();
+    EXPECT_LT(elapsed, std::chrono::seconds(15));
+    EXPECT_EQ(1, service_.calls.load());
+    EXPECT_EQ(status::err_inactive_transaction, result);
+    ASSERT_TRUE(info);
+    EXPECT_EQ(error_code::inactive_transaction_exception, info->code());
+}
+
 TEST_F(remote_process_sql_test, cancellation_observed_after_rpc_ok_prevents_sql_success) {
     auto cancel_config = std::make_shared<request_cancel_config>();
     cancel_config->enable(request_cancel_kind::scan);
@@ -1412,6 +1436,48 @@ TEST(remote_sql_error_test, checks_status_consistency_before_selecting_sql_detai
             test.same_message ? "worker status" : "different outer status", protocol_error));
         EXPECT_EQ(test.protocol_error, protocol_error);
     }
+}
+
+TEST(remote_sql_error_test, bounds_long_texts_at_character_boundaries) {
+    // a gRPC status exceeding the receiver's metadata limit would replace the SQL error with RESOURCE_EXHAUSTED
+    auto const message_limit = distributed_query::remote_sql_error_message_limit;
+    auto const supplemental_limit = distributed_query::remote_sql_error_supplemental_text_limit;
+    std::string const multibyte{"\xE3\x81\x82"};
+    auto message = std::string(message_limit - 2, 'm') + multibyte + std::string(5000, 'x');
+    auto supplemental = std::string(supplemental_limit - 1, 's') + multibyte + std::string(5000, 'y');
+    error::error_info info{error_code::sql_execution_exception, message, supplemental};
+    proto::sql::response::Error decoded{};
+    ASSERT_TRUE(decoded.ParseFromString(distributed_query::serialize_remote_sql_error(info)));
+    EXPECT_EQ(std::string(message_limit - 2, 'm'), decoded.detail());
+    EXPECT_EQ(std::string(supplemental_limit - 1, 's'), decoded.supplemental_text());
+    EXPECT_EQ(decoded.detail(), distributed_query::remote_sql_error_message(info));
+
+    error::error_info fits{error_code::sql_execution_exception, std::string(message_limit - 3, 'm') + multibyte,
+                           "short"};
+    ASSERT_TRUE(decoded.ParseFromString(distributed_query::serialize_remote_sql_error(fits)));
+    EXPECT_EQ(std::string(message_limit - 3, 'm') + multibyte, decoded.detail());
+    EXPECT_EQ("short", decoded.supplemental_text());
+}
+
+TEST(remote_sql_error_test, keeps_stack_trace_out_of_the_serialized_error) {
+    auto with_stack = error::create_error_info_with_stack_impl(error_code::sql_execution_exception, "failed",
+        "worker_source.cpp", "12", status::err_unknown, "frame0\nframe1");
+    ASSERT_NE(std::string::npos, with_stack->supplemental_text().find("stacktrace"));
+    bool removed{};
+    (void) distributed_query::remote_sql_error_supplemental_text(with_stack->supplemental_text(), &removed);
+    EXPECT_TRUE(removed);
+    proto::sql::response::Error decoded{};
+    ASSERT_TRUE(decoded.ParseFromString(distributed_query::serialize_remote_sql_error(*with_stack)));
+    EXPECT_EQ("failed", decoded.detail());
+    EXPECT_EQ(std::string::npos, decoded.supplemental_text().find("stacktrace"));
+    EXPECT_EQ(std::string::npos, decoded.supplemental_text().find("frame0"));
+    EXPECT_NE(std::string::npos, decoded.supplemental_text().find("worker_source.cpp:12"));
+
+    auto without_stack = create_error_info(error_code::sql_execution_exception, "failed", status::err_unknown);
+    (void) distributed_query::remote_sql_error_supplemental_text(without_stack->supplemental_text(), &removed);
+    EXPECT_FALSE(removed);
+    ASSERT_TRUE(decoded.ParseFromString(distributed_query::serialize_remote_sql_error(*without_stack)));
+    EXPECT_EQ(without_stack->supplemental_text(), decoded.supplemental_text());
 }
 
 TEST(remote_sql_error_test, ignores_unrelated_detail_and_restores_sql_status) {

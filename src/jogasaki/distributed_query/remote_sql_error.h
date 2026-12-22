@@ -15,6 +15,7 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -24,16 +25,61 @@
 #include <vector>
 #include <google/protobuf/any.pb.h>
 #include <google/protobuf/unknown_field_set.h>
+#include <nlohmann/json.hpp>
 
 #include <jogasaki/api/impl/fill_error.h>
 #include <jogasaki/api/impl/map_error_code.h>
 #include <jogasaki/error/error_info.h>
 #include <jogasaki/proto/sql/response.pb.h>
+#include <jogasaki/utils/sanitize_utf8.h>
 
 namespace jogasaki::distributed_query {
+// A gRPC status travels in trailing metadata, which the receiver limits to 8 KiB by default. Beyond that
+// the receiver reports RESOURCE_EXHAUSTED and the SQL error is lost. The message is carried three times
+// (status message, google.rpc.Status message, SQL error detail) and the details are base64 encoded,
+// so keep the texts well below the limit. Internal errors carry a stack trace and exceed it otherwise.
+constexpr std::size_t remote_sql_error_message_limit = 768;
+constexpr std::size_t remote_sql_error_supplemental_text_limit = 1536;
+
+// Cut at a character boundary so that the result stays valid UTF-8.
+inline std::string bounded_remote_sql_error_text(std::string_view text, std::size_t limit) {
+    if (text.size() <= limit) {
+        return std::string{text};
+    }
+    auto end = limit;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U) {
+        --end;
+    }
+    return std::string{text.substr(0, end)};
+}
+
+// The status message of a remote SQL error. It is the bounded form of the SQL error detail.
+inline std::string remote_sql_error_message(error::error_info const& info) {
+    return bounded_remote_sql_error_text(utils::sanitize_utf8(info.message()), remote_sql_error_message_limit);
+}
+
+// The supplemental text is a JSON object that may carry the stack trace of this node.
+// The trace stays in this node's log; another node only learns where the error was raised.
+inline std::string remote_sql_error_supplemental_text(std::string_view text, bool* removed = nullptr) {
+    auto parsed = nlohmann::json::parse(text, nullptr, false);
+    auto found = parsed.is_object() && parsed.contains("stacktrace");
+    if (removed != nullptr) {
+        *removed = found;
+    }
+    if (!found) {
+        return std::string{text};
+    }
+    parsed.erase("stacktrace");
+    return parsed.dump();
+}
+
 inline std::string serialize_remote_sql_error(error::error_info const& info) {
     proto::sql::response::Error out{};
     api::impl::fill_error(out, &info);
+    out.set_supplemental_text(remote_sql_error_supplemental_text(out.supplemental_text()));
+    out.set_detail(bounded_remote_sql_error_text(out.detail(), remote_sql_error_message_limit));
+    out.set_supplemental_text(
+        bounded_remote_sql_error_text(out.supplemental_text(), remote_sql_error_supplemental_text_limit));
     return out.SerializeAsString();
 }
 // The SQL wire contract carries a public error code, not the worker's internal status.

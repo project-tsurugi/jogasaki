@@ -60,6 +60,9 @@
 #include <jogasaki/executor/expr/evaluator.h>
 #include <jogasaki/executor/expr/evaluator_context.h>
 #include <jogasaki/executor/global.h>
+#include <jogasaki/storage/unique_lock.h>
+#include <jogasaki/storage/storage_manager.h>
+#include <jogasaki/storage/storage_list.h>
 #include <jogasaki/proto/distributed_query/remote_execution_block.pb.h>
 #include <jogasaki/proto/distributed_query/portable_type.pb.h>
 #include <jogasaki/proto/sql/response.pb.h>
@@ -306,6 +309,55 @@ TEST_F(remote_process_handler_test, releases_transaction_registration_after_sink
     EXPECT_FALSE(result.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, result.error_kind);
     EXPECT_EQ(before, db_impl()->transaction_count());
+}
+TEST_F(remote_process_handler_test, holds_shared_storage_lock_until_remote_scan_ends) {
+    // as local DML does, so that DDL on the scanned table fails as blocked instead of removing the storage
+    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
+    execute_statement("INSERT INTO T VALUES (205)");
+    auto& storages = *global::storage_manager();
+    auto entry = storages.find_by_name("T");
+    ASSERT_TRUE(entry);
+    auto ddl_can_lock = [&] {
+        auto lock = storages.create_unique_lock();
+        return storages.add_locked_storages(storage::storage_list{*entry}, *lock);
+    };
+    bool called{};
+    auto result = distributed_query::remote_process_handler{*db_}.execute_records(
+        distributed_query::serialize_remote_execution_block_proto(scan_block()), {}, [&](auto const&) -> bool {
+            called = true;
+            EXPECT_FALSE(ddl_can_lock());
+            return true;
+        });
+    EXPECT_TRUE(result.success) << result.error;
+    EXPECT_TRUE(called);
+    EXPECT_TRUE(ddl_can_lock());
+}
+TEST_F(remote_process_handler_test, reports_blocked_by_ddl_while_table_is_exclusively_locked) {
+    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
+    execute_statement("INSERT INTO T VALUES (205)");
+    auto& storages = *global::storage_manager();
+    auto entry = storages.find_by_name("T");
+    ASSERT_TRUE(entry);
+    auto payload = distributed_query::serialize_remote_execution_block_proto(scan_block());
+    distributed_query::remote_process_handler handler{*db_};
+    auto before = db_impl()->transaction_count();
+    {
+        auto ddl = storages.create_unique_lock();
+        ASSERT_TRUE(storages.add_locked_storages(storage::storage_list{*entry}, *ddl));
+        bool called{};
+        auto result = handler.execute_records(payload, {}, [&](auto const&) -> bool {
+            called = true;
+            return true;
+        });
+        EXPECT_FALSE(called);
+        EXPECT_FALSE(result.success);
+        EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::sql_error, result.error_kind);
+        EXPECT_EQ("DML operation was blocked by DDL operation", result.error);
+        EXPECT_FALSE(result.sql_error_details.empty());
+        EXPECT_EQ(before, db_impl()->transaction_count());
+    }
+    auto result = handler.execute_records(payload, {}, [](auto const&) -> bool { return true; });
+    EXPECT_TRUE(result.success) << result.error;
 }
 TEST_F(remote_process_handler_test, keeps_cleanup_observations_when_cancellation_check_throws_after_begin) {
     create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");

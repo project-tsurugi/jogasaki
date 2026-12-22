@@ -407,7 +407,7 @@ private:
                 if (utils::request_cancel_enabled(self->cancel_kind_) && response && response->check_cancel()) {
                     self->client_cancelled_ = true;
                     self->state_->cancel();
-                } else if (self->context()->status_code() != status::ok || self->transaction_aborting()) {
+                } else if (self->context()->status_code() != status::ok || self->transaction_terminating()) {
                     self->state_->cancel();
                 }
                 return self->state_->ready();
@@ -419,10 +419,15 @@ private:
         return model::task_result::complete;
     }
     // A remote scan that returns no row never wakes this task, so the wait condition itself must see
-    // a ROLLBACK issued by another request. The task scheduled afterwards reports the inactive transaction.
-    [[nodiscard]] bool transaction_aborting() const {
+    // a ROLLBACK or COMMIT issued by another request. No task of this request runs while it waits,
+    // so a COMMIT is accepted then. The task scheduled afterwards reports the inactive transaction.
+    [[nodiscard]] bool transaction_terminating() const {
         auto const& transaction = context()->transaction();
-        return transaction && transaction->termination_mgr().state().going_to_abort();
+        if (!transaction) {
+            return false;
+        }
+        auto state = transaction->termination_mgr().state();
+        return state.going_to_abort() || state.going_to_commit();
     }
     model::task_result fail_local(std::shared_ptr<error::error_info> const& info, std::string_view diagnostic,
                                   std::string_view reason = {}) {

@@ -1194,6 +1194,32 @@ TEST_F(remote_process_sql_test, cancellation_is_forwarded_after_handler_entry) {
     EXPECT_EQ(error_code::request_canceled, info->code());
 }
 
+TEST_F(remote_process_sql_test, commit_from_another_request_stops_remote_scan_without_results) {
+    // No task of the query runs while it waits for the worker, so the COMMIT is accepted.
+    // Only the wait condition of the remote task can observe it.
+    service_.delay = std::chrono::seconds(30);
+    auto tx = utils::create_transaction(*db_, true, false);
+    std::thread commit{[this, tx] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (service_.calls == 0 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        // Let the task that started the RPC return, so that the query is only waiting.
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        EXPECT_EQ(status::ok, tx->commit());
+    }};
+    status result{};
+    std::shared_ptr<error::error_info> info{};
+    auto begin = std::chrono::steady_clock::now();
+    builder().text("SELECT C0 FROM remote.worker_schema.T ORDER BY C0").tx(*tx).expect_error(true).st(result).error(info).run();
+    auto elapsed = std::chrono::steady_clock::now() - begin;
+    commit.join();
+    EXPECT_LT(elapsed, std::chrono::seconds(15));
+    EXPECT_EQ(1, service_.calls.load());
+    EXPECT_EQ(status::err_inactive_transaction, result);
+    ASSERT_TRUE(info);
+    EXPECT_EQ(error_code::inactive_transaction_exception, info->code());
+}
 TEST_F(remote_process_sql_test, rollback_from_another_request_stops_remote_scan_without_results) {
     // No result message arrives, so only the wait condition of the remote task can observe the ROLLBACK.
     service_.delay = std::chrono::seconds(30);

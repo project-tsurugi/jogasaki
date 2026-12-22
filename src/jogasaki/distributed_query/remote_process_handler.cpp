@@ -71,6 +71,7 @@
 #include <jogasaki/executor/process/step.h>
 #include <jogasaki/memory/lifo_paged_memory_resource.h>
 #include <jogasaki/plan/compiler.h>
+#include <jogasaki/request_context.h>
 #include <jogasaki/scheduler/flat_task.h>
 #include <jogasaki/scheduler/serial_task_scheduler.h>
 #include <jogasaki/utils/field_types.h>
@@ -509,6 +510,30 @@ validate_output_types(remote_execution_block const& block) {
     return nullptr;
 }
 
+/**
+ * @brief converts the error of a failed request into the result returned to the coordinator.
+ * @details stack traces stay on this node: an internal error is reported with a fixed message,
+ * and the stack trace of any other error is written to the log before it is dropped.
+ */
+static dq::remote_process_result remote_request_failure(request_context const& request, std::size_t job_id) {
+    auto info = request.error_info();
+    if (!info) {
+        return {false, {}, "failed to execute remote process task", remote_error::internal};
+    }
+    if (info->code() == error_code::unknown_internal_error) {
+        // The text of an internal error carries this worker's stack trace. It is in the worker log,
+        // found by the execution id; do not send it to another node.
+        return {false, {}, "remote process execution failed with an internal error", remote_error::internal};
+    }
+    bool has_stacktrace{};
+    (void) remote_sql_error_supplemental_text(info->supplemental_text(), std::addressof(has_stacktrace));
+    if (has_stacktrace) {
+        LOG_LP(ERROR) << "distributed query local_job_id:" << job_id
+                      << " stack trace kept on this node: " << info->supplemental_text();
+    }
+    return {false, {}, remote_sql_error_message(*info), remote_error::sql_error, serialize_remote_sql_error(*info)};
+}
+
 static dq::remote_process_result
 execute_remote_graph(api::impl::database& database, takatori::relation::graph_type const& graph,
                      remote_execution_graph_compile_result const& compiled,
@@ -610,22 +635,7 @@ execute_remote_graph(api::impl::database& database, takatori::relation::graph_ty
         return result.failure();
     }
     if (request->status_code() != status::ok) {
-        if (auto info = request->error_info()) {
-            if (info->code() == error_code::unknown_internal_error) {
-                // The text of an internal error carries this worker's stack trace. It is in the worker log,
-                // found by the execution id; do not send it to another node.
-                return {false, {}, "remote process execution failed with an internal error", remote_error::internal};
-            }
-            bool has_stacktrace{};
-            (void) remote_sql_error_supplemental_text(info->supplemental_text(), std::addressof(has_stacktrace));
-            if (has_stacktrace) {
-                LOG_LP(ERROR) << "distributed query local_job_id:" << job_id
-                              << " stack trace kept on this node: " << info->supplemental_text();
-            }
-            return {
-                false, {}, remote_sql_error_message(*info), remote_error::sql_error, serialize_remote_sql_error(*info)};
-        }
-        return {false, {}, "failed to execute remote process task", remote_error::internal};
+        return remote_request_failure(*request, job_id);
     }
 
     observed.phase = "finish";

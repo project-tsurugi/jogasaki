@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+#include <cstddef>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -33,25 +35,18 @@
 namespace jogasaki::testing {
 namespace {
 using namespace distributed_query;
-// Detect callback lookups before the configurable provider reacquires its shared mutex.
-class non_reentrant_storage final : public yugawara::storage::configurable_provider {
+// Building symbol_locations must not enumerate the remote tables: it is built for each compilation.
+class counting_storage final : public yugawara::storage::configurable_provider {
 public:
-    mutable bool callback_active{};
-    std::shared_ptr<yugawara::storage::relation const> find_relation(std::string_view name) const override {
-        if (callback_active) throw std::logic_error{"recursive provider lookup"};
-        return yugawara::storage::configurable_provider::find_relation(name);
-    }
+    mutable std::size_t enumerations{};
     void each_relation(relation_consumer_type consumer) const override {
-        yugawara::storage::configurable_provider::each_relation([&](auto name, auto const& relation) {
-            callback_active = true;
-            try { consumer(name, relation); } catch (...) { callback_active = false; throw; }
-            callback_active = false;
-        });
+        ++enumerations;
+        yugawara::storage::configurable_provider::each_relation(consumer);
     }
 };
 
-TEST(symbol_locations_test, uses_callback_relation_without_recursive_lookup) {
-    auto storage = std::make_shared<non_reentrant_storage>();
+TEST(symbol_locations_test, finds_remote_table_without_enumerating_the_catalog) {
+    auto storage = std::make_shared<counting_storage>();
     auto table = storage->add_table({"sales", {{"sale_number", takatori::type::int8{}}}});
     auto schemas = std::make_shared<yugawara::schema::configurable_provider>();
     schemas->add(yugawara::schema::declaration{std::nullopt, "public", storage});
@@ -60,12 +55,16 @@ TEST(symbol_locations_test, uses_callback_relation_without_recursive_lookup) {
         remote_catalog_snapshot::catalogs_type{catalog},
         remote_catalog_snapshot::definitions_type{
             {table.get(), {"worker", remote_declaration_kind::table, std::nullopt}}});
-    auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
+    EXPECT_EQ(std::set<std::string>{"worker"}, snapshot->remote_servers());
+    auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"unused", "worker"});
     symbol_locations query{snapshot, registry};
     auto locations = query.find(*table);
     ASSERT_EQ(1U, locations.size());
     EXPECT_EQ("worker", query.of(*locations.begin()).name);
-    EXPECT_FALSE(storage->callback_active);
+    // A configured server that holds no table of the snapshot is not an available location.
+    EXPECT_EQ((symbol_locations::id_set_type{0, *locations.begin()}), query.available_location_ids());
+    EXPECT_THROW(query.of(*registry->find("unused")), std::out_of_range);
+    EXPECT_EQ(0U, storage->enumerations);
 }
 
 TEST(symbol_locations_test, registry_ids_are_fixed_at_construction_and_unknown_ids_fail) {
@@ -134,15 +133,18 @@ TEST(symbol_locations_test, only_registered_local_callable_and_variable_identiti
     EXPECT_TRUE(query.find(foreign_aggregate).empty());
     EXPECT_TRUE(query.find(foreign_variable).empty());
 }
-TEST(symbol_locations_test, missing_remote_placement_is_rejected) {
+TEST(symbol_locations_test, table_without_remote_placement_has_no_location) {
     auto storage = std::make_shared<yugawara::storage::configurable_provider>();
-    storage->add_table({"t", {{"id", takatori::type::int8{}}}});
+    auto table = storage->add_table({"t", {{"id", takatori::type::int8{}}}});
     auto schemas = std::make_shared<yugawara::schema::configurable_provider>();
     schemas->add(yugawara::schema::declaration{std::nullopt, "public", storage});
     auto catalog = std::make_shared<yugawara::schema::catalog>("remote", std::nullopt, schemas);
     auto snapshot = std::make_shared<remote_catalog_snapshot>(remote_catalog_snapshot::catalogs_type{catalog});
     auto registry = std::make_shared<location_registry const>(std::vector<std::string>{"worker"});
-    EXPECT_THROW((symbol_locations{snapshot, registry}), std::invalid_argument);
+    symbol_locations query{snapshot, registry};
+    // It is never guessed to be local; the compiler reports that the table has no location.
+    EXPECT_TRUE(query.find(*table).empty());
+    EXPECT_EQ(symbol_locations::id_set_type{0}, query.available_location_ids());
 }
 TEST(symbol_locations_test, placement_on_unconfigured_server_is_rejected) {
     auto storage = std::make_shared<yugawara::storage::configurable_provider>();

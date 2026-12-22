@@ -16,7 +16,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,7 +23,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -99,54 +97,55 @@ private:
  * Catalogs and placement are captured
  * together from the same immutable snapshot. Unknown declarations return no location; they are
  * never guessed to be local by name. Local tables are resolved by provider identity.
+ * This object is built for each compilation, so building it does not enumerate the remote tables:
+ * the snapshot already knows which servers it uses, and a table is looked up when the compiler asks for it.
  */
 class symbol_locations {
 public:
     using id_type = location_info::location_id_type;
     using id_set_type = std::set<id_type>;
+    /**
+     * @throws std::invalid_argument if the snapshot or the registry is missing,
+     * or the snapshot places a table on a server that is not configured
+     */
     symbol_locations(std::shared_ptr<remote_catalog_snapshot const> snapshot,
-                     std::shared_ptr<location_registry const> const& registry,
+                     std::shared_ptr<location_registry const> registry,
                      std::shared_ptr<yugawara::storage::provider const> local = {},
                      std::shared_ptr<yugawara::function::provider const> functions = {},
                      std::shared_ptr<yugawara::aggregate::provider const> aggregates = {},
                      std::shared_ptr<yugawara::variable::provider const> variables = {})
-        : snapshot_(std::move(snapshot)), local_(std::move(local)), functions_(std::move(functions)),
-          aggregates_(std::move(aggregates)), variables_(std::move(variables)) {
-        if (!snapshot_ || !registry) {
+        : snapshot_(std::move(snapshot)), registry_(std::move(registry)), local_(std::move(local)),
+          functions_(std::move(functions)), aggregates_(std::move(aggregates)), variables_(std::move(variables)) {
+        if (!snapshot_ || !registry_) {
             throw std::invalid_argument("catalog snapshot and registry are required");
         }
-        infos_.emplace(0, registry->of(0));
-        available_.insert(0);
-        for (auto const& catalog : snapshot_->catalogs()) {
-            catalog->schema_provider().each([&](auto const& schema) {
-                auto const& provider = schema->storage_provider();
-                provider.each_relation([&](auto, auto const& relation) {
-                    // Reuse the enumerated relation instead of reacquiring the provider lock.
-                    auto table = std::dynamic_pointer_cast<yugawara::storage::table const>(relation);
-                    if (!table) {
-                        throw std::invalid_argument("unsupported remote relation");
-                    }
-                    auto server = snapshot_->remote_server(*table);
-                    if (!server) {
-                        throw std::invalid_argument("remote table has no placement");
-                    }
-                    auto id = registry->find(*server);
-                    if (!id) {
-                        throw std::invalid_argument("remote table is placed on an unconfigured server");
-                    }
-                    tables_.emplace(table.get(), *id);
-                    infos_.emplace(*id, registry->of(*id));
-                    available_.insert(*id);
-                });
-            });
+        available_.insert(location_info::local_location_id);
+        for (auto const& server : snapshot_->remote_servers()) {
+            auto id = registry_->find(server);
+            if (!id) {
+                throw std::invalid_argument("remote table is placed on an unconfigured server");
+            }
+            available_.insert(*id);
         }
     }
     remote_catalog_snapshot::catalogs_type const& external_catalogs() const noexcept { return snapshot_->catalogs(); }
-    location_info const& of(id_type id) const { return infos_.at(id); }
+    /**
+     * @throws std::out_of_range if the ID is not one of available_location_ids()
+     */
+    location_info const& of(id_type id) const {
+        if (available_.count(id) == 0) {
+            throw std::out_of_range("unknown location");
+        }
+        return registry_->of(id);
+    }
     id_set_type const& available_location_ids() const noexcept { return available_; }
     id_set_type find(yugawara::storage::table const& table) const {
-        if (auto it = tables_.find(&table); it != tables_.end()) {
-            return {it->second};
+        if (auto const* server = snapshot_->remote_server(table)) {
+            // The constructor has checked that every server of the snapshot is configured.
+            if (auto id = registry_->find(*server)) {
+                return {*id};
+            }
+            return {};
         }
         if (local_ && local_->find_table(table.simple_name()).get() == &table) {
             return {0};
@@ -174,12 +173,11 @@ private:
         return found;
     }
     std::shared_ptr<remote_catalog_snapshot const> snapshot_{};
+    std::shared_ptr<location_registry const> registry_{};
     std::shared_ptr<yugawara::storage::provider const> local_{};
     std::shared_ptr<yugawara::function::provider const> functions_{};
     std::shared_ptr<yugawara::aggregate::provider const> aggregates_{};
     std::shared_ptr<yugawara::variable::provider const> variables_{};
-    std::unordered_map<yugawara::storage::table const*, id_type> tables_{};
-    std::unordered_map<id_type, location_info> infos_{};
     id_set_type available_{};
 };
 } // namespace jogasaki::distributed_query

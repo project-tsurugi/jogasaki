@@ -372,22 +372,6 @@ TEST(remote_execution_block_test, creates_ordered_operator_and_value_graph) {
     EXPECT_TRUE(block->result_schema[0].type.empty());
     EXPECT_FALSE(block->result_schema[0].nullable);
 
-    auto serialized = distributed_query::serialize_remote_execution_block(*block);
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.version=3\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.2.kind=project\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.result_value_id=2\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.0.source.table_name=T0\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.0.source.column.0.name=C0\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.0.source.lower.kind=inclusive\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.0.source.lower.key.0.expression_index=0\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.0.source.limit=25\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.1.filter_expression_index=5\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.scalar_expression.3.operator_kind=add\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.scalar_expression.8.kind=cast\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.3.offer.external_relation_id=0\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.operator.3.offer.column.0.source_variable_id=0\n"));
-    EXPECT_NE(std::string::npos, serialized.find("remote_execution_block.result_schema.column.0.type=unknown\n"));
-
     ASSERT_TRUE(block->operators.front().source->definition_id);
     EXPECT_EQ(1257U, *block->operators.front().source->definition_id);
     ASSERT_EQ(1U, block->operators.front().source->columns.size());

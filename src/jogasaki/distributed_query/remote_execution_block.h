@@ -167,7 +167,4 @@ struct remote_execution_block_generation_error {
     std::string_view remote_server = {},
     remote_execution_block_generation_error* error = nullptr);
 
-[[nodiscard]] std::string serialize_remote_execution_block(
-    remote_execution_block const& block);
-
 } // namespace jogasaki::distributed_query

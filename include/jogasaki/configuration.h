@@ -858,6 +858,18 @@ public:
         compiler_stack_guard_margin_kb_ = arg;
     }
 
+    /**
+     * @brief the limit of the depth of the syntax tree that the SQL compiler accepts
+     * @details 0 means no limit.
+     */
+    [[nodiscard]] std::size_t compiler_tree_depth_limit() const noexcept {
+        return compiler_tree_depth_limit_;
+    }
+
+    void compiler_tree_depth_limit(std::size_t arg) noexcept {
+        compiler_tree_depth_limit_ = arg;
+    }
+
     [[nodiscard]] std::size_t udf_client_timeout() const noexcept {
         return udf_client_timeout_;
     }
@@ -958,6 +970,7 @@ public:
         print_non_default(table_metadata_lock_shards);
         print_non_default(compiler_stack_guard_size_kb);
         print_non_default(compiler_stack_guard_margin_kb);
+        print_non_default(compiler_tree_depth_limit);
         print_non_default(udf_client_timeout);
 
         if(cfg.req_cancel_config()) {
@@ -1055,6 +1068,7 @@ private:
     std::size_t table_metadata_lock_shards_ = 0;
     std::size_t compiler_stack_guard_size_kb_ = 8192;
     std::size_t compiler_stack_guard_margin_kb_ = 256;
+    std::size_t compiler_tree_depth_limit_ = 3000;
     std::size_t udf_client_timeout_ = 0;
 };
 

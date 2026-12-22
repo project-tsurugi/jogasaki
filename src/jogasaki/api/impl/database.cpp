@@ -245,6 +245,7 @@ static void dump_public_configurations(configuration const& cfg) {
     LOGCFG << "(dev_table_metadata_lock_shards) " << cfg.table_metadata_lock_shards() << " : number of shards of the reader lock of the table metadata (0 means the default of the compiler)";
     LOGCFG << "(dev_compiler_stack_guard_size_kb) " << cfg.compiler_stack_guard_size_kb() << " : size in KiB of the stack guard region where the SQL compiler runs (0 means without the stack guard)";
     LOGCFG << "(dev_compiler_stack_guard_margin_kb) " << cfg.compiler_stack_guard_margin_kb() << " : margin in KiB at the end of the stack guard region of the SQL compiler";
+    LOGCFG << "(dev_compiler_tree_depth_limit) " << cfg.compiler_tree_depth_limit() << " : limit of the depth of the SQL syntax tree (0 means no limit)";
     LOGCFG << "(dev_enable_apply_preserves_order) " << cfg.enable_apply_preserves_order() << " : whether the apply operator tells the compiler that it outputs records in the order of its input records";
     LOGCFG << "(dev_scan_impl) " << cfg.scan_impl() << " : transaction engine scan implementation used by scan operator (auto, legacy or iscan)";
 }

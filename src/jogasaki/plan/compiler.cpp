@@ -845,7 +845,7 @@ static status prepare(
 ) {
     ctx.sql_text(std::make_shared<std::string>(sql));
     mizugaki::parser::sql_parser parser{};
-
+    auto cfg = global::config_pool();
 
     // currently use common limit for all element kinds
     // choosing a number that test did not hit problems such as stack overflow
@@ -858,8 +858,10 @@ static status prepare(
         limits[kind] = common_limit;
     }
 
-    // common limit also applied to tree depth for now
-    parser.options().tree_depth_limit() = common_limit;
+    // not the common limit, because each level of the tree uses more stack than a repeated element
+    if(cfg) {
+        parser.options().tree_depth_limit() = cfg->compiler_tree_depth_limit();
+    }
 
     auto result = parser("<input>", std::string{sql});
     if(result.has_diagnostic()) {
@@ -891,7 +893,6 @@ static status prepare(
     // allow null literals
     opts.allow_context_independent_null() = true;
 
-    auto cfg = global::config_pool();
     if(cfg) {
         opts.lowercase_regular_identifiers() = cfg->lowercase_regular_identifiers();
         opts.system_zone_offset() = std::chrono::minutes{cfg->zone_offset()};

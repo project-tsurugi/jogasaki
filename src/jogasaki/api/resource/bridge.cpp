@@ -240,13 +240,14 @@ static bool process_table_metadata_config(
 }
 
 /**
- * @brief reads the size and the margin of the stack guard region of the SQL compiler from the sql section
+ * @brief reads the parameters of the SQL compiler (dev_compiler_*) from the sql section
  * @details if the value is omitted or empty, the configuration is left as is.
- *    The ranges follow takatori::util::run_with_stack_guard(): the margin must be at least 64 KiB,
- *    and the size must be greater than the margin and at most 2 GiB, unless it is 0 (without the stack guard).
+ *    The ranges of the stack guard region follow takatori::util::run_with_stack_guard(): the margin must be at least
+ *    64 KiB, and the size must be greater than the margin and at most 2 GiB, unless it is 0 (without the stack guard).
+ *    The limit of the syntax tree depth must not be negative.
  * @return false if the value is out of the range
  */
-static bool process_compiler_stack_guard_config(
+static bool process_compiler_config(
     std::shared_ptr<jogasaki::configuration>& ret,
     tateyama::api::configuration::section const& section
 ) {
@@ -274,6 +275,14 @@ static bool process_compiler_stack_guard_config(
                       << " specified for parameter \"dev_compiler_stack_guard_size_kb\" must be greater than"
                       << " \"dev_compiler_stack_guard_margin_kb\" (" << ret->compiler_stack_guard_margin_kb() << ")";
         return false;
+    }
+    if (auto v = section.get<std::int64_t>("dev_compiler_tree_depth_limit")) {
+        if (v.value() < 0) {
+            LOG_LP(ERROR) << "invalid configuration - value " << v.value()
+                          << " specified for parameter \"dev_compiler_tree_depth_limit\" is out of the range";
+            return false;
+        }
+        ret->compiler_tree_depth_limit(static_cast<std::size_t>(v.value()));
     }
     return true;
 }
@@ -496,7 +505,7 @@ static bool process_sql_config(std::shared_ptr<jogasaki::configuration>& ret, ta
         ret = {};
         return false;
     }
-    if (! process_compiler_stack_guard_config(ret, *jogasaki_config)) {
+    if (! process_compiler_config(ret, *jogasaki_config)) {
         ret = {};
         return false;
     }

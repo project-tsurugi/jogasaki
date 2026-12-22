@@ -384,6 +384,31 @@ TEST_F(resource_bridge_test, default_configuration_file_values) {
     EXPECT_EQ(0, c->table_metadata_lock_shards());  // empty value - configuration is not changed
     EXPECT_EQ(8192, c->compiler_stack_guard_size_kb());
     EXPECT_EQ(256, c->compiler_stack_guard_margin_kb());
+    EXPECT_EQ(3000, c->compiler_tree_depth_limit());
+}
+
+TEST_F(resource_bridge_test, compiler_tree_depth_limit_cfg) {
+    for(std::size_t value : {0, 1, 5000}) {
+        std::stringstream ss{"[sql]\ndev_compiler_tree_depth_limit="s + std::to_string(value) + "\n"};
+        tateyama::api::configuration::whole cfg{ss, default_configuration};
+        auto c = api::resource::convert_config(cfg);
+        ASSERT_TRUE(c);
+        EXPECT_EQ(value, c->compiler_tree_depth_limit());
+    }
+}
+
+TEST_F(resource_bridge_test, compiler_tree_depth_limit_cfg_default_value) {
+    std::stringstream ss{"[sql]\n"};
+    tateyama::api::configuration::whole cfg{ss, default_configuration};
+    auto c = api::resource::convert_config(cfg);
+    ASSERT_TRUE(c);
+    EXPECT_EQ(3000, c->compiler_tree_depth_limit());
+}
+
+TEST_F(resource_bridge_test, compiler_tree_depth_limit_cfg_out_of_range) {
+    std::stringstream ss{"[sql]\ndev_compiler_tree_depth_limit=-1\n"};
+    tateyama::api::configuration::whole cfg{ss, default_configuration};
+    EXPECT_FALSE(api::resource::convert_config(cfg));
 }
 
 TEST_F(resource_bridge_test, compiler_stack_guard_cfg) {

@@ -32,6 +32,7 @@
 #include <jogasaki/distributed_query/remote_execution_graph_compiler.h>
 #include <jogasaki/meta/variable_order.h>
 #include <jogasaki/utils/field_types.h>
+#include <jogasaki/utils/get_storage_by_index_name.h>
 #include <takatori/type/character.h>
 #include <takatori/type/date.h>
 #include <takatori/type/decimal.h>
@@ -308,6 +309,31 @@ TEST_F(remote_process_handler_test, releases_transaction_registration_after_sink
     EXPECT_FALSE(result.observation.commit_status);
     EXPECT_FALSE(result.success);
     EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, result.error_kind);
+    EXPECT_EQ(before, db_impl()->transaction_count());
+}
+TEST_F(remote_process_handler_test, internal_error_is_reported_without_the_worker_stack_trace) {
+    create_with_identity("CREATE TABLE T(C0 BIGINT PRIMARY KEY)");
+    execute_statement("INSERT INTO T VALUES (205)");
+    auto before = db_impl()->transaction_count();
+    bool removed{};
+    auto result = distributed_query::remote_process_handler{*db_}.execute_records(
+        distributed_query::serialize_remote_execution_block_proto(scan_block()), [&] {
+            // Remove the storage behind the resolved catalog; the scan then fails with an internal error.
+            if (!removed && db_impl()->transaction_count() > before) {
+                removed = true;
+                auto storage = utils::get_storage_by_index_name("T");
+                EXPECT_TRUE(storage);
+                if (storage) {
+                    EXPECT_EQ(status::ok, storage->delete_storage());
+                }
+            }
+            return false;
+        }, [](auto const&) { return true; });
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(tateyama::grpc::distributed_query::remote_process_error_kind::internal, result.error_kind);
+    EXPECT_EQ("remote process execution failed with an internal error", result.error);
+    EXPECT_TRUE(result.sql_error_details.empty());
     EXPECT_EQ(before, db_impl()->transaction_count());
 }
 TEST_F(remote_process_handler_test, holds_shared_storage_lock_until_remote_scan_ends) {

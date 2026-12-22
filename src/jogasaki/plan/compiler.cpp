@@ -77,6 +77,7 @@
 #include <takatori/util/reference_iterator.h>
 #include <takatori/util/reference_list_view.h>
 #include <takatori/util/sequence_view.h>
+#include <takatori/util/stack_guard.h>
 #include <takatori/util/stacktrace.h>
 #include <takatori/util/string_builder.h>
 #include <yugawara/aggregate/declaration.h>
@@ -1582,14 +1583,50 @@ static status handle_unexpected_compile_exception(
     return status::err_compiler_error;
 }
 
+/**
+ * @brief runs the function in the stack guard region of the SQL compiler
+ * @details the size and the margin of the region are given by the configuration
+ *    (dev_compiler_stack_guard_size_kb and dev_compiler_stack_guard_margin_kb).
+ *    If the size is 0, this runs the function on the current stack.
+ * @throws takatori::util::stack_guard_error if the compiler exhausted the region
+ * @throws std::invalid_argument if the size or the margin is out of the range of takatori::util::run_with_stack_guard()
+ * @throws std::bad_alloc if failed to allocate the region
+ */
+template<class Fn>
+static status run_in_compiler_stack_guard(Fn&& fn) {
+    auto cfg = global::config_pool();
+    if (auto size_kb = cfg->compiler_stack_guard_size_kb(); size_kb != 0) {
+        return takatori::util::run_with_stack_guard(
+            std::forward<Fn>(fn),
+            size_kb * 1024UL,
+            cfg->compiler_stack_guard_margin_kb() * 1024UL
+        );
+    }
+    return std::forward<Fn>(fn)();
+}
+
+static status handle_stack_guard_error(compiler_context &ctx) {
+    set_compile_error(
+        ctx,
+        error_code::sql_limit_reached_exception,
+        "the SQL statement is too complex to compile",
+        status::err_resource_limit_reached
+    );
+    return status::err_resource_limit_reached;
+}
+
 status prepare(std::string_view sql, compiler_context &ctx) {
     try {
         std::shared_ptr<prepared_statement> stmt{};
-        auto rc = impl::prepare(sql, ctx, stmt);
+        auto rc = run_in_compiler_stack_guard([&] {
+            return impl::prepare(sql, ctx, stmt);
+        });
         if (rc == status::ok) {
             ctx.prepared_statement(std::move(stmt));
         }
         return rc;
+    } catch (takatori::util::stack_guard_error const&) {
+        return handle_stack_guard_error(ctx);
     } catch (plan_exception const& e) {
         ctx.error_info(e.info());
         return e.info()->status();

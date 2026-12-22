@@ -833,6 +833,31 @@ public:
         table_metadata_lock_shards_ = arg;
     }
 
+    /**
+     * @brief the size in KiB of the stack guard region where the SQL compiler runs (takatori::util::run_with_stack_guard())
+     * @details 0 means that the SQL compiler runs on the current stack without the stack guard.
+     *    The default value is the same as takatori::util::stack_guard_default_size.
+     */
+    [[nodiscard]] std::size_t compiler_stack_guard_size_kb() const noexcept {
+        return compiler_stack_guard_size_kb_;
+    }
+
+    void compiler_stack_guard_size_kb(std::size_t arg) noexcept {
+        compiler_stack_guard_size_kb_ = arg;
+    }
+
+    /**
+     * @brief the margin in KiB at the end of the stack guard region where the SQL compiler runs
+     * @details The default value is the same as takatori::util::stack_guard_default_margin.
+     */
+    [[nodiscard]] std::size_t compiler_stack_guard_margin_kb() const noexcept {
+        return compiler_stack_guard_margin_kb_;
+    }
+
+    void compiler_stack_guard_margin_kb(std::size_t arg) noexcept {
+        compiler_stack_guard_margin_kb_ = arg;
+    }
+
     [[nodiscard]] std::size_t udf_client_timeout() const noexcept {
         return udf_client_timeout_;
     }
@@ -931,6 +956,8 @@ public:
         print_non_default(index_sort_cost);
         print_non_default(index_max_early_stop_limit_count);
         print_non_default(table_metadata_lock_shards);
+        print_non_default(compiler_stack_guard_size_kb);
+        print_non_default(compiler_stack_guard_margin_kb);
         print_non_default(udf_client_timeout);
 
         if(cfg.req_cancel_config()) {
@@ -1026,6 +1053,8 @@ private:
     double index_sort_cost_ = 0.1;
     std::size_t index_max_early_stop_limit_count_ = 10000;
     std::size_t table_metadata_lock_shards_ = 0;
+    std::size_t compiler_stack_guard_size_kb_ = 8192;
+    std::size_t compiler_stack_guard_margin_kb_ = 256;
     std::size_t udf_client_timeout_ = 0;
 };
 

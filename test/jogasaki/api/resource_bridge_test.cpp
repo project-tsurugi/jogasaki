@@ -382,6 +382,70 @@ TEST_F(resource_bridge_test, default_configuration_file_values) {
     EXPECT_EQ(commit_response_kind::stored, c->default_commit_response());
     EXPECT_EQ(100, c->maintenance_interval_ms());
     EXPECT_EQ(0, c->table_metadata_lock_shards());  // empty value - configuration is not changed
+    EXPECT_EQ(8192, c->compiler_stack_guard_size_kb());
+    EXPECT_EQ(256, c->compiler_stack_guard_margin_kb());
+}
+
+TEST_F(resource_bridge_test, compiler_stack_guard_cfg) {
+    std::stringstream ss{
+        "[sql]\n"
+        "dev_compiler_stack_guard_size_kb=1024\n"
+        "dev_compiler_stack_guard_margin_kb=64\n"
+    };
+    tateyama::api::configuration::whole cfg{ss, default_configuration};
+    auto c = api::resource::convert_config(cfg);
+    ASSERT_TRUE(c);
+    EXPECT_EQ(1024, c->compiler_stack_guard_size_kb());
+    EXPECT_EQ(64, c->compiler_stack_guard_margin_kb());
+}
+
+TEST_F(resource_bridge_test, compiler_stack_guard_cfg_default_value) {
+    std::stringstream ss{
+        "[sql]\n"
+    };
+    tateyama::api::configuration::whole cfg{ss, default_configuration};
+    auto c = api::resource::convert_config(cfg);
+    ASSERT_TRUE(c);
+    EXPECT_EQ(8192, c->compiler_stack_guard_size_kb());
+    EXPECT_EQ(256, c->compiler_stack_guard_margin_kb());
+}
+
+TEST_F(resource_bridge_test, compiler_stack_guard_cfg_max_size) {
+    std::stringstream ss{
+        "[sql]\n"
+        "dev_compiler_stack_guard_size_kb=2097152\n"
+    };
+    tateyama::api::configuration::whole cfg{ss, default_configuration};
+    auto c = api::resource::convert_config(cfg);
+    ASSERT_TRUE(c);
+    EXPECT_EQ(2097152, c->compiler_stack_guard_size_kb());
+}
+
+TEST_F(resource_bridge_test, compiler_stack_guard_cfg_disabled) {
+    std::stringstream ss{
+        "[sql]\n"
+        "dev_compiler_stack_guard_size_kb=0\n"
+    };
+    tateyama::api::configuration::whole cfg{ss, default_configuration};
+    auto c = api::resource::convert_config(cfg);
+    ASSERT_TRUE(c);
+    EXPECT_EQ(0, c->compiler_stack_guard_size_kb());
+}
+
+TEST_F(resource_bridge_test, compiler_stack_guard_cfg_out_of_range) {
+    for(auto&& entry : {
+        "dev_compiler_stack_guard_size_kb=-1",
+        "dev_compiler_stack_guard_size_kb=2097153",
+        "dev_compiler_stack_guard_size_kb=256",  // not greater than the margin
+        "dev_compiler_stack_guard_margin_kb=63",
+        "dev_compiler_stack_guard_margin_kb=8192",  // not less than the size
+    }) {
+        SCOPED_TRACE(entry);
+        std::stringstream ss{"[sql]\n"s + entry + "\n"};
+        tateyama::api::configuration::whole cfg{ss, default_configuration};
+        auto c = api::resource::convert_config(cfg);
+        EXPECT_FALSE(c);
+    }
 }
 
 }

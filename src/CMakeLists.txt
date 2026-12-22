@@ -138,6 +138,8 @@ file(GLOB GRPC_ENABLED_SOURCES
         "jogasaki/udf/log/*.cpp"
 )
 list(APPEND GRPC_ENABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/impl/database_distributed_query_support.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/resource/bridge_distributed_query_support.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_functions.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support.cpp"
@@ -145,6 +147,8 @@ list(APPEND GRPC_ENABLED_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_session_container.cpp"
 )
 set(GRPC_DISABLED_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/impl/database_distributed_query_support_disabled.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/api/resource/bridge_distributed_query_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/expr/lob_post_processing_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/executor/function/udf_support_disabled.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/jogasaki/relay/blob_relay_support_disabled.cpp"

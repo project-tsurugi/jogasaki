@@ -45,6 +45,11 @@
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/interference_size.h>
 
+namespace jogasaki::distributed_query {
+class remote_catalog_manager;
+class remote_server_channel_manager;
+}
+
 namespace jogasaki {
 
 using takatori::util::maybe_shared_ptr;
@@ -295,8 +300,45 @@ public:
      */
     void writer_pool(std::shared_ptr<executor::io::writer_pool> arg) noexcept;
 
+    /**
+     * @brief setter for the channels to the remote servers of distributed query
+     * @param arg the channel manager owned by the database, or nullptr if it is not available
+     */
+    void remote_server_channels(distributed_query::remote_server_channel_manager* arg) noexcept {
+        remote_server_channels_ = arg;
+    }
+
+    /**
+     * @brief accessor for the channels to the remote servers of distributed query
+     * @return the channel manager, or nullptr if it is not available
+     */
+    [[nodiscard]] distributed_query::remote_server_channel_manager* remote_server_channels() const noexcept {
+        return remote_server_channels_;
+    }
+
+    /**
+     * @brief setter for the remote catalog manager of distributed query
+     * @details The request shares the ownership, so that a foreign catalog statement can finish even while the
+     * database is releasing the manager.
+     * @param arg the manager owned by the database, or nullptr if the coordinator role is not running
+     */
+    void remote_catalogs_manager(std::shared_ptr<distributed_query::remote_catalog_manager> arg) noexcept {
+        remote_catalogs_manager_ = std::move(arg);
+    }
+
+    /**
+     * @brief accessor for the remote catalog manager of distributed query
+     * @return the manager, or nullptr if the coordinator role is not running
+     */
+    [[nodiscard]] std::shared_ptr<distributed_query::remote_catalog_manager> const&
+    remote_catalogs_manager() const noexcept {
+        return remote_catalogs_manager_;
+    }
+
 private:
     std::shared_ptr<class configuration> config_{std::make_shared<class configuration>()};
+    distributed_query::remote_server_channel_manager* remote_server_channels_{};
+    std::shared_ptr<distributed_query::remote_catalog_manager> remote_catalogs_manager_{};
     std::shared_ptr<memory::lifo_paged_memory_resource> request_resource_{};
     std::shared_ptr<kvs::database> database_{};
     std::shared_ptr<transaction_context> transaction_{};

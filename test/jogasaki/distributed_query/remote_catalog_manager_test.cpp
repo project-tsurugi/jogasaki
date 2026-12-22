@@ -626,6 +626,21 @@ TEST_F(remote_catalog_manager_test, zero_storage_ids_and_all_index_feature_combi
     }
 }
 
+TEST_F(remote_catalog_manager_test, column_features_are_kept_on_the_remote_table) {
+    using yugawara::storage::column_feature;
+    yugawara::storage::column_feature_set const generated{column_feature::synthesized, column_feature::hidden};
+    fetcher->info.columns[0].features = generated;
+    fetcher->info.columns.push_back({"c", int8_type(), true, {}});
+    fetcher->info.tables[0].columns.push_back(1);
+    ASSERT_EQ(error_code::none, manager.create({"remote", "worker"}, channels, diagnostic)) << diagnostic;
+    auto schema = manager.find_catalog("remote")->schema_provider().find("public");
+    auto table = schema->storage_provider().find_table("t");
+    ASSERT_TRUE(table);
+    ASSERT_EQ(2, table->columns().size());
+    EXPECT_EQ(generated, table->columns()[0].features());
+    EXPECT_TRUE(table->columns()[1].features().empty());
+}
+
 TEST_F(remote_catalog_manager_test, create_command_condition_matrix_checks_catalog_before_server) {
     for (bool existing : {false, true}) {
         for (bool server : {false, true}) {

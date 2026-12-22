@@ -98,8 +98,9 @@ private:
     [[nodiscard]] bool decode_columns(wire::RemoteCatalog const& source, remote_catalog_information& out) {
         for (auto const& c : source.column_list()) {
             if (!c.has_data_type()) return corrupt("column has no data type: " + c.column_name());
-            remote_catalog_information::column column{c.column_name(), {}, c.nullable()};
+            remote_catalog_information::column column{c.column_name(), {}, c.nullable(), {}};
             if (!type(c.data_type(), column.type)) return context("column " + c.column_name());
+            if (!column_features(c, column.features)) return false;
             out.columns.push_back(std::move(column));
         }
         return true;
@@ -290,6 +291,23 @@ private:
         return true;
     }
 
+    [[nodiscard]] bool column_features(wire::RemoteColumn const& source, yugawara::storage::column_feature_set& out) {
+        using yugawara::storage::column_feature;
+        std::vector<int> values{};
+        if (!feature_values(source.features(), wire::RemoteColumnFeature_IsValid, values, "column feature")) {
+            return context("column " + source.column_name());
+        }
+        for (auto value : values) {
+            switch (static_cast<wire::RemoteColumnFeature>(value)) {
+                case wire::REMOTE_COLUMN_FEATURE_SYNTHESIZED: out.insert(column_feature::synthesized); break;
+                case wire::REMOTE_COLUMN_FEATURE_HIDDEN: out.insert(column_feature::hidden); break;
+                case wire::REMOTE_COLUMN_FEATURE_READ_ONLY: out.insert(column_feature::read_only); break;
+                default: return unsupported("unhandled column feature " + std::to_string(value));
+            }
+        }
+        return true;
+    }
+
     [[nodiscard]] bool index_features(wire::RemoteIndex const& source, yugawara::storage::index_feature_set& out) {
         using yugawara::storage::index_feature;
         std::vector<int> values{};
@@ -347,6 +365,72 @@ error_code remote_catalog_decoder::decode(
     }
     destination = std::move(result);
     return error_code::none;
+}
+
+error_code remote_catalog_fragment_assembler::fail(error_code rc, std::string message, std::string& diagnostic) {
+    reset();
+    failed_ = true;
+    diagnostic = std::move(message);
+    return rc;
+}
+
+error_code remote_catalog_fragment_assembler::accept(wire::RemoteCatalogResponse& response, std::string& diagnostic) {
+    if (failed_) {
+        diagnostic = "remote catalog stream already failed";
+        return error_code::sql_execution_exception;
+    }
+    auto size = response.ByteSizeLong();
+    if (size > remote_catalog_max_message_size) {
+        return fail(error_code::sql_execution_exception, "remote catalog response exceeds 64 MiB", diagnostic);
+    }
+    if (response.sequence_number() != next_) {
+        return fail(error_code::sql_execution_exception, "remote catalog response sequence " +
+            std::to_string(response.sequence_number()) + " where " + std::to_string(next_) + " was expected", diagnostic);
+    }
+    if (!response.has_catalog_fragment()) {
+        return fail(error_code::sql_execution_exception, "remote catalog response has no fragment", diagnostic);
+    }
+    auto& f = *response.mutable_catalog_fragment();
+    if (f.schema_list_size() + f.table_list_size() + f.column_list_size() + f.index_list_size() +
+            f.function_list_size() + f.aggregate_function_list_size() == 0) {
+        return fail(error_code::sql_execution_exception, "remote catalog response has an empty fragment", diagnostic);
+    }
+    // fragments are concatenated field by field in sequence order
+    for (auto& e : *f.mutable_schema_list()) catalog_.add_schema_list()->Swap(&e);
+    for (auto& e : *f.mutable_table_list()) catalog_.add_table_list()->Swap(&e);
+    for (auto& e : *f.mutable_column_list()) catalog_.add_column_list()->Swap(&e);
+    for (auto& e : *f.mutable_index_list()) catalog_.add_index_list()->Swap(&e);
+    for (auto& e : *f.mutable_function_list()) catalog_.add_function_list()->Swap(&e);
+    for (auto& e : *f.mutable_aggregate_function_list()) catalog_.add_aggregate_function_list()->Swap(&e);
+    ++next_;
+    bytes_ += size;
+    return error_code::none;
+}
+
+error_code remote_catalog_fragment_assembler::finish(remote_catalog_information& destination, std::string& diagnostic) {
+    if (failed_) {
+        diagnostic = "remote catalog stream already failed";
+        reset();
+        return error_code::sql_execution_exception;
+    }
+    auto rc = remote_catalog_decoder{}.decode(catalog_, destination, diagnostic);
+    reset();
+    return rc;
+}
+
+void remote_catalog_fragment_assembler::reset() noexcept {
+    catalog_.Clear();
+    next_ = 0;
+    bytes_ = 0;
+    failed_ = false;
+}
+
+std::uint64_t remote_catalog_fragment_assembler::fragments() const noexcept {
+    return next_;
+}
+
+std::size_t remote_catalog_fragment_assembler::bytes() const noexcept {
+    return bytes_;
 }
 
 }  // namespace jogasaki::distributed_query

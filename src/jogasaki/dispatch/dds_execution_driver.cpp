@@ -119,11 +119,9 @@ void dds_execution_driver::perform(dds_execution_action action) noexcept {
             return;
         case dds_execution_action::start_execution:
             transfer_opened_ = true;
-            execution_started_ = true;
             runtime_.start_execution(execution_request_->user);
             return;
         case dds_execution_action::finish_transfer:
-            execution_started_ = false;
             runtime_.finish_transfer();
             return;
         case dds_execution_action::request_commit:
@@ -148,7 +146,6 @@ void dds_execution_driver::perform(dds_execution_action action) noexcept {
 void dds_execution_driver::terminate(dds_execution_result result) noexcept {
     if (!commit_requested_) {
         runtime_.stop();
-        execution_started_ = false;
         if (transfer_opened_) {
             runtime_.close_transfer();
             transfer_opened_ = false;

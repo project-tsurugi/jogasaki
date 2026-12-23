@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -97,6 +98,7 @@ public:
     grpc_transfer& operator=(grpc_transfer&&) = delete;
 
     void write(void const* data, std::size_t size) override {
+        std::lock_guard lock{mutex_};
         if (finished_ || cancellation_->cancelled()) {
             throw std::runtime_error("transfer is closed or cancelled");
         }
@@ -114,6 +116,7 @@ public:
     }
 
     void finish() override {
+        std::lock_guard lock{mutex_};
         if (finished_) {
             throw std::runtime_error("transfer is already finished");
         }
@@ -129,11 +132,14 @@ public:
     }
 
     void close() noexcept override {
+        // wakes a writer blocked in Write() on another thread; the stream itself is not thread-safe,
+        // so Finish() waits for the writer to leave
+        context_->TryCancel();
+        std::lock_guard lock{mutex_};
         if (finished_ || !writer_) {
             return;
         }
         finished_ = true;
-        context_->TryCancel();
         (void) writer_->Finish();
     }
 
@@ -143,6 +149,8 @@ private:
     std::unique_ptr<shared::ScratchpadTransfer::Stub> stub_{};
     shared::TransferResult result_{};
     std::unique_ptr<::grpc::ClientWriter<shared::TransferFrame>> writer_{};
+    // serializes the stream between the writer thread and the thread that closes the transfer
+    std::mutex mutex_{};
     bool finished_{};
 };
 

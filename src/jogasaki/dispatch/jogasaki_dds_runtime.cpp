@@ -162,7 +162,6 @@ jogasaki_dds_runtime::jogasaki_dds_runtime(
 jogasaki_dds_runtime::~jogasaki_dds_runtime() = default;
 
 void jogasaki_dds_runtime::event_listener(dds_execution_event_listener* listener) noexcept {
-    dds_execution_runtime::event_listener(listener);
     impl_->listener_ = listener;
 }
 
@@ -219,7 +218,6 @@ void jogasaki_dds_runtime::begin_transaction(dds_transaction_options const& tran
         impl_->fail("DDS transaction type is invalid");
         return;
     }
-    impl_->cancelled_.store(false);
     auto state = impl_;
     try {
         impl_->database_->create_transaction_async(

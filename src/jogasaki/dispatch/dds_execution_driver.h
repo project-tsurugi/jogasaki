@@ -124,7 +124,7 @@ public:
      * @param listener the listener, or nullptr to detach it
      */
     virtual void event_listener(dds_execution_event_listener* listener) noexcept {
-        listener_ = listener;
+        (void) listener;
     }
 
     /**
@@ -191,14 +191,6 @@ public:
      * @param diagnostic the first failure diagnostic, or an empty string
      */
     virtual void report(dds_execution_result result, std::string_view diagnostic) noexcept = 0;
-
-protected:
-    [[nodiscard]] dds_execution_event_listener* event_listener() const noexcept {
-        return listener_;
-    }
-
-private:
-    dds_execution_event_listener* listener_{};
 };
 
 /**
@@ -280,7 +272,6 @@ private:
     std::string diagnostic_{};
     bool transaction_started_{};
     bool transfer_opened_{};
-    bool execution_started_{};
     bool commit_requested_{};
 };
 

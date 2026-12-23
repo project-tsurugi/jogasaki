@@ -301,9 +301,8 @@ private:
             finish(dds_execution_result::failed, e.what());
             return;
         }
-        if (!driver_->analyze(std::move(request))) {
-            driver_->fail("DDS analysis was requested in an invalid state");
-        }
+        // the driver was just created, so it accepts the analysis
+        (void) driver_->analyze(std::move(request));
     }
 };
 

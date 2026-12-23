@@ -186,6 +186,11 @@ namespace wire = ::tateyama::grpc::proto;
 
 [[nodiscard]] static error_code encode_feature(yugawara::function::function_feature feature, wire::RemoteFunction& out) {
     using yugawara::function::function_feature;
+    if (feature == function_feature::deterministic) {
+        // the wire format has no value for this feature yet, so it is not sent.
+        // the receiver then regards the function as non-deterministic, which is the safe side
+        return error_code::none;
+    }
     if (feature == function_feature::scalar_function) {
         out.add_features(wire::REMOTE_FUNCTION_FEATURE_SCALAR);
     } else if (feature == function_feature::table_valued_function) {

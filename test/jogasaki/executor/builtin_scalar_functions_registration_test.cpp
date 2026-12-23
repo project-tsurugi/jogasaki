@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -34,6 +35,7 @@
 #include <takatori/util/sequence_view.h>
 #include <yugawara/function/configurable_provider.h>
 #include <yugawara/function/declaration.h>
+#include <yugawara/function/function_feature.h>
 
 #include <jogasaki/data/any.h>
 #include <jogasaki/executor/expr/evaluator_context.h>
@@ -179,6 +181,32 @@ std::vector<expected_entry> expected_entries() {
     };
 }
 
+// the overloads without the deterministic feature: the result depends on the current time
+// (current_date, localtime, current_timestamp, localtimestamp), or on the time zone setting of the server
+// (the overloads that take TIMESTAMP WITH TIME ZONE). All the other overloads are deterministic.
+std::set<std::size_t> non_deterministic_ids() {
+    return {
+        scalar_function_id::id_11002,
+        scalar_function_id::id_11003,
+        scalar_function_id::id_11004,
+        scalar_function_id::id_11005,
+        scalar_function_id::id_11064,
+        scalar_function_id::id_11067,
+        scalar_function_id::id_11070,
+        scalar_function_id::id_11073,
+        scalar_function_id::id_11076,
+        scalar_function_id::id_11079,
+        scalar_function_id::id_11080,
+        scalar_function_id::id_11081,
+        scalar_function_id::id_11084,
+        scalar_function_id::id_11087,
+        scalar_function_id::id_11090,
+        scalar_function_id::id_11092,
+        scalar_function_id::id_11094,
+        scalar_function_id::id_11096,
+    };
+}
+
 TEST_F(builtin_scalar_functions_registration_test, golden) {
     ::yugawara::function::configurable_provider functions{};
     scalar_function_repository repo{};
@@ -201,6 +229,12 @@ TEST_F(builtin_scalar_functions_registration_test, golden) {
         return a.id_ < b.id_;
     });
     ::yugawara::function::declaration const default_decl{0, "dummy", t::int4(), {}};
+    using ::yugawara::function::function_feature;
+    ::yugawara::function::function_feature_set const deterministic_features{
+        function_feature::scalar_function,
+        function_feature::deterministic,
+    };
+    auto const non_deterministic = non_deterministic_ids();
     for(std::size_t i = 0; i < expected.size(); ++i) {
         auto const& e = expected[i];
         auto const& decl = *decls[i];
@@ -213,7 +247,11 @@ TEST_F(builtin_scalar_functions_registration_test, golden) {
         for(std::size_t j = 0; j < params.size(); ++j) {
             EXPECT_EQ(*e.parameter_types_[j], params[j]) << "parameter index:" << j;
         }
-        EXPECT_EQ(default_decl.features(), decl.features());
+        if(non_deterministic.count(e.id_) != 0) {
+            EXPECT_EQ(default_decl.features(), decl.features());
+        } else {
+            EXPECT_EQ(deterministic_features, decl.features());
+        }
         EXPECT_EQ(default_decl.description(), decl.description());
 
         auto const* info = repo.find(e.id_);

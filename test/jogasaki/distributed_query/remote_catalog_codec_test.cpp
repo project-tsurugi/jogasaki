@@ -470,6 +470,24 @@ TEST(remote_catalog_codec_test, table_and_index_ids_distinguish_zero_from_absenc
     }
 }
 
+TEST(remote_catalog_codec_test, encoder_omits_deterministic_function_feature) {
+    auto functions = std::make_shared<yugawara::function::configurable_provider>();
+    functions->add(yugawara::function::declaration{91, "deterministic_function", int8_type(),
+        std::vector<type_ptr>{int8_type()}, {function_feature::scalar_function, function_feature::deterministic}});
+    auto catalog = catalog_of(std::make_shared<yugawara::storage::configurable_provider>(), functions);
+    wire::RemoteCatalog message{};
+    std::string diagnostic{};
+    ASSERT_EQ(error_code::none, remote_catalog_encoder{}.encode(*catalog, message, diagnostic)) << diagnostic;
+
+    remote_catalog_information decoded{};
+    ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
+    ASSERT_EQ(1U, decoded.schemas.size());
+    ASSERT_EQ(1U, decoded.schemas[0].functions.size());
+    auto const& features = decoded.schemas[0].functions[0].features;
+    EXPECT_TRUE(features.contains(function_feature::scalar_function));
+    EXPECT_FALSE(features.contains(function_feature::deterministic));
+}
+
 TEST(remote_catalog_codec_test, encoder_rejects_interval_and_leaves_destination_unchanged) {
     auto functions = std::make_shared<yugawara::function::configurable_provider>();
     functions->add(yugawara::function::declaration{90, "interval_function", std::make_shared<t::datetime_interval>(),

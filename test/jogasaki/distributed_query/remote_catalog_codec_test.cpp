@@ -481,9 +481,8 @@ TEST(remote_catalog_codec_test, encoder_omits_deterministic_function_feature) {
 
     remote_catalog_information decoded{};
     ASSERT_EQ(error_code::none, remote_catalog_decoder{}.decode(message, decoded, diagnostic)) << diagnostic;
-    ASSERT_EQ(1U, decoded.schemas.size());
-    ASSERT_EQ(1U, decoded.schemas[0].functions.size());
-    auto const& features = decoded.schemas[0].functions[0].features;
+    ASSERT_EQ(1U, decoded.functions.size());
+    auto const& features = decoded.functions[0].features;
     EXPECT_TRUE(features.contains(function_feature::scalar_function));
     EXPECT_FALSE(features.contains(function_feature::deterministic));
 }

@@ -121,7 +121,6 @@ public:
         auto database = std::shared_ptr<api::database>{db_.get(), [](api::database*) {}};
         dds_database_provider provider = [database] { return database; };
         service_ = std::make_unique<dds_grpc_service>(
-            std::string{dds_id},
             provider,
             create_dds_dummy_analyzer(provider),
             open_dds_grpc_transfer,

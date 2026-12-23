@@ -32,7 +32,6 @@ class dds_grpc_service;
  * @details The service is enabled by the following properties of the data_dispatch section, which
  * tateyama-bootstrap declares:
  * - enabled: true to publish the data dispatch service on the gRPC server
- * - dds_id: the data dispatch service ID used in the transfer tickets
  * - dev_dummy_compiler: true to use the dummy DISPATCH compiler for internal verification
  *
  * Clients are authenticated with the authentication section in the same way as the endpoints.

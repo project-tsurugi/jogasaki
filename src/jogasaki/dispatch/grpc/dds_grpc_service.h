@@ -72,7 +72,6 @@ class dds_grpc_service final : public ::tsurugi::dispatch::control::v1::DataDisp
 public:
     /**
      * @brief creates a new object
-     * @param dds_id the data dispatch service ID
      * @param database the running database provider
      * @param analyzer the DISPATCH compiler boundary
      * @param transfer the scratchpad transfer boundary
@@ -80,7 +79,6 @@ public:
      * @param authenticator authenticates the client when the control stream is opened
      */
     dds_grpc_service(
-        std::string dds_id,
         dds_database_provider database,
         dds_distribution_analyzer analyzer,
         dds_transfer_opener transfer = open_dds_grpc_transfer,
@@ -102,7 +100,6 @@ public:
      * @brief shared configuration of the sessions
      */
     struct configuration {
-        std::string dds_id{};
         dds_database_provider database{};
         dds_distribution_analyzer analyzer{};
         dds_transfer_opener transfer{};

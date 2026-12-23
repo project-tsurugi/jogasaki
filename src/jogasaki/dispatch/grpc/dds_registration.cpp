@@ -91,10 +91,6 @@ std::shared_ptr<dds_registration> dds_registration::setup(
         // the service was already registered by the previous setup
         return registration;
     }
-    auto id = section->get<std::string>("dds_id").value_or("");
-    if (id.empty()) {
-        throw std::invalid_argument("data_dispatch.dds_id is required for the data dispatch service");
-    }
     auto server = env.resource_repository().find<tateyama::grpc::grpc_server_resource>();
     if (!server || !server->enabled()) {
         throw std::invalid_argument("the data dispatch service requires grpc_server.enabled=true");
@@ -115,7 +111,6 @@ std::shared_ptr<dds_registration> dds_registration::setup(
         };
     }
     result->service_ = std::make_unique<dds_grpc_service>(
-        std::move(id),
         std::move(provider),
         std::move(analyzer),
         open_dds_grpc_transfer,

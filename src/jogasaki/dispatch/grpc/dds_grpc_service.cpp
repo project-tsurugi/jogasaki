@@ -453,10 +453,7 @@ bool from_wire(sql_request::TransactionOption const& wire, dds_transaction_optio
         result.read_areas_exclusive.emplace_back(table.table_name());
     }
     if (wire.scan_parallel_opt_case() == sql_request::TransactionOption::kScanParallel) {
-        if (wire.scan_parallel() < 0) {
-            return false;
-        }
-        result.scan_parallel = static_cast<std::uint32_t>(wire.scan_parallel());
+        result.scan_parallel = wire.scan_parallel();
     }
     return true;
 }
@@ -845,17 +842,15 @@ private:
 }  // namespace
 
 dds_grpc_service::dds_grpc_service(
-    std::string dds_id,
     dds_database_provider database,
     dds_distribution_analyzer analyzer,
     dds_transfer_opener transfer,
     std::chrono::milliseconds close_timeout,
     dds_authenticator authenticator) {
-    if (dds_id.empty() || !database || !analyzer || !transfer || close_timeout.count() < 0 || !authenticator) {
-        throw std::invalid_argument("data dispatch service requires an ID, database, analyzer, transfer, and authenticator");
+    if (!database || !analyzer || !transfer || close_timeout.count() < 0 || !authenticator) {
+        throw std::invalid_argument("data dispatch service requires a database, analyzer, transfer, and authenticator");
     }
     configuration_ = std::make_shared<configuration const>(configuration{
-        std::move(dds_id),
         std::move(database),
         std::move(analyzer),
         std::move(transfer),

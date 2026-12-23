@@ -2,7 +2,6 @@ syntax = "proto3";
 
 // Control protocol between the job scheduler and the data dispatch service.
 // Messages follow the L3 of the data dispatch service (data-dispatch-uni-spec-dds.md).
-// Errors are reported by the gRPC status of the stream, so there is no error message.
 package tsurugi.dispatch.control.v1;
 
 import "jogasaki/proto/dispatch/common.proto";
@@ -30,6 +29,7 @@ message DispatchMessage {
     Complete complete = 3;
     Cancelled cancelled = 4;
     HeartbeatAck heartbeat_ack = 5;
+    Error error = 6;
   }
 }
 
@@ -65,3 +65,19 @@ message Cancelled {}
 message Heartbeat { uint64 sequence = 1; }
 
 message HeartbeatAck { uint64 sequence = 1; }
+
+// Reports that the job failed. This is a terminal response, as Complete and Cancelled are.
+message Error {
+  ErrorCode code = 1;
+  // The message must not contain the SQL text or the credential.
+  string message = 2;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // wrong message order, empty SQL, wrong option value, or transfer ticket mismatch
+  INVALID_REQUEST = 1;
+  AUTHENTICATION_FAILED = 2;
+  SQL_ANALYSIS_FAILED = 3;
+  EXECUTION_FAILED = 4;
+}

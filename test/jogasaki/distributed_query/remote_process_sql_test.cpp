@@ -616,6 +616,48 @@ TEST_F(remote_process_sql_test, unsupported_sql_combinations_are_rejected_before
     }
 }
 
+// A catalog accepts a table with BLOB / CLOB columns; only reading those columns is outside remote execution.
+TEST_F(remote_process_sql_test, lob_columns_are_rejected_only_when_read) {
+    execute_statement("CREATE TABLE LOB_T(C0 BIGINT PRIMARY KEY, C1 BLOB, C2 CLOB, C3 BIGINT)");
+    install_identity("LOB_T", 1301);
+    execute_statement("INSERT INTO LOB_T(C0, C3) VALUES (1, 10), (2, 20)");
+    refresh_catalog();
+    std::mutex guard{};
+    std::vector<std::string> sent_columns{};
+    service_.stream_handler = [this, &guard, &sent_columns](std::string_view payload, auto const& check,
+                                                            auto const& sink) {
+        auto decoded = distributed_query::decode_remote_execution_block(payload);
+        EXPECT_TRUE(decoded.block) << decoded.error;
+        if (decoded.block) {
+            std::lock_guard lock{guard};
+            for (auto const& op : decoded.block->operators) {
+                if (!op.source) continue;
+                for (auto const& column : op.source->columns) sent_columns.emplace_back(column.column_name);
+            }
+        }
+        return test_utils::stream_remote_process(distributed_query::remote_process_handler{*db_}, payload, check, sink);
+    };
+    std::vector<mock::basic_record> rows{};
+    query("SELECT C0, C3 FROM remote.worker_schema.LOB_T ORDER BY C0", rows);
+    ASSERT_EQ(2, rows.size());
+    EXPECT_EQ(1, rows[0].get_value<std::int64_t>(0));
+    EXPECT_EQ(10, rows[0].get_value<std::int64_t>(1));
+    EXPECT_EQ(2, rows[1].get_value<std::int64_t>(0));
+    EXPECT_EQ(20, rows[1].get_value<std::int64_t>(1));
+    {
+        std::lock_guard lock{guard};
+        std::sort(sent_columns.begin(), sent_columns.end());
+        EXPECT_EQ((std::vector<std::string>{"C0", "C3"}), sent_columns);
+    }
+    for (auto sql : {"SELECT C1 FROM remote.worker_schema.LOB_T", "SELECT C0, C2 FROM remote.worker_schema.LOB_T",
+                     "SELECT * FROM remote.worker_schema.LOB_T"}) {
+        SCOPED_TRACE(sql);
+        auto calls = service_.calls.load();
+        test_stmt_err(sql, error_code::unsupported_compiler_feature_exception);
+        EXPECT_EQ(calls, service_.calls.load());
+    }
+}
+
 TEST_F(remote_process_sql_test, formal_remote_ddl_is_rejected_without_changing_storage) {
     execute_statement("CREATE TABLE DDL_T(C0 BIGINT PRIMARY KEY,C1 BIGINT)");
     execute_statement("CREATE INDEX DDL_I ON DDL_T(C1)");

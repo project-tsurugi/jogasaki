@@ -15,11 +15,11 @@
  */
 #include "dds_grpc_transfer.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <grpcpp/grpcpp.h>
@@ -102,16 +102,15 @@ public:
         if (finished_ || cancellation_->cancelled()) {
             throw std::runtime_error("transfer is closed or cancelled");
         }
-        auto const* bytes = static_cast<char const*>(data);
-        while (size > 0) {
-            auto length = std::min(size, max_frame_bytes);
+        std::string_view rest{static_cast<char const*>(data), size};
+        while (!rest.empty()) {
+            auto chunk = rest.substr(0, max_frame_bytes);
             shared::TransferFrame frame{};
-            frame.set_arrow_ipc(bytes, length);
+            frame.set_arrow_ipc(chunk.data(), chunk.size());
             if (!writer_->Write(frame)) {
                 throw std::runtime_error("scratchpad transfer write failed");
             }
-            bytes += length;  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-            size -= length;
+            rest.remove_prefix(chunk.size());
         }
     }
 

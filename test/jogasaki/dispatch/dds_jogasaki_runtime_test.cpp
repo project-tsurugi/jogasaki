@@ -65,7 +65,7 @@ private:
 
 // api_test_base requires implementing to_explain(), so the fixture follows the
 // existing API test pattern of deriving from both bases.
-class dds_jogasaki_runtime_test : public ::testing::Test, public testing::api_test_base {  // NOLINT(fuchsia-multiple-inheritance)
+class dds_jogasaki_runtime_test : public ::testing::Test, public testing::api_test_base {
 public:
     bool to_explain() override { return false; }
 

@@ -46,44 +46,6 @@ T value(arrow::Result<T> result) {
     return std::move(result).ValueOrDie();
 }
 
-// Arrow's OutputStream hierarchy itself uses multiple inheritance; the adapter must implement that public API.
-// NOLINTNEXTLINE(fuchsia-multiple-inheritance)
-class transfer_output_stream final : public arrow::io::OutputStream {
-public:
-    explicit transfer_output_stream(std::shared_ptr<dds_transfer> transfer) : transfer_(std::move(transfer)) {}
-
-    arrow::Status Close() override {
-        closed_ = true;
-        return arrow::Status::OK();
-    }
-
-    [[nodiscard]] bool closed() const override {
-        return closed_;
-    }
-
-    [[nodiscard]] arrow::Result<std::int64_t> Tell() const override {
-        return count_;
-    }
-
-    arrow::Status Write(void const* data, std::int64_t size) override {
-        if (closed_ || size < 0) {
-            return arrow::Status::Invalid("closed or invalid DDS stream");
-        }
-        try {
-            transfer_->write(data, static_cast<std::size_t>(size));
-            count_ += size;
-        } catch (...) {
-            return arrow::Status::IOError("DDS transfer failed");
-        }
-        return arrow::Status::OK();
-    }
-
-private:
-    std::shared_ptr<dds_transfer> transfer_{};
-    bool closed_{};
-    std::int64_t count_{};
-};
-
 }  // namespace
 
 namespace {
@@ -156,9 +118,10 @@ public:
         std::shared_ptr<dds_transfer> transfer,
         std::atomic_bool const& cancelled) :
         schema_(std::move(schema)),
-        stream_(std::make_shared<transfer_output_stream>(std::move(transfer))),
+        transfer_(std::move(transfer)),
         cancelled_(cancelled)
     {
+        stream_ = value(arrow::io::BufferOutputStream::Create());
         ipc_ = value(arrow::ipc::MakeStreamWriter(stream_, schema_));
         builders_.reserve(static_cast<std::size_t>(schema_->num_fields()));
         for (auto const& field : schema_->fields()) {
@@ -184,8 +147,18 @@ private:
         auto batch = arrow::RecordBatch::Make(schema_, static_cast<std::int64_t>(rows_), std::move(arrays));
         check(batch->ValidateFull());
         check(ipc_->WriteRecordBatch(*batch));
+        send();
         rows_ = 0;
         bytes_ = 0;
+    }
+
+    // sends what the Arrow writer has put into the buffer, and empties the buffer for the next batch
+    void send() {
+        auto buffer = value(stream_->Finish());
+        check(stream_->Reset());
+        if (buffer->size() > 0) {
+            transfer_->write(buffer->data(), static_cast<std::size_t>(buffer->size()));
+        }
     }
 
     template <class Builder, class T>
@@ -293,7 +266,8 @@ private:
 
     std::shared_ptr<arrow::Schema> schema_{};
     takatori::util::maybe_shared_ptr<meta::external_record_meta> metadata_{};
-    std::shared_ptr<transfer_output_stream> stream_{};
+    std::shared_ptr<arrow::io::BufferOutputStream> stream_{};
+    std::shared_ptr<dds_transfer> transfer_{};
     std::shared_ptr<arrow::ipc::RecordBatchWriter> ipc_{};
     std::vector<std::unique_ptr<arrow::ArrayBuilder>> builders_{};
     std::atomic_bool const& cancelled_;
@@ -356,6 +330,7 @@ void dds_arrow_channel::finish() {
     }
     impl_->flush();
     check(impl_->ipc_->Close());
+    impl_->send();
     impl_->finished_ = true;
 }
 

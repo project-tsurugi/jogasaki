@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cctype>
 #include <condition_variable>
 #include <cstddef>
@@ -40,11 +39,13 @@
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/proto/dispatch/common.pb.h>
+#include <jogasaki/proto/sql/request.pb.h>
 
 namespace jogasaki::dispatch::grpc_adapter {
 
 namespace control = ::tsurugi::dispatch::control::v1;
 namespace shared = ::tsurugi::dispatch::experimental::v1;
+namespace sql_request = ::jogasaki::proto::sql::request;
 
 namespace {
 
@@ -430,19 +431,31 @@ bool is_blank(std::string_view text) noexcept {
     });
 }
 
-bool from_wire(shared::TransactionOptions const& wire, dds_transaction_options& result) {
+// The options are the same as those of the existing SQL service, except that the default type is RTX.
+bool from_wire(sql_request::TransactionOption const& wire, dds_transaction_options& result) {
     switch (wire.type()) {
-        case shared::TransactionOptions::TYPE_UNSPECIFIED:
-        case shared::TransactionOptions::RTX: result.type = transaction_type_kind::rtx; break;
-        case shared::TransactionOptions::OCC: result.type = transaction_type_kind::occ; break;
-        case shared::TransactionOptions::LTX: result.type = transaction_type_kind::ltx; break;
+        case sql_request::TRANSACTION_TYPE_UNSPECIFIED:
+        case sql_request::READ_ONLY: result.type = transaction_type_kind::rtx; break;
+        case sql_request::SHORT: result.type = transaction_type_kind::occ; break;
+        case sql_request::LONG: result.type = transaction_type_kind::ltx; break;
         default: return false;
     }
     result.label = wire.label();
-    result.read_areas_inclusive.assign(wire.read_areas_inclusive().begin(), wire.read_areas_inclusive().end());
-    result.read_areas_exclusive.assign(wire.read_areas_exclusive().begin(), wire.read_areas_exclusive().end());
-    if (wire.scan_parallel() != 0) {
-        result.scan_parallel = wire.scan_parallel();
+    result.modifies_definitions = wire.modifies_definitions();
+    for (auto const& table : wire.write_preserves()) {
+        result.write_preserves.emplace_back(table.table_name());
+    }
+    for (auto const& table : wire.inclusive_read_areas()) {
+        result.read_areas_inclusive.emplace_back(table.table_name());
+    }
+    for (auto const& table : wire.exclusive_read_areas()) {
+        result.read_areas_exclusive.emplace_back(table.table_name());
+    }
+    if (wire.scan_parallel_opt_case() == sql_request::TransactionOption::kScanParallel) {
+        if (wire.scan_parallel() < 0) {
+            return false;
+        }
+        result.scan_parallel = static_cast<std::uint32_t>(wire.scan_parallel());
     }
     return true;
 }
@@ -492,12 +505,6 @@ shared::Metadata to_wire(dds_distribution_metadata const& metadata) {
 }
 
 /**
- * @brief one control stream, which handles one job
- * @details This uses the synchronous gRPC API, which works with old gRPC (1.30) too. The gRPC handler thread writes
- * the responses, a reader thread reads the requests, and the job thread runs the job. After the terminal response
- * is written, the stream ends when the peer closes its sending side, or when close_timeout elapses.
- */
-/**
  * @brief the result of authenticating the client of a control stream
  */
 struct authentication {
@@ -505,68 +512,115 @@ struct authentication {
     std::string error{"Open is required first"};
 };
 
-class session final : public job_observer {
+/**
+ * @brief one control stream, which handles one job
+ * @details This uses the callback gRPC API: the reactions run on gRPC threads, and the job thread runs the job.
+ * The stream ends with OK after the terminal response, or with an error status and no terminal response (L3).
+ * The callback API can finish the stream while a read is outstanding, so a failure of the SQL analysis or of
+ * the execution ends the stream at once, without waiting for the peer to close its sending side.
+ *
+ * The next operation is decided with the lock and started without it, because gRPC may run a reaction inside
+ * StartRead(), StartWrite() or Finish(). The object keeps itself alive until OnDone().
+ */
+class session final : public dds_control_reactor, public job_observer {
 public:
-    using stream_type = ::grpc::ServerReaderWriter<control::DdsMessage, control::SchedulerMessage>;
-
-    session(::grpc::ServerContext* context, stream_type* stream, std::shared_ptr<configuration const> config) :
-        context_(context),
-        stream_(stream),
-        config_(std::move(config))
-    {}
+    explicit session(std::shared_ptr<configuration const> config) : config_(std::move(config)) {}
 
     /**
-     * @brief serves the control stream until it ends
-     * @return the gRPC status of the stream
+     * @brief starts serving a new control stream
+     * @return the reactor of the stream, which deletes itself when the stream is done
      */
-    static ::grpc::Status serve(
-        ::grpc::ServerContext* context,
-        stream_type* stream,
-        std::shared_ptr<configuration const> const& config) {
-        auto self = std::make_shared<session>(context, stream, config);
+    static dds_control_reactor* start(std::shared_ptr<configuration const> const& config) {
+        auto self = std::make_shared<session>(config);
         self->job_ = std::make_shared<job>(config, self);
         job::start(self->job_);
-        std::thread reader{[&self] { self->read(); }};
-        auto result = self->write();
-        reader.join();
-        {
-            std::lock_guard lock{self->mutex_};
-            self->done_ = true;
-        }
-        return result;
+        self->self_ = self;
+        self->StartRead(&self->request_);
+        return self.get();
     }
 
     void analyzed(dds_distribution_metadata const& metadata) override {
-        std::lock_guard lock{mutex_};
-        if (closed_ || disconnected_ || phase_ != phase::analyzing) {
-            return;
+        std::unique_lock lock{mutex_};
+        if (!final_status_ && phase_ == phase::analyzing) {
+            destination_ = metadata.destination;
+            phase_ = phase::analyzed;
+            control::DispatchMessage out{};
+            *out.mutable_analyzed()->mutable_metadata() = to_wire(metadata);
+            out.mutable_analyzed()->add_destinations(metadata.destination);
+            send_locked(std::move(out));
         }
-        destination_ = metadata.destination;
-        phase_ = phase::analyzed;
-        control::DdsMessage out{};
-        *out.mutable_analyzed()->mutable_metadata() = to_wire(metadata);
-        out.mutable_analyzed()->add_destination_symbols(metadata.destination);
-        send_locked(std::move(out));
+        proceed(lock);
     }
 
     void finished(dds_execution_result result, std::string_view diagnostic) override {
-        std::lock_guard lock{mutex_};
-        if (closed_ || disconnected_) {
+        std::unique_lock lock{mutex_};
+        if (!final_status_) {
+            control::DispatchMessage out{};
+            if (result == dds_execution_result::succeeded) {
+                out.mutable_complete();
+                terminal_locked(std::move(out));
+            } else if (explicit_cancel_ || result == dds_execution_result::cancelled) {
+                out.mutable_cancelled();
+                terminal_locked(std::move(out));
+            } else {
+                // L3: a failure during the SQL analysis is an analysis failure, and a later one is an execution failure
+                end_locked({
+                    phase_ == phase::analyzing ? ::grpc::StatusCode::FAILED_PRECONDITION : ::grpc::StatusCode::ABORTED,
+                    diagnostic.empty() ? std::string{"data dispatch failed"} : std::string{diagnostic},
+                });
+            }
+        }
+        proceed(lock);
+    }
+
+    void OnReadDone(bool ok) override {
+        if (!ok) {
+            // the peer closed its sending side, or the stream failed
+            std::unique_lock lock{mutex_};
+            abandon_locked("control stream closed");
+            proceed(lock);
             return;
         }
-        control::DdsMessage out{};
-        if (explicit_cancel_ && result != dds_execution_result::succeeded) {
-            out.mutable_cancelled();
-        } else if (result == dds_execution_result::succeeded) {
-            out.mutable_complete();
-        } else if (result == dds_execution_result::cancelled) {
-            out.mutable_cancelled();
-        } else {
-            auto* error = out.mutable_error();
-            error->set_code(phase_ == phase::analyzing ? control::SQL_ANALYSIS_FAILED : control::EXECUTION_FAILED);
-            error->set_message(diagnostic.empty() ? std::string{"data dispatch failed"} : std::string{diagnostic});
+        // authentication may take time (e.g. a request to the authentication server), so do it without the lock
+        auto authenticated = first_ && request_.has_open() ? authenticate(request_.open()) : authentication{};
+        first_ = false;
+        std::unique_lock lock{mutex_};
+        if (!final_status_) {
+            authentication_ = std::move(authenticated);
+            handle_locked(request_);
         }
-        terminal_locked(std::move(out));
+        // the stream is finished soon if it has the final status, so the rest of the requests are not read
+        starting_read_ = !final_status_;
+        bool read = starting_read_;
+        proceed(lock);
+        if (!read) {
+            return;
+        }
+        StartRead(&request_);
+        lock.lock();
+        starting_read_ = false;
+        proceed(lock);
+    }
+
+    void OnWriteDone(bool ok) override {
+        std::unique_lock lock{mutex_};
+        writing_ = false;
+        if (!ok) {
+            output_.clear();
+            abandon_locked("control stream closed");
+        }
+        proceed(lock);
+    }
+
+    void OnCancel() override {
+        std::unique_lock lock{mutex_};
+        abandon_locked("control stream cancelled");
+        proceed(lock);
+    }
+
+    void OnDone() override {
+        // may destroy this object
+        auto self = std::move(self_);
     }
 
 private:
@@ -581,40 +635,44 @@ private:
     // keep only this many responses queued; a peer that does not read is disconnected
     static constexpr std::size_t max_output = 8;
 
-    ::grpc::ServerContext* context_;
-    stream_type* stream_;
     std::shared_ptr<configuration const> config_;
     std::shared_ptr<job> job_{};
+    std::shared_ptr<session> self_{};  // released by OnDone()
+
+    // accessed only by OnReadDone(); gRPC does not run two of them at a time
+    bool first_{true};
+    control::SchedulerMessage request_{};
 
     std::mutex mutex_{};
-    std::condition_variable condition_{};
-    std::deque<control::DdsMessage> output_{};
+    std::deque<control::DispatchMessage> output_{};
+    control::DispatchMessage response_{};  // the response being written
     phase phase_{phase::opening};
     std::string job_id_{};
     std::string destination_{};
     authentication authentication_{};
     dds_user user_{};
     bool explicit_cancel_{};
-    bool closed_{};        // the terminal response is queued
-    bool read_done_{};     // the peer closed its sending side
-    bool disconnected_{};  // the stream failed or was abandoned
-    bool done_{};          // serve() returned; context_ and stream_ are no longer valid
+    bool writing_{};        // a write is started and OnWriteDone() is not called yet
+    bool starting_read_{};  // OnReadDone() is about to start the next read
+    bool finished_{};       // Finish() is called
+    // how the stream ends; no more response is queued once this is set
+    std::optional<::grpc::Status> final_status_{};
 
     [[nodiscard]] authentication authenticate(control::Open const& open) const {
         using credential_kind = dds_credential_kind;
-        auto const& options = open.connection_options();
+        auto const& options = open.credential();
         auto kind = credential_kind::none;
         std::string_view credential{};
-        switch (options.credential_case()) {
-            case shared::ConnectionOptions::kEncryptedCredential:
+        switch (options.credential_opt_case()) {
+            case shared::Credential::kEncryptedCredential:
                 kind = credential_kind::encrypted;
                 credential = options.encrypted_credential();
                 break;
-            case shared::ConnectionOptions::kRememberMeCredential:
+            case shared::Credential::kRememberMeCredential:
                 kind = credential_kind::remember_me;
                 credential = options.remember_me_credential();
                 break;
-            case shared::ConnectionOptions::CREDENTIAL_NOT_SET:
+            case shared::Credential::CREDENTIAL_OPT_NOT_SET:
                 break;
         }
         try {
@@ -627,63 +685,31 @@ private:
         }
     }
 
-    void read() {
-        control::SchedulerMessage message{};
-        bool first = true;
-        while (stream_->Read(&message)) {
-            // authentication may take time (e.g. a request to the authentication server), so do it without the lock
-            auto authenticated = first && message.has_open() ? authenticate(message.open()) : authentication{};
-            first = false;
-            std::lock_guard lock{mutex_};
-            if (closed_ || disconnected_) {
-                // wait for the peer to close its sending side
-                continue;
-            }
-            authentication_ = std::move(authenticated);
-            handle_locked(message);
-        }
-        std::lock_guard lock{mutex_};
-        read_done_ = true;
-        if (!closed_) {
-            disconnect_locked();
-        }
-        condition_.notify_all();
-    }
-
-    ::grpc::Status write() {
-        std::unique_lock lock{mutex_};
-        while (true) {
-            condition_.wait(lock, [this] {
-                return !output_.empty() || closed_ || disconnected_;
-            });
-            if (disconnected_) {
-                break;
-            }
-            if (output_.empty()) {
-                // the terminal response was written
-                break;
-            }
-            auto message = std::move(output_.front());
-            output_.pop_front();
+    /**
+     * @brief starts the next write, or finishes the stream if everything is written
+     * @param lock the lock of mutex_, which is released on return
+     */
+    void proceed(std::unique_lock<std::mutex>& lock) {
+        if (finished_ || writing_) {
             lock.unlock();
-            bool ok = stream_->Write(message);
-            lock.lock();
-            if (!ok) {
-                disconnect_locked();
-            }
+            return;
         }
-        if (!disconnected_) {
-            auto deadline = std::chrono::steady_clock::now() + config_->close_timeout;
-            if (!condition_.wait_until(lock, deadline, [this] { return read_done_; })) {
-                VLOG_LP(log_info) << "data dispatch control stream is not closed by the peer";
-            }
+        if (!output_.empty()) {
+            response_ = std::move(output_.front());
+            output_.pop_front();
+            writing_ = true;
+            lock.unlock();
+            StartWrite(&response_);
+            return;
         }
-        bool cancelled = disconnected_;
-        if (!read_done_) {
-            // wakes the reader thread blocked in Read()
-            context_->TryCancel();
+        if (final_status_ && !starting_read_) {
+            finished_ = true;
+            auto status = *final_status_;
+            lock.unlock();
+            Finish(status);
+            return;
         }
-        return cancelled ? ::grpc::Status{::grpc::StatusCode::CANCELLED, "control stream closed"} : ::grpc::Status::OK;
+        lock.unlock();
     }
 
     void handle_locked(control::SchedulerMessage const& message) {
@@ -693,7 +719,7 @@ private:
         }
         switch (message.body_case()) {
             case control::SchedulerMessage::kHeartbeat: {
-                control::DdsMessage out{};
+                control::DispatchMessage out{};
                 out.mutable_heartbeat_ack()->set_sequence(message.heartbeat().sequence());
                 send_locked(std::move(out));
                 return;
@@ -710,14 +736,14 @@ private:
                     return;
                 }
                 if (phase_ != phase::analyzed) {
-                    error_locked(control::INVALID_REQUEST, "invalid request order");
+                    reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "invalid request order");
                     return;
                 }
                 execute_locked(message.execute());
                 return;
             case control::SchedulerMessage::kOpen:
             case control::SchedulerMessage::BODY_NOT_SET:
-                error_locked(control::INVALID_REQUEST, "invalid request order");
+                reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "invalid request order");
                 return;
         }
     }
@@ -726,17 +752,17 @@ private:
         auto const& open = message.open();
         if (message.body_case() != control::SchedulerMessage::kOpen
             || open.job_id().empty() || open.scheduler_id().empty()) {
-            error_locked(control::INVALID_REQUEST, "Open is required first");
+            reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "Open is required first");
             return;
         }
         if (!authentication_.user) {
-            error_locked(control::AUTHENTICATION_FAILED, authentication_.error);
+            reject_locked(::grpc::StatusCode::UNAUTHENTICATED, authentication_.error);
             return;
         }
         user_ = std::move(*authentication_.user);
         job_id_ = open.job_id();
         phase_ = phase::opened;
-        control::DdsMessage out{};
+        control::DispatchMessage out{};
         out.mutable_accepted();
         send_locked(std::move(out));
     }
@@ -746,17 +772,17 @@ private:
             return;
         }
         if (phase_ != phase::opened) {
-            error_locked(control::INVALID_REQUEST, "invalid request order");
+            reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "invalid request order");
             return;
         }
         if (is_blank(request.sql())) {
-            error_locked(control::INVALID_REQUEST, "SQL is empty");
+            reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "SQL is empty");
             return;
         }
         dds_analysis_request analysis{};
         analysis.sql = request.sql();
-        if (!from_wire(request.type_conversion_options(), analysis.type_conversion)) {
-            error_locked(control::INVALID_REQUEST, "invalid type conversion options");
+        if (!from_wire(request.type_conversion(), analysis.type_conversion)) {
+            reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "invalid type conversion options");
             return;
         }
         phase_ = phase::analyzing;
@@ -765,14 +791,15 @@ private:
 
     void execute_locked(control::Execute const& request) {
         auto const& ticket = request.ticket();
-        if (!request.has_ticket() || ticket.job_id() != job_id_ || ticket.source_dds_id() != config_->dds_id
-            || ticket.destination_symbol() != destination_ || ticket.scratchpad_endpoint().empty()) {
-            error_locked(control::INVALID_REQUEST, "invalid transfer ticket");
+        // L3: the job ID and the destination must match; the other fields are passed to the scratchpad as they are
+        if (!request.has_ticket() || ticket.job_id() != job_id_ || ticket.destination() != destination_
+            || ticket.endpoint().empty()) {
+            reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "invalid transfer ticket");
             return;
         }
         dds_execution_request execution{};
-        if (!from_wire(request.transaction_options(), execution.transaction_options)) {
-            error_locked(control::INVALID_REQUEST, "invalid transaction options");
+        if (!from_wire(request.transaction(), execution.transaction_options)) {
+            reject_locked(::grpc::StatusCode::INVALID_ARGUMENT, "invalid transaction options");
             return;
         }
         phase_ = phase::executing;
@@ -781,8 +808,8 @@ private:
         job_->execute(std::move(execution));
     }
 
-    void send_locked(control::DdsMessage message) {
-        if (closed_ || disconnected_) {
+    void send_locked(control::DispatchMessage message) {
+        if (final_status_) {
             return;
         }
         // keep only the latest unsent heartbeat response
@@ -792,38 +819,50 @@ private:
         }
         if (output_.size() >= max_output) {
             VLOG_LP(log_info) << "data dispatch control stream is not read by the peer";
-            disconnect_locked();
+            abandon_locked("control stream is not read by the peer");
             return;
         }
         output_.push_back(std::move(message));
-        condition_.notify_all();
     }
 
-    void terminal_locked(control::DdsMessage message) {
+    /**
+     * @brief queues the terminal response, and ends the stream normally after it
+     */
+    void terminal_locked(control::DispatchMessage message) {
         send_locked(std::move(message));
-        closed_ = true;
-        condition_.notify_all();
+        end_locked(::grpc::Status::OK);
     }
 
-    void error_locked(control::DdsErrorCode code, std::string_view message) {
-        job_->cancel();
-        control::DdsMessage out{};
-        out.mutable_error()->set_code(code);
-        out.mutable_error()->set_message(std::string{message});
-        terminal_locked(std::move(out));
+    /**
+     * @brief ends the stream with the status after the queued responses (L3: errors are reported by the status)
+     */
+    void end_locked(::grpc::Status status) {
+        if (!final_status_) {
+            final_status_ = std::move(status);
+        }
     }
 
-    void disconnect_locked() {
-        if (disconnected_) {
+    /**
+     * @brief rejects a request: cancels the job, and ends the stream with the error status
+     */
+    void reject_locked(::grpc::StatusCode code, std::string_view message) {
+        if (final_status_) {
             return;
         }
-        disconnected_ = true;
         job_->cancel();
-        if (!done_) {
-            // wakes the handler thread blocked in Write() and the reader thread blocked in Read()
-            context_->TryCancel();
+        end_locked({code, std::string{message}});
+    }
+
+    /**
+     * @brief gives up the stream that the peer left: cancels the job, and drops the responses not written yet
+     */
+    void abandon_locked(std::string_view message) {
+        if (final_status_) {
+            return;
         }
-        condition_.notify_all();
+        job_->cancel();
+        output_.clear();
+        end_locked({::grpc::StatusCode::CANCELLED, std::string{message}});
     }
 };
 
@@ -834,9 +873,8 @@ dds_grpc_service::dds_grpc_service(
     dds_database_provider database,
     dds_distribution_analyzer analyzer,
     dds_transfer_opener transfer,
-    std::chrono::milliseconds close_timeout,
     dds_authenticator authenticator) {
-    if (dds_id.empty() || !database || !analyzer || !transfer || close_timeout.count() < 0 || !authenticator) {
+    if (dds_id.empty() || !database || !analyzer || !transfer || !authenticator) {
         throw std::invalid_argument("data dispatch service requires an ID, database, analyzer, transfer, and authenticator");
     }
     configuration_ = std::make_shared<configuration const>(configuration{
@@ -844,7 +882,6 @@ dds_grpc_service::dds_grpc_service(
         std::move(database),
         std::move(analyzer),
         std::move(transfer),
-        close_timeout,
         std::move(authenticator),
     });
 }
@@ -853,10 +890,8 @@ std::optional<dds_user> dds_without_authentication(dds_credential_kind, std::str
     return dds_user{};
 }
 
-::grpc::Status dds_grpc_service::Run(
-    ::grpc::ServerContext* context,
-    ::grpc::ServerReaderWriter<control::DdsMessage, control::SchedulerMessage>* stream) {
-    return session::serve(context, stream, configuration_);
+dds_control_reactor* dds_grpc_service::Run(dds_control_context*) {
+    return session::start(configuration_);
 }
 
 }  // namespace jogasaki::dispatch::grpc_adapter

@@ -34,6 +34,7 @@
 #include <jogasaki/dispatch/grpc/dds_grpc_service.h>
 #include <jogasaki/proto/dispatch/control.grpc.pb.h>
 #include <jogasaki/proto/dispatch/transfer.grpc.pb.h>
+#include <jogasaki/proto/sql/request.pb.h>
 
 #include "jogasaki/api/api_test_base.h"
 
@@ -42,9 +43,11 @@ namespace {
 
 namespace control = ::tsurugi::dispatch::control::v1;
 namespace shared = ::tsurugi::dispatch::experimental::v1;
+namespace sql_request = ::jogasaki::proto::sql::request;
 
 constexpr std::string_view dds_id = "dds-1";
 constexpr std::string_view job_id = "job-1";
+constexpr std::uint64_t ticket_id = 7;
 
 /**
  * @brief DUMMY scratchpad that keeps the received Arrow IPC stream in memory
@@ -102,9 +105,6 @@ private:
     shared::Ticket ticket_{};
 };
 
-// a short timeout so that a test that keeps the stream open does not wait long
-constexpr std::chrono::milliseconds close_timeout{500};
-
 // api_test_base requires implementing to_explain(), so the fixture follows the
 // existing API test pattern of deriving from both bases.
 class dds_grpc_service_test : public ::testing::Test, public testing::api_test_base {  // NOLINT(fuchsia-multiple-inheritance)
@@ -122,7 +122,6 @@ public:
             provider,
             create_dds_dummy_analyzer(provider),
             open_dds_grpc_transfer,
-            close_timeout,
             [this](dds_credential_kind kind, std::string_view credential) {
                 return authenticate(kind, credential);
             });
@@ -133,7 +132,7 @@ public:
         server_ = builder.BuildAndStart();
         ASSERT_NE(server_, nullptr);
         auto channel = ::grpc::CreateChannel("127.0.0.1:" + std::to_string(port_), ::grpc::InsecureChannelCredentials());
-        stub_ = control::DataDispatchService::NewStub(channel);
+        stub_ = control::DataDispatch::NewStub(channel);
     }
 
     void TearDown() override {
@@ -143,20 +142,20 @@ public:
         db_teardown();
     }
 
-    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DdsMessage>> connect(
+    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DispatchMessage>> connect(
         ::grpc::ClientContext& context) {
         context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{30});
         return stub_->Run(&context);
     }
 
-    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DdsMessage>> open(
+    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DispatchMessage>> open(
         ::grpc::ClientContext& context) {
         auto stream = connect(context);
         control::SchedulerMessage open{};
         open.mutable_open()->set_scheduler_id("scheduler-1");
         open.mutable_open()->set_job_id(std::string{job_id});
         EXPECT_TRUE(stream->Write(open));
-        control::DdsMessage accepted{};
+        control::DispatchMessage accepted{};
         EXPECT_TRUE(stream->Read(&accepted));
         EXPECT_TRUE(accepted.has_accepted());
         return stream;
@@ -165,9 +164,10 @@ public:
     [[nodiscard]] shared::Ticket ticket(std::string destination = "compute-1") const {
         shared::Ticket result{};
         result.set_job_id(std::string{job_id});
-        result.set_source_dds_id(std::string{dds_id});
-        result.set_destination_symbol(std::move(destination));
-        result.set_scratchpad_endpoint("127.0.0.1:" + std::to_string(port_));
+        result.set_source(std::string{dds_id});
+        result.set_destination(std::move(destination));
+        result.set_endpoint("127.0.0.1:" + std::to_string(port_));
+        result.set_ticket_id(ticket_id);
         return result;
     }
 
@@ -193,17 +193,18 @@ public:
         return std::nullopt;
     }
 
-    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DdsMessage>> open_with_token(
+    /**
+     * @brief sends Open with the token, and leaves reading the response to the caller
+     */
+    std::unique_ptr<::grpc::ClientReaderWriter<control::SchedulerMessage, control::DispatchMessage>> open_with_token(
         ::grpc::ClientContext& context,
-        std::string token,
-        control::DdsMessage& response) {
+        std::string token) {
         auto stream = connect(context);
         control::SchedulerMessage open{};
         open.mutable_open()->set_scheduler_id("scheduler-1");
         open.mutable_open()->set_job_id(std::string{job_id});
-        open.mutable_open()->mutable_connection_options()->set_remember_me_credential(std::move(token));
+        open.mutable_open()->mutable_credential()->set_remember_me_credential(std::move(token));
         EXPECT_TRUE(stream->Write(open));
-        EXPECT_TRUE(stream->Read(&response));
         return stream;
     }
 
@@ -218,7 +219,7 @@ private:
     memory_scratchpad scratchpad_{};
     std::unique_ptr<::grpc::Server> server_{};
     int port_{};
-    std::unique_ptr<control::DataDispatchService::Stub> stub_{};
+    std::unique_ptr<control::DataDispatch::Stub> stub_{};
 };
 
 control::SchedulerMessage analyze(std::string sql) {
@@ -231,6 +232,18 @@ control::SchedulerMessage execute(shared::Ticket const& ticket) {
     control::SchedulerMessage result{};
     *result.mutable_execute()->mutable_ticket() = ticket;
     return result;
+}
+
+/**
+ * @brief expects that the stream ends with no more response, and returns the status of the stream
+ * @details The data dispatch service ends the stream by itself, after the terminal response or by an error
+ * status, so the sending side is not closed here.
+ */
+::grpc::Status finish(
+    ::grpc::ClientReaderWriter<control::SchedulerMessage, control::DispatchMessage>& stream) {
+    control::DispatchMessage response{};
+    EXPECT_FALSE(stream.Read(&response)) << response.DebugString();
+    return stream.Finish();
 }
 
 std::vector<std::shared_ptr<arrow::RecordBatch>> decode(std::string const& bytes) {
@@ -247,21 +260,21 @@ std::vector<std::shared_ptr<arrow::RecordBatch>> decode(std::string const& bytes
  * @brief runs analyze and execute on a new stream, and returns the analyzed and terminal responses
  */
 struct dispatch_result {
-    control::DdsMessage analyzed{};
-    control::DdsMessage terminal{};
+    control::DispatchMessage analyzed{};
+    control::DispatchMessage terminal{};
 };
 
 using conversion = shared::TypeConversionOptions;
 
 control::SchedulerMessage analyze(std::string sql, conversion const& options) {
     auto result = analyze(std::move(sql));
-    *result.mutable_analyze()->mutable_type_conversion_options() = options;
+    *result.mutable_analyze()->mutable_type_conversion() = options;
     return result;
 }
 
-control::SchedulerMessage execute(shared::Ticket const& ticket, shared::TransactionOptions const& options) {
+control::SchedulerMessage execute(shared::Ticket const& ticket, sql_request::TransactionOption const& options) {
     auto result = execute(ticket);
-    *result.mutable_execute()->mutable_transaction_options() = options;
+    *result.mutable_execute()->mutable_transaction() = options;
     return result;
 }
 
@@ -277,7 +290,7 @@ TEST_F(dds_grpc_service_test, dispatches_query_result_to_scratchpad) {
     control::SchedulerMessage heartbeat{};
     heartbeat.mutable_heartbeat()->set_sequence(7);
     ASSERT_TRUE(stream->Write(heartbeat));
-    control::DdsMessage response{};
+    control::DispatchMessage response{};
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_heartbeat_ack());
     EXPECT_EQ(response.heartbeat_ack().sequence(), 7);
@@ -288,8 +301,8 @@ TEST_F(dds_grpc_service_test, dispatches_query_result_to_scratchpad) {
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
     auto const& analyzed = response.analyzed();
-    ASSERT_EQ(analyzed.destination_symbols_size(), 1);
-    EXPECT_EQ(analyzed.destination_symbols(0), "compute-1");
+    ASSERT_EQ(analyzed.destinations_size(), 1);
+    EXPECT_EQ(analyzed.destinations(0), "compute-1");
     EXPECT_FALSE(analyzed.metadata().arrow_schema().empty());
     ASSERT_EQ(analyzed.metadata().partition_columns_size(), 1);
     EXPECT_EQ(analyzed.metadata().partition_columns(0), 0);
@@ -301,10 +314,11 @@ TEST_F(dds_grpc_service_test, dispatches_query_result_to_scratchpad) {
     ASSERT_TRUE(stream->Write(execute(ticket())));
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_complete()) << response.DebugString();
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_TRUE(finish(*stream).ok());
 
     EXPECT_EQ(scratchpad().ticket().job_id(), job_id);
+    EXPECT_EQ(scratchpad().ticket().source(), dds_id);
+    EXPECT_EQ(scratchpad().ticket().ticket_id(), ticket_id);
     std::int64_t rows = 0;
     for (auto const& batch : decode(scratchpad().bytes())) {
         rows += batch->num_rows();
@@ -320,13 +334,7 @@ TEST_F(dds_grpc_service_test, reports_analysis_failure) {
     ::grpc::ClientContext context{};
     auto stream = open(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH PARTITION BY missing TO 'compute-1'")));
-    control::DdsMessage response{};
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_error()) << response.DebugString();
-    EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED);
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_FALSE(stream->Read(&response));
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::FAILED_PRECONDITION);
 }
 
 TEST_F(dds_grpc_service_test, rejects_dispatch_clauses_outside_the_one_to_one_syntax) {
@@ -343,13 +351,7 @@ TEST_F(dds_grpc_service_test, rejects_dispatch_clauses_outside_the_one_to_one_sy
         ::grpc::ClientContext context{};
         auto stream = open(context);
         ASSERT_TRUE(stream->Write(analyze(sql))) << sql;
-        control::DdsMessage response{};
-        ASSERT_TRUE(stream->Read(&response)) << sql;
-        ASSERT_TRUE(response.has_error()) << sql << ": " << response.DebugString();
-        EXPECT_EQ(response.error().code(), control::SQL_ANALYSIS_FAILED) << sql;
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_FALSE(stream->Read(&response));
-        EXPECT_TRUE(stream->Finish().ok());
+        EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::FAILED_PRECONDITION) << sql;
     }
 }
 
@@ -357,17 +359,13 @@ TEST_F(dds_grpc_service_test, rejects_ticket_for_another_destination) {
     ::grpc::ClientContext context{};
     auto stream = open(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'")));
-    control::DdsMessage response{};
+    control::DispatchMessage response{};
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
     EXPECT_EQ(response.analyzed().metadata().partition_columns_size(), 0);
     EXPECT_EQ(response.analyzed().metadata().sort_keys_size(), 0);
     ASSERT_TRUE(stream->Write(execute(ticket("compute-2"))));
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_error()) << response.DebugString();
-    EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
     EXPECT_TRUE(scratchpad().bytes().empty());
 }
 
@@ -376,22 +374,18 @@ TEST_F(dds_grpc_service_test, reports_scratchpad_rejection_as_execution_failure)
     ::grpc::ClientContext context{};
     auto stream = open(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'")));
-    control::DdsMessage response{};
+    control::DispatchMessage response{};
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
     ASSERT_TRUE(stream->Write(execute(ticket())));
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_error()) << response.DebugString();
-    EXPECT_EQ(response.error().code(), control::EXECUTION_FAILED);
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::ABORTED);
 }
 
 TEST_F(dds_grpc_service_test, cancels_analyzed_job) {
     ::grpc::ClientContext context{};
     auto stream = open(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'")));
-    control::DdsMessage response{};
+    control::DispatchMessage response{};
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
     control::SchedulerMessage cancel{};
@@ -399,8 +393,7 @@ TEST_F(dds_grpc_service_test, cancels_analyzed_job) {
     ASSERT_TRUE(stream->Write(cancel));
     ASSERT_TRUE(stream->Read(&response));
     EXPECT_TRUE(response.has_cancelled()) << response.DebugString();
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_TRUE(finish(*stream).ok());
     EXPECT_TRUE(scratchpad().bytes().empty());
 }
 
@@ -408,47 +401,48 @@ TEST_F(dds_grpc_service_test, requires_open_first) {
     ::grpc::ClientContext context{};
     auto stream = connect(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'")));
-    control::DdsMessage response{};
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_error()) << response.DebugString();
-    EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
 }
 
-TEST_F(dds_grpc_service_test, ends_stream_when_peer_keeps_sending_side_open) {
+TEST_F(dds_grpc_service_test, ends_stream_while_peer_keeps_sending_side_open) {
     ::grpc::ClientContext context{};
-    auto stream = connect(context);
+    auto stream = open(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'")));
-    control::DdsMessage response{};
+    control::DispatchMessage response{};
     ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_error()) << response.DebugString();
+    ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
+    control::SchedulerMessage cancel{};
+    cancel.mutable_cancel();
+    ASSERT_TRUE(stream->Write(cancel));
+    ASSERT_TRUE(stream->Read(&response));
+    ASSERT_TRUE(response.has_cancelled()) << response.DebugString();
+    // the terminal response was received, and the stream ends although the sending side is kept open
     auto begin = std::chrono::steady_clock::now();
-    EXPECT_FALSE(stream->Read(&response));
+    EXPECT_TRUE(finish(*stream).ok());
     EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::seconds{10});
-    EXPECT_FALSE(stream->Finish().ok());
 }
 
 TEST_F(dds_grpc_service_test, dispatches_with_transaction_options) {
-    for (auto type : {shared::TransactionOptions::OCC, shared::TransactionOptions::LTX}) {
+    for (auto type : {sql_request::SHORT, sql_request::LONG, sql_request::READ_ONLY}) {
         ::grpc::ClientContext context{};
         auto stream = open(context);
         ASSERT_TRUE(stream->Write(analyze("SELECT order_id FROM orders DISPATCH TO 'compute-1'")));
-        control::DdsMessage response{};
+        control::DispatchMessage response{};
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
-        shared::TransactionOptions options{};
+        sql_request::TransactionOption options{};
         options.set_type(type);
         options.set_label("dds-test");
-        if (type == shared::TransactionOptions::LTX) {
-            options.add_read_areas_inclusive("orders");
+        if (type == sql_request::LONG) {
+            options.add_inclusive_read_areas()->set_table_name("orders");
         }
-        options.set_scan_parallel(2);
+        if (type == sql_request::READ_ONLY) {
+            options.set_scan_parallel(2);
+        }
         ASSERT_TRUE(stream->Write(execute(ticket(), options)));
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_complete()) << response.DebugString();
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_TRUE(stream->Finish().ok());
+        EXPECT_TRUE(finish(*stream).ok());
         std::int64_t rows = 0;
         for (auto const& batch : decode(scratchpad().bytes())) {
             rows += batch->num_rows();
@@ -461,17 +455,13 @@ TEST_F(dds_grpc_service_test, rejects_invalid_transaction_type) {
     ::grpc::ClientContext context{};
     auto stream = open(context);
     ASSERT_TRUE(stream->Write(analyze("SELECT order_id FROM orders DISPATCH TO 'compute-1'")));
-    control::DdsMessage response{};
+    control::DispatchMessage response{};
     ASSERT_TRUE(stream->Read(&response));
     ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
-    shared::TransactionOptions options{};
-    options.set_type(static_cast<shared::TransactionOptions::Type>(99));
+    sql_request::TransactionOption options{};
+    options.set_type(static_cast<sql_request::TransactionType>(99));
     ASSERT_TRUE(stream->Write(execute(ticket(), options)));
-    ASSERT_TRUE(stream->Read(&response));
-    ASSERT_TRUE(response.has_error()) << response.DebugString();
-    EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
-    ASSERT_TRUE(stream->WritesDone());
-    EXPECT_TRUE(stream->Finish().ok());
+    EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
 }
 
 TEST_F(dds_grpc_service_test, converts_character_types) {
@@ -485,7 +475,7 @@ TEST_F(dds_grpc_service_test, converts_character_types) {
         ::grpc::ClientContext context{};
         auto stream = open(context);
         ASSERT_TRUE(stream->Write(analyze("SELECT code, note FROM texts DISPATCH TO 'compute-1'", options)));
-        control::DdsMessage response{};
+        control::DispatchMessage response{};
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_analyzed()) << response.DebugString();
         auto schema = decode_schema(response.analyzed().metadata().arrow_schema());
@@ -495,8 +485,7 @@ TEST_F(dds_grpc_service_test, converts_character_types) {
         ASSERT_TRUE(stream->Write(execute(ticket())));
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_complete()) << response.DebugString();
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_TRUE(stream->Finish().ok());
+        EXPECT_TRUE(finish(*stream).ok());
 
         auto batches = decode(scratchpad().bytes());
         ASSERT_EQ(batches.size(), 1);
@@ -520,12 +509,7 @@ TEST_F(dds_grpc_service_test, rejects_unknown_type_conversion_values) {
         ::grpc::ClientContext context{};
         auto stream = open(context);
         ASSERT_TRUE(stream->Write(analyze("SELECT customer_id FROM orders DISPATCH TO 'compute-1'", options)));
-        control::DdsMessage response{};
-        ASSERT_TRUE(stream->Read(&response));
-        ASSERT_TRUE(response.has_error()) << response.DebugString();
-        EXPECT_EQ(response.error().code(), control::INVALID_REQUEST);
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_TRUE(stream->Finish().ok());
+        EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
     }
 }
 
@@ -538,22 +522,14 @@ TEST_F(dds_grpc_service_test, rejects_missing_or_incorrect_credential) {
         open.mutable_open()->set_scheduler_id("scheduler-1");
         open.mutable_open()->set_job_id(std::string{job_id});
         ASSERT_TRUE(stream->Write(open));
-        control::DdsMessage response{};
-        ASSERT_TRUE(stream->Read(&response));
-        ASSERT_TRUE(response.has_error()) << response.DebugString();
-        EXPECT_EQ(response.error().code(), control::AUTHENTICATION_FAILED);
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_TRUE(stream->Finish().ok());
+        EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::UNAUTHENTICATED);
     }
     for (auto const* token : {"wrong", "broken"}) {
         ::grpc::ClientContext context{};
-        control::DdsMessage response{};
-        auto stream = open_with_token(context, token, response);
-        ASSERT_TRUE(response.has_error()) << response.DebugString();
-        EXPECT_EQ(response.error().code(), control::AUTHENTICATION_FAILED);
-        EXPECT_EQ(response.error().message().find(token), std::string::npos) << "the credential must not be reported";
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_TRUE(stream->Finish().ok());
+        auto stream = open_with_token(context, token);
+        auto status = finish(*stream);
+        EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAUTHENTICATED) << token;
+        EXPECT_EQ(status.error_message().find(token), std::string::npos) << "the credential must not be reported";
     }
 }
 
@@ -569,22 +545,21 @@ TEST_F(dds_grpc_service_test, authorizes_table_access_of_authenticated_user) {
              expectation{.token = "user2", .allowed = false},
          }) {
         ::grpc::ClientContext context{};
-        control::DdsMessage response{};
-        auto stream = open_with_token(context, token, response);
+        control::DispatchMessage response{};
+        auto stream = open_with_token(context, token);
+        ASSERT_TRUE(stream->Read(&response)) << token;
         ASSERT_TRUE(response.has_accepted()) << token << ": " << response.DebugString();
         ASSERT_TRUE(stream->Write(analyze("SELECT order_id FROM orders DISPATCH TO 'compute-1'")));
         ASSERT_TRUE(stream->Read(&response));
         ASSERT_TRUE(response.has_analyzed()) << token << ": " << response.DebugString();
         ASSERT_TRUE(stream->Write(execute(ticket())));
-        ASSERT_TRUE(stream->Read(&response));
         if (allowed) {
+            ASSERT_TRUE(stream->Read(&response)) << token;
             EXPECT_TRUE(response.has_complete()) << token << ": " << response.DebugString();
+            EXPECT_TRUE(finish(*stream).ok());
         } else {
-            ASSERT_TRUE(response.has_error()) << token << ": " << response.DebugString();
-            EXPECT_EQ(response.error().code(), control::EXECUTION_FAILED);
+            EXPECT_EQ(finish(*stream).error_code(), ::grpc::StatusCode::ABORTED) << token;
         }
-        ASSERT_TRUE(stream->WritesDone());
-        EXPECT_TRUE(stream->Finish().ok());
     }
 }
 

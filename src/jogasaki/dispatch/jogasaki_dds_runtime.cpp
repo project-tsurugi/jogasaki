@@ -233,11 +233,11 @@ void jogasaki_dds_runtime::begin_transaction(dds_transaction_options const& tran
             },
             api::transaction_option{
                 type,
-                {},
+                transaction_options.write_preserves,
                 transaction_options.label,
                 transaction_options.read_areas_inclusive,
                 transaction_options.read_areas_exclusive,
-                false,
+                transaction_options.modifies_definitions,
                 transaction_options.scan_parallel,
             });
     } catch (std::exception const& exception) {

@@ -1,14 +1,16 @@
 syntax = "proto3";
 
 // Control protocol between the job scheduler and the data dispatch service.
-// EXPERIMENTAL: used for internal verification and not yet agreed in L3.
+// Messages follow the L3 of the data dispatch service (data-dispatch-uni-spec-dds.md).
+// Errors are reported by the gRPC status of the stream, so there is no error message.
 package tsurugi.dispatch.control.v1;
 
 import "jogasaki/proto/dispatch/common.proto";
+import "jogasaki/proto/sql/request.proto";
 
-service DataDispatchService {
+service DataDispatch {
   // One bidirectional stream per job.
-  rpc Run(stream SchedulerMessage) returns (stream DdsMessage);
+  rpc Run(stream SchedulerMessage) returns (stream DispatchMessage);
 }
 
 message SchedulerMessage {
@@ -21,38 +23,37 @@ message SchedulerMessage {
   }
 }
 
-message DdsMessage {
+message DispatchMessage {
   oneof body {
     Accepted accepted = 1;
     Analyzed analyzed = 2;
     Complete complete = 3;
     Cancelled cancelled = 4;
-    Error error = 5;
-    HeartbeatAck heartbeat_ack = 6;
+    HeartbeatAck heartbeat_ack = 5;
   }
 }
 
 message Open {
   string scheduler_id = 1;
   string job_id = 2;
-  tsurugi.dispatch.experimental.v1.ConnectionOptions connection_options = 3;
+  tsurugi.dispatch.experimental.v1.Credential credential = 3;
 }
 
 message Accepted {}
 
 message Analyze {
   string sql = 1;
-  tsurugi.dispatch.experimental.v1.TypeConversionOptions type_conversion_options = 2;
+  tsurugi.dispatch.experimental.v1.TypeConversionOptions type_conversion = 2;
 }
 
 message Analyzed {
   tsurugi.dispatch.experimental.v1.Metadata metadata = 1;
-  repeated string destination_symbols = 2;
+  repeated string destinations = 2;
 }
 
 message Execute {
   tsurugi.dispatch.experimental.v1.Ticket ticket = 1;
-  tsurugi.dispatch.experimental.v1.TransactionOptions transaction_options = 2;
+  jogasaki.proto.sql.request.TransactionOption transaction = 2;
 }
 
 message Complete {}
@@ -64,19 +65,3 @@ message Cancelled {}
 message Heartbeat { uint64 sequence = 1; }
 
 message HeartbeatAck { uint64 sequence = 1; }
-
-message Error {
-  DdsErrorCode code = 1;
-  string message = 2;
-}
-
-enum DdsErrorCode {
-  DDS_ERROR_UNSPECIFIED = 0;
-  INVALID_REQUEST = 1;
-  SQL_ANALYSIS_FAILED = 2;
-  EXECUTION_FAILED = 3;
-  // 4 was INTERNAL_ERROR, which the data dispatch service never sent.
-  reserved 4;
-  reserved "INTERNAL_ERROR";
-  AUTHENTICATION_FAILED = 5;
-}

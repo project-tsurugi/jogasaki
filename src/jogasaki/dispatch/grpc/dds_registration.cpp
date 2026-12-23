@@ -119,7 +119,6 @@ std::shared_ptr<dds_registration> dds_registration::setup(
         std::move(provider),
         std::move(analyzer),
         open_dds_grpc_transfer,
-        dds_grpc_service::default_close_timeout,
         std::move(authenticator));
     server->add_service(result->service_.get());
     LOG_LP(INFO) << "data dispatch service is registered to the gRPC server";

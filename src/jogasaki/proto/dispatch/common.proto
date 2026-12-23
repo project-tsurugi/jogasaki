@@ -45,36 +45,27 @@ message Metadata {
 // Data transfer ticket issued by the job scheduler. The scratchpad identifies the transfer session by this ticket.
 message Ticket {
   string job_id = 1;
-  string source_dds_id = 2;
-  string destination_symbol = 3;
-  string scratchpad_endpoint = 4;
+  // The identifier of the source data dispatch service; passed to the scratchpad as is.
+  string source = 2;
+  // The symbol name of the destination scratchpad.
+  string destination = 3;
+  // The gRPC endpoint address of the destination scratchpad.
+  string endpoint = 4;
+  // The ticket ID, unique within the job; passed to the scratchpad as is.
+  uint64 ticket_id = 5;
 }
 
-// Tsurugi connection options. Intentionally empty: non-default options must not be accepted silently.
-// Tsurugi connection options of the job (L2: user authentication). All fields are optional.
-// The credential has the same field numbers and meaning as tateyama.proto.endpoint.request.Credential.
-message ConnectionOptions {
-  oneof credential {
+// The credential of the user who runs the job (L3: the same as the existing Tsurugi connection).
+// This has the same fields as tateyama.proto.endpoint.request.Credential and is wire compatible with it.
+// It is defined here because Tateyama does not install its proto files.
+message Credential {
+  // credential_opt may be empty
+  oneof credential_opt {
     // the encrypted and base64 encoded user name and password
     string encrypted_credential = 1;
     // the token issued by the authentication manager
     string remember_me_credential = 2;
   }
-}
-
-// Transaction options of the dispatched query (L2: transaction type). All fields are optional.
-message TransactionOptions {
-  enum Type { TYPE_UNSPECIFIED = 0; OCC = 1; LTX = 2; RTX = 3; }
-  // The transaction type. RTX if unspecified.
-  Type type = 1;
-  // The transaction label.
-  string label = 2;
-  // The tables that the transaction may read (LTX/RTX).
-  repeated string read_areas_inclusive = 3;
-  // The tables that the transaction does not read (LTX/RTX).
-  repeated string read_areas_exclusive = 4;
-  // The scan parallelism. The server default if 0.
-  uint32 scan_parallel = 5;
 }
 
 // Type conversion options (L2: representation of each type on Arrow IPC). All fields are optional.

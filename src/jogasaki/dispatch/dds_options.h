@@ -33,6 +33,8 @@ struct dds_transaction_options {
     std::vector<std::string> read_areas_inclusive{};
     std::vector<std::string> read_areas_exclusive{};
     std::optional<std::uint32_t> scan_parallel{};
+    std::vector<std::string> write_preserves{};
+    bool modifies_definitions{};
 };
 
 /**

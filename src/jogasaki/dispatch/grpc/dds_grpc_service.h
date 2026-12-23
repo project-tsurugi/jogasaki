@@ -15,7 +15,6 @@
  */
 #pragma once
 
-#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -61,22 +60,49 @@ using dds_authenticator = std::function<std::optional<dds_user>(
  */
 std::optional<dds_user> dds_without_authentication(dds_credential_kind, std::string_view);
 
+namespace details {
+
+// The callback API has different names in old gRPC (grpc::experimental in 1.30), so the types are taken from
+// the generated service instead of being named here.
+template <class Service, class Reactor, class Context>
+Reactor reactor_of(Reactor* (Service::*)(Context*));
+
+template <class Service, class Reactor, class Context>
+Context context_of(Reactor* (Service::*)(Context*));
+
+}  // namespace details
+
+/**
+ * @brief the generated callback service of the control protocol
+ */
+using dds_control_service = ::tsurugi::dispatch::control::v1::DataDispatch::ExperimentalCallbackService;
+
+/**
+ * @brief the reactor of a control stream
+ */
+using dds_control_reactor = decltype(details::reactor_of(&dds_control_service::Run));
+
+/**
+ * @brief the server context of a control stream
+ */
+using dds_control_context = decltype(details::context_of(&dds_control_service::Run));
+
 /**
  * @brief gRPC adapter of the data dispatch service (EXPERIMENTAL)
  * @details Each control stream handles one job. Messages are validated here, and the job is executed by
  * dds_execution_driver and jogasaki_dds_runtime on a dedicated thread per job. Heartbeats are answered
- * independently from SQL progress. This uses the synchronous gRPC API so that it works with gRPC 1.30.
- * After the terminal response, the peer is expected to close its sending side.
+ * independently from SQL progress. This uses the callback gRPC API, because errors are reported by the status
+ * of the stream (L3) and the stream must be finished while it is still waiting for the next request.
+ * The stream ends right after the terminal response or the error.
  */
-class dds_grpc_service final : public ::tsurugi::dispatch::control::v1::DataDispatchService::Service {
+class dds_grpc_service final : public dds_control_service {
 public:
     /**
      * @brief creates a new object
-     * @param dds_id the data dispatch service ID that must match the transfer ticket
+     * @param dds_id the data dispatch service ID
      * @param database the running database provider
      * @param analyzer the DISPATCH compiler boundary
      * @param transfer the scratchpad transfer boundary
-     * @param close_timeout how long to wait for the peer to close its sending side after the terminal response
      * @param authenticator authenticates the client when the control stream is opened
      */
     dds_grpc_service(
@@ -84,19 +110,9 @@ public:
         dds_database_provider database,
         dds_distribution_analyzer analyzer,
         dds_transfer_opener transfer = open_dds_grpc_transfer,
-        std::chrono::milliseconds close_timeout = default_close_timeout,
         dds_authenticator authenticator = dds_without_authentication);
 
-    /**
-     * @brief the default of close_timeout
-     */
-    static constexpr std::chrono::milliseconds default_close_timeout{10'000};
-
-    ::grpc::Status Run(
-        ::grpc::ServerContext* context,
-        ::grpc::ServerReaderWriter<
-            ::tsurugi::dispatch::control::v1::DdsMessage,
-            ::tsurugi::dispatch::control::v1::SchedulerMessage>* stream) override;
+    dds_control_reactor* Run(dds_control_context* context) override;
 
     /**
      * @brief shared configuration of the sessions
@@ -106,7 +122,6 @@ public:
         dds_database_provider database{};
         dds_distribution_analyzer analyzer{};
         dds_transfer_opener transfer{};
-        std::chrono::milliseconds close_timeout{};
         dds_authenticator authenticator{};
     };
 

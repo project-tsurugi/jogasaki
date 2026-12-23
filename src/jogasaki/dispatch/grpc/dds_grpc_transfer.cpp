@@ -66,7 +66,7 @@ public:
         cancellation_(std::move(cancellation)),
         context_(std::make_shared<::grpc::ClientContext>())
     {
-        if (ticket.scratchpad_endpoint().empty()) {
+        if (ticket.endpoint().empty()) {
             throw std::invalid_argument("scratchpad endpoint is missing in the transfer ticket");
         }
         if (!cancellation_->attach(context_)) {
@@ -75,7 +75,7 @@ public:
         ::grpc::ChannelArguments arguments{};
         arguments.SetInt("grpc.enable_retries", 0);
         stub_ = shared::ScratchpadTransfer::NewStub(::grpc::CreateCustomChannel(
-            ticket.scratchpad_endpoint(),
+            ticket.endpoint(),
             ::grpc::InsecureChannelCredentials(),
             arguments));
         writer_ = stub_->Send(context_.get(), &result_);

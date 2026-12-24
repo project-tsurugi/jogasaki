@@ -41,6 +41,14 @@ TEST_F(configuration_test, print_non_default_values) {
     EXPECT_EQ("single_thread:true thread_pool_size:123 ", ss.str());
 }
 
+TEST_F(configuration_test, print_distributed_query_coordinator_enabled) {
+    configuration c{};
+    c.distributed_query_coordinator_enabled(true);
+    std::stringstream ss{};
+    ss << c;
+    EXPECT_EQ("distributed_query_coordinator_enabled:true ", ss.str());
+}
+
 TEST_F(configuration_test, print_request_cancel_cfg) {
     configuration c{};
     c.single_thread(true);

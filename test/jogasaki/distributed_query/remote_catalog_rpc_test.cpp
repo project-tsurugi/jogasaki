@@ -52,17 +52,19 @@
 
 #include <jogasaki/api/api_test_base.h>
 #include <jogasaki/api/impl/database.h>
+#include <jogasaki/api/impl/executable_statement.h>
+#include <jogasaki/api/parameter_set.h>
+#include <jogasaki/utils/create_req_info.h>
+#include <jogasaki/utils/create_tx.h>
 #include <jogasaki/distributed_query/local_catalog_handler.h>
 #include <jogasaki/distributed_query/remote_catalog_command.h>
 #include <jogasaki/distributed_query/remote_catalog_decoder.h>
 #include <jogasaki/distributed_query/remote_catalog_encoder.h>
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
-#include <jogasaki/distributed_query/remote_catalog_manager.h>
 #include <jogasaki/distributed_query/remote_function_id_generator.h>
-#include <jogasaki/distributed_query/remote_server_channel_manager.h>
-#include <jogasaki/distributed_query/remote_server_configuration.h>
 #include <jogasaki/distributed_query/rpc_remote_catalog_fetcher.h>
 #include <jogasaki/error/error_info.h>
+#include <jogasaki/plan/compile_option.h>
 #include <jogasaki/error_code.h>
 
 namespace jogasaki::testing {
@@ -240,18 +242,14 @@ public:
         server_ = builder.BuildAndStart();
         ASSERT_TRUE(server_);
         remote_.handler = std::make_shared<encoding_handler>(remote_catalog());
-        db_setup();
-        ASSERT_EQ(error_code::none, channels_.start({
-            {"worker", "dns:///127.0.0.1:" + std::to_string(port), false, distributed_query::root_certificate_source::none, {}}}));
-        manager_ = std::make_shared<distributed_query::remote_catalog_manager>(
-            std::make_shared<distributed_query::rpc_remote_catalog_fetcher>(),
-            distributed_query::remote_catalog_manager::default_fetch_timeout, function_ids_);
-        ASSERT_EQ(error_code::none, manager_->start());
+        auto cfg = std::make_shared<configuration>();
+        cfg->distributed_query_coordinator_enabled(true);
+        cfg->distributed_query_remote_servers({
+            {"worker", "dns:///127.0.0.1:" + std::to_string(port), false, distributed_query::root_certificate_source::none, {}}});
+        db_setup(cfg);
     }
 
     void TearDown() override {
-        if (manager_) (void) manager_->stop();
-        channels_.stop();
         if (db_) db_teardown();
         if (server_) server_->Shutdown();
     }
@@ -259,22 +257,152 @@ public:
 protected:
     catalog_server remote_{};
     std::unique_ptr<grpc::Server> server_{};
-    distributed_query::remote_server_channel_manager channels_{};
-    std::shared_ptr<distributed_query::remote_function_id_generator> function_ids_{
-        std::make_shared<distributed_query::remote_function_id_generator>()};
-    std::shared_ptr<distributed_query::remote_catalog_manager> manager_{};
 
-    std::shared_ptr<distributed_query::remote_catalog_manager> const& manager() { return manager_; }
-
-    distributed_query::remote_server_channel_manager& channels() { return channels_; }
-
-    std::shared_ptr<distributed_query::remote_function_id_generator> const& function_ids() { return function_ids_; }
+    std::shared_ptr<distributed_query::remote_catalog_manager> manager() { return db_impl()->remote_catalogs_manager(); }
 
     error_code create(std::string const& name, std::string& diagnostic) {
         return distributed_query::execute_create_foreign_catalog({{name, "worker"}, false, false}, *manager(),
-            channels(), diagnostic);
+            db_impl()->remote_server_channels(), diagnostic);
     }
 };
+
+TEST_F(remote_catalog_rpc_test, formal_sql_create_and_drop_use_catalog_rpc) {
+    db_impl()->config()->lowercase_regular_identifiers(true);
+    EXPECT_TRUE(manager()->entries()->empty());
+    execute_statement("CREATE FOREIGN CATALOG Remote SERVER WORKER");
+    auto catalog = manager()->find_catalog("remote");
+    ASSERT_TRUE(catalog);
+    EXPECT_FALSE(manager()->find_catalog("Remote"));
+    EXPECT_EQ(1, remote_.calls);
+    EXPECT_EQ(0, remote_.execution_calls);
+    auto schema = catalog->schema_provider().find("remote_schema");
+    ASSERT_TRUE(schema);
+    auto table = schema->storage_provider().find_table("T");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(501U, manager()->snapshot()->remote_definition(*table)->remote_definition_id);
+    execute_statement("DROP FOREIGN CATALOG REMOTE");
+    EXPECT_TRUE(manager()->entries()->empty());
+    EXPECT_EQ(1, remote_.calls);
+    db_impl()->config()->lowercase_regular_identifiers(false);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_catalog_registration_is_independent_of_transaction_rollback) {
+    auto create_tx = utils::create_transaction(*db_);
+    execute_statement("CREATE FOREIGN CATALOG remote SERVER worker", *create_tx);
+    ASSERT_TRUE(manager()->find_catalog("remote"));
+    ASSERT_EQ(status::ok, create_tx->abort());
+    EXPECT_TRUE(manager()->find_catalog("remote"));
+    EXPECT_EQ(1, remote_.calls);
+    auto drop_tx = utils::create_transaction(*db_);
+    execute_statement("DROP FOREIGN CATALOG remote", *drop_tx);
+    EXPECT_FALSE(manager()->find_catalog("remote"));
+    ASSERT_EQ(status::ok, drop_tx->abort());
+    EXPECT_FALSE(manager()->find_catalog("remote"));
+    EXPECT_EQ(1, remote_.calls);
+    EXPECT_EQ(0, remote_.execution_calls);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_respects_disabled_identifier_normalization) {
+    db_impl()->config()->lowercase_regular_identifiers(false);
+    execute_statement("CREATE FOREIGN CATALOG Remote SERVER worker");
+    EXPECT_TRUE(manager()->find_catalog("Remote"));
+    EXPECT_FALSE(manager()->find_catalog("remote"));
+    execute_statement("DROP FOREIGN CATALOG Remote");
+    EXPECT_TRUE(manager()->entries()->empty());
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_conditions_are_evaluated_at_execution) {
+    execute_statement("CREATE FOREIGN CATALOG IF NOT EXISTS remote SERVER worker");
+    execute_statement("CREATE FOREIGN CATALOG IF NOT EXISTS remote SERVER worker");
+    EXPECT_EQ(1, remote_.calls);
+    test_stmt_err("CREATE FOREIGN CATALOG remote SERVER worker", error_code::target_already_exists_exception);
+    execute_statement("CREATE FOREIGN CATALOG IF NOT EXISTS remote SERVER IF EXISTS missing");
+    execute_statement("CREATE FOREIGN CATALOG skipped SERVER IF EXISTS missing");
+    EXPECT_FALSE(manager()->find_catalog("skipped"));
+    EXPECT_EQ(1, remote_.calls);
+    test_stmt_err("CREATE FOREIGN CATALOG failed SERVER missing", error_code::target_not_found_exception);
+    EXPECT_FALSE(manager()->find_catalog("failed"));
+    api::statement_handle drop{};
+    ASSERT_EQ(status::ok, db_->prepare("DROP FOREIGN CATALOG IF EXISTS later", drop));
+    execute_statement("CREATE FOREIGN CATALOG later SERVER worker");
+    ASSERT_TRUE(manager()->find_catalog("later"));
+    execute_statement(drop);
+    EXPECT_FALSE(manager()->find_catalog("later"));
+    ASSERT_EQ(status::ok, db_->destroy_statement(drop));
+    execute_statement("DROP FOREIGN CATALOG IF EXISTS missing");
+    test_stmt_err("DROP FOREIGN CATALOG missing", error_code::target_not_found_exception);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_preserves_delimited_catalog_and_server_names) {
+    execute_statement("CREATE FOREIGN CATALOG \"Remote.Catalog\" SERVER \"worker\"");
+    ASSERT_TRUE(manager()->find_catalog("Remote.Catalog"));
+    EXPECT_FALSE(manager()->find_catalog("remote.catalog"));
+    execute_statement("DROP FOREIGN CATALOG \"Remote.Catalog\"");
+    EXPECT_TRUE(manager()->entries()->empty());
+    test_stmt_err("CREATE FOREIGN CATALOG other SERVER \"WORKER\"", error_code::target_not_found_exception);
+    EXPECT_FALSE(manager()->find_catalog("other"));
+    EXPECT_EQ(1, remote_.calls);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_rejects_qualified_names_and_drop_behaviors_during_compile) {
+    for (auto sql : {"CREATE FOREIGN CATALOG a.b SERVER worker", "CREATE FOREIGN CATALOG remote SERVER a.b",
+                     "DROP FOREIGN CATALOG a.b"}) {
+        SCOPED_TRACE(sql);
+        test_stmt_err(sql, error_code::unsupported_compiler_feature_exception);
+    }
+    for (auto sql : {"DROP FOREIGN CATALOG remote CASCADE", "DROP FOREIGN CATALOG remote RESTRICT"}) {
+        SCOPED_TRACE(sql);
+        test_stmt_err(sql, error_code::syntax_exception);
+    }
+    EXPECT_TRUE(manager()->entries()->empty());
+    EXPECT_EQ(0, remote_.calls);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_prepare_and_explain_have_no_registration_side_effect) {
+    api::statement_handle prepared{};
+    ASSERT_EQ(status::ok, db_->prepare("CREATE FOREIGN CATALOG remote SERVER worker", prepared));
+    std::unique_ptr<api::executable_statement> statement{};
+    ASSERT_EQ(status::ok, db_->resolve(prepared, std::shared_ptr{api::create_parameter_set()}, statement));
+    EXPECT_TRUE(api::impl::get_impl(*statement).body()->is_ddl());
+    std::ostringstream explain{};
+    std::shared_ptr<error::error_info> error{};
+    EXPECT_EQ(status::ok, db_impl()->explain(*statement, explain, error, {}));
+    EXPECT_FALSE(explain.str().empty());
+    EXPECT_TRUE(manager()->entries()->empty());
+    EXPECT_EQ(0, remote_.calls);
+    ASSERT_EQ(status::ok, db_->destroy_statement(prepared));
+    plan::compile_option option{};
+    option.explain_by_text_only(true);
+    std::unordered_map<std::string, api::field_type_kind> variables{};
+    for (auto sql : {"CREATE FOREIGN CATALOG remote SERVER worker", "DROP FOREIGN CATALOG remote"}) {
+        ASSERT_EQ(status::ok, db_impl()->prepare(sql, variables, prepared, error, option));
+        ASSERT_EQ(status::ok, db_->destroy_statement(prepared));
+    }
+    EXPECT_TRUE(manager()->entries()->empty());
+    EXPECT_EQ(0, remote_.calls);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_failed_fetch_does_not_publish_and_can_retry) {
+    remote_.failure = grpc::StatusCode::UNAVAILABLE;
+    test_stmt_err("CREATE FOREIGN CATALOG remote SERVER worker", error_code::sql_execution_exception);
+    EXPECT_TRUE(manager()->entries()->empty());
+    EXPECT_EQ(1, remote_.calls);
+    remote_.failure = grpc::StatusCode::OK;
+    execute_statement("CREATE FOREIGN CATALOG remote SERVER worker");
+    EXPECT_TRUE(manager()->find_catalog("remote"));
+    EXPECT_EQ(2, remote_.calls);
+}
+
+TEST_F(remote_catalog_rpc_test, formal_sql_requires_administrator_before_catalog_changes) {
+    auto info = utils::create_req_info("user1", tateyama::api::server::user_type::standard);
+    test_stmt_err("CREATE FOREIGN CATALOG remote SERVER worker", info, error_code::permission_error);
+    EXPECT_TRUE(manager()->entries()->empty());
+    EXPECT_EQ(0, remote_.calls);
+    execute_statement("CREATE FOREIGN CATALOG remote SERVER worker");
+    auto original = manager()->find_catalog("remote");
+    test_stmt_err("DROP FOREIGN CATALOG remote", info, error_code::permission_error);
+    EXPECT_EQ(original, manager()->find_catalog("remote"));
+}
 
 TEST_F(remote_catalog_rpc_test, create_fetches_over_rpc_and_publishes_resolvable_catalog) {
     // Default product configuration starts empty; CREATE uses RPC without a catalog-source setting.
@@ -313,6 +441,11 @@ TEST_F(remote_catalog_rpc_test, create_fetches_over_rpc_and_publishes_resolvable
     ASSERT_TRUE(aggregate);
     EXPECT_TRUE(aggregate->incremental());
     EXPECT_EQ(504U, snapshot->remote_definition(*aggregate)->remote_definition_id);
+
+    std::unique_ptr<api::executable_statement> statement{};
+    EXPECT_EQ(status::ok, db_->create_executable("SELECT C0 FROM remote.remote_schema.T", statement));
+    // the fetch happened only once, during CREATE
+    EXPECT_EQ(1, remote_.calls);
 }
 
 TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
@@ -335,6 +468,8 @@ TEST_F(remote_catalog_rpc_test, drop_keeps_references_obtained_before) {
     old_catalog.reset();
     old_snapshot.reset();
 
+    std::unique_ptr<api::executable_statement> statement{};
+    EXPECT_NE(status::ok, db_->create_executable("SELECT C0 FROM remote.remote_schema.T", statement));
     // a new CREATE fetches again
     ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
     EXPECT_EQ(2, remote_.calls);
@@ -421,6 +556,63 @@ TEST_F(remote_catalog_rpc_test, local_catalog_round_trips_through_rpc_into_manag
         manager()->snapshot()->remote_definition(*table)->remote_definition_id);
 }
 
+TEST_F(remote_catalog_rpc_test, missing_worker_index_identity_is_rejected_during_prepare) {
+    for (auto identity : {std::optional<std::uint64_t>{502}, std::optional<std::uint64_t>{}}) {
+        SCOPED_TRACE(identity ? "defined index ID" : "missing index ID");
+        remote_.handler = std::make_shared<encoding_handler>(remote_catalog(false, identity));
+        std::string diagnostic{};
+        ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
+        api::statement_handle statement{};
+        std::shared_ptr<error::error_info> info{};
+        auto result = db_impl()->prepare("SELECT C0 FROM remote.remote_schema.T", statement, info);
+        if (identity) {
+            ASSERT_EQ(status::ok, result) << (info ? info->message() : "");
+            EXPECT_EQ(status::ok, db_->destroy_statement(statement));
+        } else {
+            EXPECT_NE(status::ok, result);
+            ASSERT_TRUE(info);
+            EXPECT_EQ(error_code::compile_exception, info->code());
+            EXPECT_NE(status::ok, info->status());
+            EXPECT_NE(std::string::npos, info->message().find("storage definition identity"));
+        }
+        EXPECT_EQ(0, remote_.execution_calls);
+        ASSERT_EQ(error_code::none, manager()->drop("remote"));
+    }
+}
+
+TEST_F(remote_catalog_rpc_test, remote_only_functions_never_compile_for_local_execution) {
+    std::string diagnostic{};
+    ASSERT_EQ(error_code::none, create("remote", diagnostic)) << diagnostic;
+    auto snapshot = manager()->snapshot();
+    ASSERT_EQ(1, snapshot->catalogs().size());
+    auto schema = snapshot->catalogs().front()->schema_provider().find("remote_schema");
+    ASSERT_TRUE(schema);
+    auto function = first<yugawara::function::provider, yugawara::function::declaration>(schema->function_provider());
+    auto aggregate = first<yugawara::aggregate::provider, yugawara::aggregate::declaration>(schema->set_function_provider());
+    ASSERT_TRUE(function);
+    ASSERT_TRUE(aggregate);
+    execute_statement("CREATE TABLE L(C0 BIGINT PRIMARY KEY)");
+    for (auto const* sql : {"SELECT remote_f(1)", "SELECT remote_schema.remote_f(1)",
+            "SELECT remote_f(C0) FROM L", "SELECT remote_agg(C0) FROM L"}) {
+        api::statement_handle statement{};
+        std::shared_ptr<error::error_info> info{};
+        EXPECT_NE(status::ok, db_impl()->prepare(sql, statement, info)) << sql;
+        ASSERT_TRUE(info) << sql;
+        EXPECT_EQ(error_code::symbol_analyze_exception, info->code()) << sql;
+        EXPECT_EQ(1, remote_.calls) << sql;
+        EXPECT_EQ(0, remote_.execution_calls) << sql;
+    }
+    // Ordinary builtin resolution still succeeds while the remote catalog is present.
+    api::statement_handle local{};
+    EXPECT_EQ(status::ok, db_->prepare("SELECT ABS(-1)", local));
+    EXPECT_EQ(1, remote_.calls);
+    EXPECT_EQ(snapshot, manager()->snapshot());
+    EXPECT_EQ(function, (first<yugawara::function::provider, yugawara::function::declaration>(schema->function_provider())));
+    EXPECT_EQ(aggregate, (first<yugawara::aggregate::provider, yugawara::aggregate::declaration>(schema->set_function_provider())));
+    EXPECT_TRUE(snapshot->remote_definition(*function));
+    EXPECT_TRUE(snapshot->remote_definition(*aggregate));
+}
+
 TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_publishes_no_schema) {
     auto schemas = std::make_shared<yugawara::schema::configurable_provider>();
     auto empty = std::make_shared<yugawara::schema::catalog>("empty", std::nullopt, schemas);
@@ -430,7 +622,7 @@ TEST_F(remote_catalog_rpc_test, empty_catalog_stream_builds_an_empty_result_and_
     result.schemas.push_back({"previous", {}, {}});
     std::string diagnostic{};
     ASSERT_EQ(error_code::none, fetcher.fetch({"empty", "worker"},
-        channels().find_channel("worker"),
+        db_impl()->remote_server_channels().find_channel("worker"),
         std::chrono::system_clock::now() + std::chrono::seconds(5), result, diagnostic, nullptr)) << diagnostic;
     EXPECT_TRUE(result.schemas.empty());
     EXPECT_TRUE(result.tables.empty());
@@ -459,7 +651,7 @@ TEST_F(remote_catalog_rpc_test, rpc_preserves_the_described_catalog_contract) {
     std::string diagnostic{};
     distributed_query::remote_catalog_reference reference{"remote_source", "worker"};
     ASSERT_EQ(error_code::none, distributed_query::describe_remote_catalog(*source, expected, diagnostic)) << diagnostic;
-    ASSERT_EQ(error_code::none, rpc.fetch(reference, channels().find_channel("worker"),
+    ASSERT_EQ(error_code::none, rpc.fetch(reference, db_impl()->remote_server_channels().find_channel("worker"),
         std::chrono::system_clock::now() + std::chrono::seconds(5), actual, diagnostic, nullptr)) << diagnostic;
     ASSERT_EQ(1, actual.schemas.size()); ASSERT_EQ(1, expected.schemas.size());
     EXPECT_EQ(expected.schemas[0].name, actual.schemas[0].name);
@@ -505,7 +697,7 @@ TEST_F(remote_catalog_rpc_test, rpc_preserves_the_described_catalog_contract) {
 
 TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry) {
     distributed_query::remote_catalog_manager timed{std::make_shared<distributed_query::rpc_remote_catalog_fetcher>(),
-        std::chrono::milliseconds{500}, function_ids()};
+        std::chrono::milliseconds{500}, db_impl()->remote_function_ids()};
     ASSERT_EQ(error_code::none, timed.start());
     remote_.mode = stream_mode::wait_for_deadline;
     std::string diagnostic{};
@@ -513,15 +705,15 @@ TEST_F(remote_catalog_rpc_test, deadline_failure_releases_catalog_name_for_retry
     distributed_query::remote_catalog_information unchanged{};
     unchanged.schemas.push_back({"previous", {}, {}});
     EXPECT_EQ(error_code::sql_request_timeout_exception, fetcher.fetch({"retry", "worker"},
-        channels().find_channel("worker"),
+        db_impl()->remote_server_channels().find_channel("worker"),
         std::chrono::system_clock::now() + std::chrono::milliseconds{500}, unchanged, diagnostic, nullptr));
     ASSERT_EQ(1U, unchanged.schemas.size());
     EXPECT_EQ("previous", unchanged.schemas.front().name);
-    EXPECT_NE(error_code::none, timed.create({"retry", "worker"}, channels(), diagnostic));
+    EXPECT_NE(error_code::none, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic));
     EXPECT_FALSE(timed.find_catalog("retry"));
     EXPECT_TRUE(timed.snapshot()->catalogs().empty());
     remote_.mode = stream_mode::normal;
-    ASSERT_EQ(error_code::none, timed.create({"retry", "worker"}, channels(), diagnostic)) << diagnostic;
+    ASSERT_EQ(error_code::none, timed.create({"retry", "worker"}, db_impl()->remote_server_channels(), diagnostic)) << diagnostic;
     EXPECT_TRUE(timed.find_catalog("retry"));
 }
 
@@ -550,7 +742,7 @@ TEST_F(remote_catalog_rpc_test, all_rpc_statuses_survive_manager_and_do_not_publ
         std::shared_ptr<error::error_info> failure{};
         EXPECT_EQ(expected, distributed_query::execute_create_foreign_catalog(
             {{"status_test", "worker"}, false, false}, *manager(),
-            channels(), diagnostic, &failure));
+            db_impl()->remote_server_channels(), diagnostic, &failure));
         ASSERT_TRUE(failure);
         EXPECT_EQ(expected, failure->code());
         EXPECT_NE(status::ok, failure->status());

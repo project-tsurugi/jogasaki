@@ -60,7 +60,11 @@
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
 #include <jogasaki/distributed_query/remote_execution_block_decoder.h>
 #include <jogasaki/distributed_query/remote_execution_block_proto.h>
+#include <jogasaki/distributed_query/remote_execution_graph_builder.h>
+#include <jogasaki/distributed_query/remote_execution_graph_compiler.h>
 #include <jogasaki/distributed_query/remote_process_execution_block_shape.h>
+#include <jogasaki/executor/process/process_preparation.h>
+#include <jogasaki/executor/process/processor_info.h>
 #include <jogasaki/meta/variable_order.h>
 
 namespace jogasaki::testing {
@@ -72,6 +76,128 @@ namespace scalar = takatori::scalar;
 namespace type = takatori::type;
 namespace value = takatori::value;
 
+void add_empty_values_pipeline(relation::graph_type& graph) {
+    auto& values = graph.insert(relation::values{{}, {}});
+    auto& emit = graph.insert(relation::emit{});
+    values.output() >> emit.input();
+}
+
+std::shared_ptr<executor::process::processor_info> create_empty_processor_info() {
+    static relation::graph_type graph = [] {
+        relation::graph_type result{};
+        add_empty_values_pipeline(result);
+        return result;
+    }();
+    return std::make_shared<executor::process::processor_info>(graph, yugawara::compiled_info{});
+}
+
+class test_graph_resolver final : public distributed_query::remote_execution_graph_resolver {
+public:
+    test_graph_resolver(
+        takatori::descriptor::relation storage,
+        takatori::descriptor::variable storage_column,
+        takatori::descriptor::relation external_relation,
+        takatori::descriptor::variable external_column
+    ) : storage_(std::move(storage)),
+        storage_column_(std::move(storage_column)),
+        external_relation_(std::move(external_relation)),
+        external_column_(std::move(external_column))
+    {}
+
+    std::optional<takatori::descriptor::relation> resolve_storage(
+        distributed_query::remote_source const&) const override {
+        return storage_;
+    }
+
+    std::optional<takatori::descriptor::variable> resolve_storage_column(
+        distributed_query::remote_source const&,
+        distributed_query::remote_source_column const&) const override {
+        return storage_column_;
+    }
+
+    std::optional<takatori::descriptor::variable> resolve_storage_key_column(
+        distributed_query::remote_source const&,
+        std::size_t) const override {
+        return storage_column_;
+    }
+
+    std::optional<takatori::descriptor::relation> resolve_external_relation(
+        std::uint64_t) const override {
+        return external_relation_;
+    }
+
+    std::optional<takatori::descriptor::variable> resolve_external_column(
+        std::uint64_t,
+        std::uint64_t) const override {
+        return external_column_;
+    }
+
+    std::unique_ptr<scalar::expression> resolve_immediate(
+        distributed_query::remote_scalar_expression const& expression) const override {
+        auto type = distributed_query::decode_remote_type(expression.type_payload);
+        if (!type) return {};
+        auto value = distributed_query::decode_remote_literal(expression.literal_payload, *type);
+        if (!value) return {};
+        return std::make_unique<scalar::immediate>(std::move(value), std::move(type));
+    }
+
+private:
+    takatori::descriptor::relation storage_;
+    takatori::descriptor::variable storage_column_;
+    takatori::descriptor::relation external_relation_;
+    takatori::descriptor::variable external_column_;
+};
+
+TEST(remote_execution_block_test, common_preparation_requires_processor_and_relation_map) {
+    using namespace executor::process;
+    auto processor = create_empty_processor_info();
+    auto relations = std::make_shared<relation_io_map>();
+    EXPECT_THROW((void)prepare_process({}, relations), std::logic_error);
+    EXPECT_THROW((void)prepare_process(processor, {}), std::logic_error);
+    EXPECT_THROW((void)prepare_process({}, {}), std::logic_error);
+}
+TEST(remote_execution_block_test, common_preparation_accepts_atomic_block_variable_definition) {
+    using namespace executor::process;
+    relation::graph_type graph{};
+    add_empty_values_pipeline(graph);
+    yugawara::compiled_info info{};
+    auto definition = std::make_shared<impl::block_variables_definition const>(graph, info);
+    auto processor = prepare_processor(graph, info, definition, nullptr);
+    ASSERT_TRUE(processor);
+    EXPECT_EQ(std::addressof(definition->variables()), std::addressof(processor->vars_info_list()));
+    EXPECT_EQ(std::addressof(definition->indices()), std::addressof(processor->block_indices()));
+    EXPECT_EQ(std::addressof(graph), std::addressof(processor->relations()));
+}
+TEST(remote_execution_block_test, common_preparation_initializes_once_before_activation) {
+    using namespace executor::process;
+    auto process = prepare_process(create_empty_processor_info(), std::make_shared<relation_io_map>());
+    auto exchanges = std::make_shared<io_exchange_map>();
+    ASSERT_FALSE(process.io_info());
+    bind_process_io(process, exchanges);
+    ASSERT_TRUE(process.io_info());
+    EXPECT_EQ(exchanges, process.io_exchange_map());
+    EXPECT_THROW(bind_process_io(process, exchanges), std::logic_error);
+}
+TEST(remote_execution_block_test, common_preparation_rejects_inconsistent_runtime_binding) {
+    using namespace executor::process;
+    auto processor = create_empty_processor_info();
+    auto relations = std::make_shared<relation_io_map>();
+    auto process = prepare_process(processor, relations);
+    auto exchanges = std::make_shared<io_exchange_map>();
+    exchanges->add_output(0, nullptr);
+    EXPECT_THROW(bind_process_io(process, exchanges), std::logic_error);
+}
+TEST(remote_execution_block_test, common_preparation_rejects_unbound_slot_before_io_metadata) {
+    using namespace executor::process;
+    takatori::plan::forward output{};
+    yugawara::binding::factory bindings{};
+    takatori::relation::step::offer offer{bindings.exchange(output), std::vector<takatori::relation::step::offer::column>{}};
+    auto relations = std::make_shared<relation_io_map>(relation_io_map::input_entity_type{}, relation_io_map::output_entity_type{{&offer, 0}});
+    auto process = prepare_process(create_empty_processor_info(), relations);
+    auto exchanges = std::make_shared<io_exchange_map>();
+    exchanges->add_output(0, nullptr);
+    EXPECT_THROW(bind_process_io(process, exchanges), std::logic_error);
+}
 TEST(remote_execution_block_test, offer_wire_order_matches_downstream_columns) {
     yugawara::binding::factory bindings{};
     yugawara::storage::configurable_provider storages{};
@@ -678,6 +804,244 @@ TEST(remote_execution_block_test, creates_find_source_payload) {
     EXPECT_FALSE(decoded.block->operators[0].source->limit);
 }
 
+TEST(remote_execution_block_test, rebuilds_unordered_operators_through_wire_and_direct_entry) {
+    yugawara::binding::factory bindings{};
+    yugawara::storage::configurable_provider storages{};
+    auto table = storages.add_table({"T0", {{"C0", type::int8{}}}});
+    auto index = storages.add_index({std::uint64_t{1257}, table, "I0"});
+    auto c0 = bindings.stream_variable("c0");
+
+    relation::graph_type source_graph{};
+    auto& scan = source_graph.insert(relation::scan{
+        bindings(*index),
+        {{bindings(table->columns()[0]), c0}},
+        {},
+        {},
+        {},
+    });
+    auto& filter = source_graph.insert(relation::filter{scalar::compare{
+        scalar::comparison_operator::greater,
+        scalar::variable_reference{c0},
+        scalar::immediate{value::int8{10}, type::int8{}},
+    }});
+    takatori::plan::forward forward{bindings.exchange_column("result")};
+    auto& offer = source_graph.insert(relation::step::offer{
+        bindings.exchange(forward),
+        {{c0, forward.columns()[0]}},
+    });
+    scan.output() >> filter.input();
+    filter.output() >> offer.input();
+
+    auto source_block = distributed_query::create_remote_execution_block(source_graph);
+    ASSERT_TRUE(source_block);
+    ASSERT_EQ(1, source_block->result_schema.size());
+    // This graph has one BIGINT output; no compiler type map is supplied by this fixture.
+    source_block->result_schema[0].type_payload = distributed_query::encode_remote_type(type::int8{});
+    source_block->external_relations = {42};
+    source_block->operators.back().offer->external_relation_id = 42;
+    auto const operators = source_block->operators;
+    auto external = std::make_shared<yugawara::binding::external_relation_info>(42, forward.columns());
+    test_graph_resolver resolver{bindings(*index), bindings(table->columns()[0]),
+        bindings.external_relation(external), forward.columns()[0]};
+    std::array<std::size_t, 3> permutation{0, 1, 2};
+    std::size_t count{};
+    do {
+        SCOPED_TRACE(++count);
+        for (std::size_t i = 0; i < permutation.size(); ++i) source_block->operators[i] = operators[permutation[i]];
+        auto decoded = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(*source_block));
+        ASSERT_TRUE(decoded.block) << decoded.error;
+        ASSERT_EQ(3, decoded.operator_order.size());
+        for (std::size_t i = 0; i < 3; ++i) {
+            EXPECT_EQ(operators[i].operator_id, decoded.block->operators[decoded.operator_order[i]].operator_id);
+        }
+        auto rebuilt = distributed_query::build_remote_execution_graph(*source_block, resolver);
+        ASSERT_TRUE(rebuilt.graph) << rebuilt.error;
+        ASSERT_EQ(3, rebuilt.graph->size());
+        std::size_t scans{};
+        for (auto const& node : *rebuilt.graph) {
+            if (node.kind() != relation::expression_kind::scan) continue;
+            ++scans;
+            ASSERT_TRUE(node.output_ports()[0].opposite());
+            auto const& next = node.output_ports()[0].opposite()->owner();
+            ASSERT_EQ(relation::expression_kind::filter, next.kind());
+            ASSERT_TRUE(next.output_ports()[0].opposite());
+            EXPECT_EQ(relation::expression_kind::offer, next.output_ports()[0].opposite()->owner().kind());
+        }
+        EXPECT_EQ(1, scans);
+        for (std::size_t i = 0; i < permutation.size(); ++i) {
+            EXPECT_EQ(operators[permutation[i]].operator_id, source_block->operators[i].operator_id);
+        }
+    } while (std::next_permutation(permutation.begin(), permutation.end()));
+    EXPECT_EQ(6, count);
+
+    auto valid = *source_block;
+    valid.operators = operators;
+    auto reject = [&](auto const& broken, std::string_view reason) {
+        SCOPED_TRACE(reason);
+        std::vector<std::size_t> unchanged{99};
+        auto error = distributed_query::validate_remote_execution_block(broken, &unchanged);
+        ASSERT_TRUE(error);
+        EXPECT_NE(std::string::npos, error->find(reason)) << *error;
+        EXPECT_EQ((std::vector<std::size_t>{99}), unchanged);
+        EXPECT_FALSE(distributed_query::build_remote_execution_graph(broken, resolver).graph);
+        EXPECT_FALSE(distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(broken)).block);
+    };
+    auto missing_type = valid;
+    auto literal = std::find_if(missing_type.scalar_expressions.begin(), missing_type.scalar_expressions.end(),
+        [](auto const& expression) { return expression.kind == distributed_query::remote_scalar_expression_kind::immediate; });
+    ASSERT_NE(missing_type.scalar_expressions.end(), literal);
+    auto literal_id = static_cast<std::uint64_t>(literal - missing_type.scalar_expressions.begin());
+    literal->type_payload.clear();
+    reject(missing_type, "missing remote scalar type payload");
+    missing_type = valid;
+    distributed_query::remote_scalar_expression cast{};
+
+    cast.kind = distributed_query::remote_scalar_expression_kind::cast;
+    cast.operator_kind = "error";
+    cast.type = "int8()";
+    cast.operand_expression_indexes = {literal_id};
+    missing_type.scalar_expressions.emplace_back(std::move(cast));
+    reject(missing_type, "missing remote scalar type payload");
+    missing_type = valid;
+    missing_type.result_schema[0].type_payload.clear();
+    reject(missing_type, "missing remote output type payload");
+    missing_type = valid;
+    missing_type.operators[0].source->columns[0].type_payload.clear();
+    reject(missing_type, "no source column position or type");
+
+    auto broken = valid;
+    broken.operators[2].input_value_id = operators[0].output_value_id;
+    broken.operators[1].input_value_id = 10; // isolated self-cycle
+    broken.operators[1].output_value_id = 10;
+    broken.values.push_back(10);
+    reject(broken, "cycle or disconnected");
+    broken = valid;
+    broken.operators[2].input_value_id = broken.operators[0].output_value_id; // branch
+    reject(broken, "must not branch");
+    broken = valid;
+    broken.operators[1].output_value_id = broken.operators[0].output_value_id; // duplicate producer
+    reject(broken, "duplicate value producers");
+    broken = valid;
+    broken.operators[1].input_value_id = 999; // undefined/disconnected input
+    reject(broken, "disconnected output");
+    broken = valid;
+    broken.operators[1] = broken.operators[0]; // second source
+    broken.operators[1].operator_id = 100;
+    reject(broken, "exactly one source");
+    broken = valid;
+    broken.operators[1] = broken.operators[2]; // second offer
+    broken.operators[1].operator_id = 100;
+    broken.operators[1].input_value_id = operators[0].output_value_id;
+    reject(broken, "exactly one offer");
+    broken = valid;
+    broken.result_value_id = *broken.operators[0].output_value_id; // wrong result
+    reject(broken, "result value does not match");
+    broken = valid;
+    broken.operators.clear();
+    reject(broken, "must contain a source and an offer");
+    broken = valid;
+    broken.operators = {operators[0], operators[1]};
+    reject(broken, "exactly one offer");
+    broken = valid;
+    broken.operators[0].input_value_id = operators[1].output_value_id;
+    reject(broken, "must not branch");
+    // A valid source-to-offer component plus a disconnected two-operator cycle.
+    broken = valid;
+    broken.operators[2].input_value_id = operators[0].output_value_id;
+    broken.operators[1].input_value_id = 10;
+    broken.operators[1].output_value_id = 11;
+    auto other = broken.operators[1];
+    other.operator_id = 100;
+    other.input_value_id = 11;
+    other.output_value_id = 10;
+    broken.operators.push_back(std::move(other));
+    broken.values.insert(broken.values.end(), {10, 11});
+    reject(broken, "cycle or disconnected");
+}
+
+TEST(remote_execution_block_test, rebuilds_takatori_graph) {
+    yugawara::binding::factory bindings{};
+    yugawara::storage::configurable_provider storages{};
+    auto table = storages.add_table({"T0", {{"C0", type::int8{}}}});
+    auto index = storages.add_index({std::uint64_t{1257}, table, "I0"});
+    auto c0 = bindings.stream_variable("c0");
+
+    relation::graph_type source_graph{};
+    auto& scan = source_graph.insert(relation::scan{
+        bindings(*index),
+        {{bindings(table->columns()[0]), c0}},
+        {},
+        {},
+        {},
+    });
+    auto& filter = source_graph.insert(relation::filter{scalar::compare{
+        scalar::comparison_operator::greater,
+        scalar::variable_reference{c0},
+        scalar::immediate{value::int8{10}, type::int8{}},
+    }});
+    takatori::plan::forward forward{bindings.exchange_column("result")};
+    auto& offer = source_graph.insert(relation::step::offer{
+        bindings.exchange(forward),
+        {{c0, forward.columns()[0]}},
+    });
+    scan.output() >> filter.input();
+    filter.output() >> offer.input();
+
+    auto source_block = distributed_query::create_remote_execution_block(source_graph);
+    ASSERT_TRUE(source_block);
+    ASSERT_EQ(1, source_block->result_schema.size());
+    // This graph has one BIGINT output; no compiler type map is supplied by this fixture.
+    source_block->result_schema[0].type_payload = distributed_query::encode_remote_type(type::int8{});
+    source_block->external_relations = {42};
+    source_block->operators.back().offer->external_relation_id = 42;
+    std::weak_ptr<yugawara::binding::external_relation_info> external_owner{};
+    {
+        // The restored graph retains the external information after the resolver is gone.
+        auto rebuilt = [&] {
+            auto external = std::make_shared<yugawara::binding::external_relation_info>(42, forward.columns());
+            external_owner = external;
+            test_graph_resolver resolver{
+                bindings(*index),
+                bindings(table->columns()[0]),
+                bindings.external_relation(external),
+                forward.columns()[0],
+            };
+            return distributed_query::build_remote_execution_graph(*source_block, resolver);
+        }();
+
+        ASSERT_TRUE(rebuilt.graph) << rebuilt.error;
+        EXPECT_FALSE(external_owner.expired());
+        ASSERT_EQ(3, rebuilt.graph->size());
+        for (auto const& expression : *rebuilt.graph) {
+            if (expression.kind() != relation::expression_kind::offer) continue;
+            auto const& restored = dynamic_cast<relation::step::offer const&>(expression);
+            auto const& external = yugawara::binding::extract<yugawara::binding::external_relation_info>(restored.destination());
+            EXPECT_EQ(42, external.relation_id());
+            ASSERT_EQ(1, external.columns().size());
+            EXPECT_EQ(forward.columns()[0], external.columns()[0]);
+            EXPECT_EQ(external.columns()[0], restored.columns()[0].destination());
+        }
+        EXPECT_TRUE(distributed_query::is_remote_process_execution_block_shape(*rebuilt.graph));
+        auto round_trip = distributed_query::create_remote_execution_block(*rebuilt.graph);
+        ASSERT_TRUE(round_trip);
+        ASSERT_EQ(3, round_trip->operators.size());
+        EXPECT_EQ((std::vector<std::uint64_t>{42}), round_trip->external_relations);
+        EXPECT_EQ(42, round_trip->operators.back().offer->external_relation_id);
+        EXPECT_EQ(distributed_query::remote_operator_kind::scan, round_trip->operators[0].kind);
+        EXPECT_EQ(distributed_query::remote_operator_kind::filter, round_trip->operators[1].kind);
+        EXPECT_EQ(distributed_query::remote_operator_kind::offer, round_trip->operators[2].kind);
+        ASSERT_EQ(3, round_trip->scalar_expressions.size());
+        EXPECT_EQ(distributed_query::remote_scalar_expression_kind::compare,
+            round_trip->scalar_expressions.back().kind);
+
+        auto compiled = distributed_query::compile_remote_execution_graph(*rebuilt.graph);
+        ASSERT_TRUE(compiled.processor_info) << compiled.error;
+        EXPECT_TRUE(compiled.processor_info->details().has_scan_operator());
+    }
+    // No resolver or graph remains: the external information must be released.
+    EXPECT_TRUE(external_owner.expired());
+}
+
 TEST(remote_execution_block_test, native_external_layout_preserves_order_and_rejects_invalid_bindings) {
     for (int invalid = 0; invalid != 4; ++invalid) {
         SCOPED_TRACE(invalid);
@@ -749,6 +1113,64 @@ TEST(remote_execution_block_test, rejects_scalar_overflow_and_invalid_literals_b
     EXPECT_TRUE(generate(1, "ab"));
     EXPECT_FALSE(generate(1, "abc", &error));
     EXPECT_EQ(error_code::compile_exception, error.code);
+}
+
+TEST(remote_execution_block_test, direct_builder_preserves_scalar_failure_classification) {
+    yugawara::binding::factory bindings{};
+    yugawara::storage::configurable_provider storages{};
+    auto table = storages.add_table({"T0", {{"C0", type::int8{}}}});
+    auto index = storages.add_index({std::uint64_t{1257}, table, "I0"});
+    auto variable = bindings.stream_variable("input");
+    auto column = bindings.exchange_column("output");
+    auto external = bindings.external_relation(yugawara::binding::external_relation_info{73, {column}});
+    relation::graph_type graph{};
+    auto& scan = graph.insert(relation::scan{bindings(*index), {{bindings(table->columns()[0]), variable}}, {}, {}, {}});
+    auto& offer = graph.insert(relation::step::offer{external, {{variable, column}}});
+    scan.output() >> offer.input();
+    auto valid = distributed_query::create_remote_execution_block(graph);
+    ASSERT_TRUE(valid);
+    valid->result_schema[0].type_payload = distributed_query::encode_remote_type(type::int8{});
+    test_graph_resolver resolver{bindings(*index), bindings(table->columns()[0]), external, column};
+    ASSERT_TRUE(distributed_query::build_remote_execution_graph(*valid, resolver).graph);
+    distributed_query::remote_scalar_expression literal{};
+    literal.kind = distributed_query::remote_scalar_expression_kind::immediate;
+    literal.type_payload = distributed_query::encode_remote_type(type::int8{});
+    literal.literal_payload = distributed_query::encode_remote_literal(value::int8{7});
+    auto check = [&](distributed_query::remote_execution_block const& block, bool unsupported) {
+        auto result = distributed_query::build_remote_execution_graph(block, resolver);
+        EXPECT_FALSE(result.graph);
+        EXPECT_EQ(unsupported, result.unsupported) << result.error;
+        EXPECT_EQ(!unsupported, result.invalid_request) << result.error;
+    };
+    for (auto const* name : {"", "future_operation"}) {
+        auto block = *valid;
+        block.scalar_expressions = {literal,
+            {distributed_query::remote_scalar_expression_kind::unary, name, {}, {}, {}, {}, {0}}};
+        check(block, name[0] != '\0');
+    }
+    auto block = *valid;
+    block.scalar_expressions = {literal};
+    proto::distributed_query::PortableType unknown{};
+    unknown.set_kind("future_type");
+    block.scalar_expressions[0].type_payload = unknown.SerializeAsString();
+    block.scalar_expressions[0].literal_payload = distributed_query::encode_remote_literal(value::unknown{value::unknown_kind::null});
+    check(block, true);
+    auto decoded = distributed_query::decode_remote_execution_block(distributed_query::serialize_remote_execution_block_proto(block));
+    EXPECT_FALSE(decoded.block);
+    EXPECT_TRUE(decoded.unsupported);
+    block.scalar_expressions[0] = literal;
+    block.scalar_expressions[0].kind = static_cast<distributed_query::remote_scalar_expression_kind>(2026);
+    check(block, true);
+    block.scalar_expressions[0].operand_expression_indexes = {0, 999};
+    check(block, true); // Unknown native kinds are not interpreted using known arity rules.
+    block.scalar_expressions.assign(513, literal);
+    check(block, false);
+    block.version = 4;
+    check(block, true); // Version precedes the resource bound, including direct C++ input.
+    EXPECT_EQ("unsupported RemoteExecutionBlock version", distributed_query::build_remote_execution_graph(block, resolver).error);
+    block.version = 0;
+    check(block, false);
+    EXPECT_EQ("missing RemoteExecutionBlock version", distributed_query::build_remote_execution_graph(block, resolver).error);
 }
 
 TEST(remote_execution_block_test, counts_filter_and_storage_key_roots_in_expansion_budget) {

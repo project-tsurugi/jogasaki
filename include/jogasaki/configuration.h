@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include <jogasaki/distributed_query/remote_server_configuration.h>
 #include <jogasaki/request_cancel_config.h>
 
 #include "commit_response.h"
@@ -878,6 +879,22 @@ public:
         udf_client_timeout_ = arg;
     }
 
+    [[nodiscard]] bool distributed_query_coordinator_enabled() const noexcept {
+        return distributed_query_coordinator_enabled_;
+    }
+
+    void distributed_query_coordinator_enabled(bool arg) noexcept {
+        distributed_query_coordinator_enabled_ = arg;
+    }
+
+    [[nodiscard]] std::vector<distributed_query::remote_server_configuration> const& distributed_query_remote_servers() const noexcept {
+        return distributed_query_remote_servers_;
+    }
+
+    void distributed_query_remote_servers(std::vector<distributed_query::remote_server_configuration> arg) {
+        distributed_query_remote_servers_ = std::move(arg);
+    }
+
     friend inline std::ostream& operator<<(std::ostream& out, configuration const& cfg) {
 
         //NOLINTBEGIN
@@ -972,6 +989,7 @@ public:
         print_non_default(compiler_stack_guard_margin_kb);
         print_non_default(compiler_tree_depth_limit);
         print_non_default(udf_client_timeout);
+        print_non_default(distributed_query_coordinator_enabled);
 
         if(cfg.req_cancel_config()) {
             out << "req_cancel_config:" << *cfg.req_cancel_config() << " "; \
@@ -1070,6 +1088,8 @@ private:
     std::size_t compiler_stack_guard_margin_kb_ = 256;
     std::size_t compiler_tree_depth_limit_ = 3000;
     std::size_t udf_client_timeout_ = 0;
+    bool distributed_query_coordinator_enabled_{};
+    std::vector<distributed_query::remote_server_configuration> distributed_query_remote_servers_{};
 };
 
 }  // namespace jogasaki

@@ -38,6 +38,11 @@ namespace relation = takatori::relation;
     return kind == kind_type::filter || kind == kind_type::project;
 }
 
+[[nodiscard]] remote_process_source_kind source_kind(relation::expression_kind kind) noexcept {
+    return kind == relation::expression_kind::scan ? remote_process_source_kind::scan
+                                                   : remote_process_source_kind::find;
+}
+
 [[nodiscard]] relation::expression const* single_downstream(relation::expression const& node) {
     auto outputs = node.output_ports();
     if (outputs.size() != 1) {
@@ -52,14 +57,9 @@ namespace relation = takatori::relation;
 
 } // namespace
 
-bool is_remote_process_execution_block_shape(relation::graph_type const& graph) {
+remote_process_execution_block_shape inspect_remote_process_execution_block_shape(relation::graph_type const& graph) {
     if (graph.empty()) {
-        return false;
-    }
-
-    std::unordered_set<relation::expression const*> remaining{};
-    for (auto const& node : graph) {
-        remaining.emplace(std::addressof(node));
+        return {};
     }
 
     relation::expression const* head{};
@@ -69,25 +69,44 @@ bool is_remote_process_execution_block_shape(relation::graph_type const& graph) 
         ++head_count;
     });
     if (head_count != 1 || head == nullptr || !is_source(head->kind())) {
-        return false;
+        return {};
     }
 
+    remote_process_execution_block_shape result{
+        true,
+        source_kind(head->kind()),
+        0,
+    };
+    std::unordered_set<relation::expression const*> remaining{};
+    for (auto const& node : graph) {
+        remaining.emplace(std::addressof(node));
+    }
     relation::expression const* current = head;
     while (current != nullptr) {
         if (remaining.erase(current) != 1) {
-            return false;
+            return {};
         }
 
         auto const kind = current->kind();
         if (kind == relation::expression_kind::offer) {
-            return remaining.empty();
+            result.eligible = remaining.empty();
+            return result.eligible ? result : remote_process_execution_block_shape{};
         }
-        if (current != head && !is_intermediate(kind)) {
-            return false;
+
+        if (current != head) {
+            if (!is_intermediate(kind)) {
+                return {};
+            }
+            ++result.intermediate_count;
         }
         current = single_downstream(*current);
     }
-    return false;
+
+    return {};
+}
+
+bool is_remote_process_execution_block_shape(relation::graph_type const& graph) {
+    return inspect_remote_process_execution_block_shape(graph).eligible;
 }
 
 } // namespace jogasaki::distributed_query

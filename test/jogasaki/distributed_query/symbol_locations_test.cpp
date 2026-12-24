@@ -133,6 +133,31 @@ TEST(symbol_locations_test, only_registered_local_callable_and_variable_identiti
     EXPECT_TRUE(query.find(foreign_aggregate).empty());
     EXPECT_TRUE(query.find(foreign_variable).empty());
 }
+TEST(symbol_locations_test, overloaded_local_callables_are_found_by_identity) {
+    auto functions = std::make_shared<yugawara::function::configurable_provider>();
+    auto aggregates = std::make_shared<yugawara::aggregate::configurable_provider>();
+    auto f0 = functions->add(yugawara::function::declaration{1, "f", takatori::type::int8{}, {}});
+    auto f1 = functions->add(yugawara::function::declaration{2, "f", takatori::type::int8{}, {takatori::type::int8{}}});
+    auto f1_other = functions->add(
+        yugawara::function::declaration{3, "f", takatori::type::int8{}, {takatori::type::int4{}}});
+    auto a0 = aggregates->add(yugawara::aggregate::declaration{1, "a", takatori::type::int8{}, {}, true});
+    auto a1 = aggregates->add(
+        yugawara::aggregate::declaration{2, "a", takatori::type::int8{}, {takatori::type::int8{}}, true});
+    auto snapshot = std::make_shared<remote_catalog_snapshot>();
+    auto registry = std::make_shared<location_registry>();
+    symbol_locations query{snapshot, registry, {}, functions, aggregates};
+    auto local = symbol_locations::id_set_type{0};
+    EXPECT_EQ(local, query.find(*f0));
+    EXPECT_EQ(local, query.find(*f1));
+    EXPECT_EQ(local, query.find(*f1_other));
+    EXPECT_EQ(local, query.find(*a0));
+    EXPECT_EQ(local, query.find(*a1));
+    // the same name and number of parameters as a registered overload, but a different declaration
+    yugawara::function::declaration foreign_function{2, "f", takatori::type::int8{}, {takatori::type::int8{}}};
+    yugawara::aggregate::declaration foreign_aggregate{2, "a", takatori::type::int8{}, {takatori::type::int8{}}, true};
+    EXPECT_TRUE(query.find(foreign_function).empty());
+    EXPECT_TRUE(query.find(foreign_aggregate).empty());
+}
 TEST(symbol_locations_test, table_without_remote_placement_has_no_location) {
     auto storage = std::make_shared<yugawara::storage::configurable_provider>();
     auto table = storage->add_table({"t", {{"id", takatori::type::int8{}}}});

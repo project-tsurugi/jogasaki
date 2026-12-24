@@ -69,7 +69,11 @@ std::pair<bool, std::shared_ptr<batch_file_executor>> batch_executor::next_file(
             return {false, {}};
         }
         if (! block_created) {
-            release(file.get());
+            if (! release(file.get()).first) {
+                // end_of_file() released this file first and supplies the next file for its slot,
+                // so adding one here would exceed max_concurrent_files
+                return {true, std::move(file)};
+            }
             continue;
         }
         return {true, std::move(file)};

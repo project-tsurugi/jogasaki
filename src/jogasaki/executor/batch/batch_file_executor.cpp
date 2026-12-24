@@ -158,6 +158,11 @@ std::shared_ptr<batch_execution_state> const &batch_file_executor::state() const
 }
 
 void batch_file_executor::end_of_block(batch_block_executor *arg) {
+    // Once the last block is released below, batch_executor::next_file() on another thread can release this file.
+    // Keep it alive until end_of_file() returns, so that neither this object nor its address is reused meanwhile.
+    auto keep = weak_from_this().lock();
+    (void) keep;
+
     auto [success, next] = next_block();
     if(! success) {
         return;

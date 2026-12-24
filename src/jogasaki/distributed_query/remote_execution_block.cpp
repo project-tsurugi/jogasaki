@@ -17,7 +17,6 @@
 #include "remote_execution_block_decoder.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -49,6 +48,7 @@
 #include <jogasaki/distributed_query/remote_catalog_provider.h>
 #include <jogasaki/meta/record_meta.h>
 #include <jogasaki/meta/variable_order.h>
+#include <jogasaki/utils/fail.h>
 
 #include "remote_type_codec.h"
 
@@ -75,11 +75,11 @@ namespace scalar = takatori::scalar;
         case source::offer:
             return remote_operator_kind::offer;
         default:
-            std::abort();
+            fail_with_exception();
     }
 }
 
-[[nodiscard]] static remote_endpoint_kind endpoint_kind(relation::endpoint_kind kind) noexcept {
+[[nodiscard]] static remote_endpoint_kind endpoint_kind(relation::endpoint_kind kind) {
     using source = relation::endpoint_kind;
     switch (kind) {
         case source::unbound:
@@ -93,7 +93,7 @@ namespace scalar = takatori::scalar;
         case source::prefixed_exclusive:
             return remote_endpoint_kind::prefixed_exclusive;
     }
-    std::abort();
+    fail_with_exception();
 }
 
 [[nodiscard]] static relation::expression const* first(relation::graph_type const& graph) {

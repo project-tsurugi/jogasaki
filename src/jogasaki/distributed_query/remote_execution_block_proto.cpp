@@ -15,9 +15,9 @@
  */
 #include "remote_execution_block_proto.h"
 
-#include <cstdlib>
-
 #include <tateyama/proto/distributed_query/remote_execution_block.pb.h>
+
+#include <jogasaki/utils/fail.h>
 
 namespace jogasaki::distributed_query {
 
@@ -36,7 +36,7 @@ namespace dqproto = tateyama::grpc::proto;
         case remote_operator_kind::offer:
             return dqproto::OPERATOR_KIND_OFFER;
     }
-    std::abort();
+    fail_with_exception();
 }
 
 [[nodiscard]] static dqproto::EndpointKind encode(remote_endpoint_kind kind) {
@@ -52,7 +52,7 @@ namespace dqproto = tateyama::grpc::proto;
         case remote_endpoint_kind::prefixed_exclusive:
             return dqproto::ENDPOINT_KIND_PREFIXED_EXCLUSIVE;
     }
-    std::abort();
+    fail_with_exception();
 }
 
 [[nodiscard]] static dqproto::ScalarExpressionKind encode(remote_scalar_expression_kind kind) {
@@ -70,7 +70,7 @@ namespace dqproto = tateyama::grpc::proto;
         case remote_scalar_expression_kind::compare:
             return dqproto::SCALAR_EXPRESSION_KIND_COMPARE;
     }
-    std::abort();
+    fail_with_exception();
 }
 
 static void encode_source(remote_source const& source, dqproto::Source& out) {

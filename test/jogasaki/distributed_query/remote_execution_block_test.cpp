@@ -656,6 +656,93 @@ TEST(remote_execution_block_test, rejects_stream_variable_defined_twice) {
     EXPECT_EQ("stream variable 0 is defined more than once", decoded.error);
 }
 
+TEST(remote_execution_block_test, rejects_boolean_and_unknown_as_source_column_and_unknown_as_output) {
+    // Portable IR carries boolean and unknown, but not in these positions
+    auto decode = [](type::data const& source, type::data const& output) {
+        tateyama::grpc::proto::RemoteExecutionBlock block{};
+        block.set_version(3);
+        block.add_value_ids(0);
+        block.add_stream_variable_ids(0);
+        block.add_external_relation_ids(0);
+        block.set_result_value_id(0);
+        auto* result_column = block.mutable_result_schema()->add_columns();
+        result_column->set_column_id(0);
+        result_column->set_type_payload(distributed_query::encode_remote_type(output));
+
+        auto* scan = block.add_operators();
+        scan->set_operator_id(0);
+        scan->set_kind(tateyama::grpc::proto::OPERATOR_KIND_SCAN);
+        scan->set_output_value_id(0);
+        scan->mutable_source()->mutable_storage()->set_table_name("T0");
+        scan->mutable_source()->mutable_storage()->set_index_name("I0");
+        scan->mutable_source()->mutable_storage()->set_remote_definition_id("1257");
+        scan->mutable_source()->mutable_lower()->set_kind(tateyama::grpc::proto::ENDPOINT_KIND_UNBOUND);
+        scan->mutable_source()->mutable_upper()->set_kind(tateyama::grpc::proto::ENDPOINT_KIND_UNBOUND);
+        auto* column = scan->mutable_source()->add_columns();
+        column->set_column_name("C0");
+        column->set_destination_variable_id(0);
+        column->set_column_index(0);
+        column->set_type_payload(distributed_query::encode_remote_type(source));
+
+        auto* offer = block.add_operators();
+        offer->set_operator_id(1);
+        offer->set_kind(tateyama::grpc::proto::OPERATOR_KIND_OFFER);
+        offer->set_input_value_id(0);
+        offer->mutable_offer()->set_external_relation_id(0);
+        return distributed_query::decode_remote_execution_block(block.SerializeAsString());
+    };
+    type::boolean boolean_type{};
+    type::unknown unknown_type{};
+    for (auto const* source : std::initializer_list<type::data const*>{&boolean_type, &unknown_type}) {
+        auto decoded = decode(*source, type::int8{});
+        EXPECT_FALSE(decoded.block);
+        EXPECT_TRUE(decoded.unsupported);
+        EXPECT_EQ("unsupported remote source type", decoded.error);
+    }
+    {
+        auto decoded = decode(type::int8{}, type::unknown{});
+        EXPECT_FALSE(decoded.block);
+        EXPECT_TRUE(decoded.unsupported);
+        EXPECT_EQ("unsupported remote output type", decoded.error);
+    }
+    {
+        // boolean is a result column type, and int8 is a source column type
+        auto decoded = decode(type::int8{}, type::boolean{});
+        EXPECT_NE("unsupported remote source type", decoded.error);
+        EXPECT_NE("unsupported remote output type", decoded.error);
+    }
+}
+
+TEST(remote_execution_block_test, rejects_boolean_and_unknown_as_cast_target) {
+    auto validate = [](type::data const& target, bool& unsupported) {
+        distributed_query::remote_execution_block block{};
+        distributed_query::remote_scalar_expression operand{};
+        operand.kind = distributed_query::remote_scalar_expression_kind::immediate;
+        operand.type_payload = distributed_query::encode_remote_type(type::character{type::varying, 4});
+        operand.literal_payload = distributed_query::encode_remote_literal(value::character{std::string{"1"}});
+        distributed_query::remote_scalar_expression cast{};
+        cast.kind = distributed_query::remote_scalar_expression_kind::cast;
+        cast.operator_kind = "error";
+        cast.operand_expression_indexes = {0};
+        cast.type_payload = distributed_query::encode_remote_type(target);
+        block.scalar_expressions.push_back(std::move(operand));
+        block.scalar_expressions.push_back(std::move(cast));
+        return distributed_query::validate_remote_scalar_expressions(block, &unsupported);
+    };
+    type::boolean boolean_type{};
+    type::unknown unknown_type{};
+    for (auto const* target : std::initializer_list<type::data const*>{&boolean_type, &unknown_type}) {
+        bool unsupported{};
+        auto error = validate(*target, unsupported);
+        ASSERT_TRUE(error);
+        EXPECT_EQ("unsupported remote cast target type", *error);
+        EXPECT_TRUE(unsupported);
+    }
+    bool unsupported{};
+    EXPECT_FALSE(validate(type::int8{}, unsupported));
+    EXPECT_FALSE(unsupported);
+}
+
 TEST(remote_execution_block_test, rejects_too_many_operators_before_decoding_them) {
     tateyama::grpc::proto::RemoteExecutionBlock block{};
     block.set_version(3);

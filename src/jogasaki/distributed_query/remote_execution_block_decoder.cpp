@@ -25,6 +25,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <takatori/type/data.h>
+#include <takatori/type/type_kind.h>
 #include <tateyama/proto/distributed_query/remote_execution_block.pb.h>
 
 
@@ -161,6 +163,15 @@ template <class T> [[nodiscard]] static bool add_unique(std::unordered_set<T>& v
     return {};
 }
 /**
+ * @brief returns whether the type is boolean or unknown.
+ * @details Portable IR carries these types, but not as a source column or a cast target;
+ * unknown is not a result column type either.
+ */
+[[nodiscard]] static bool is_boolean_or_unknown(takatori::type::data const& type) noexcept {
+    return type.kind() == takatori::type::type_kind::boolean || type.kind() == takatori::type::type_kind::unknown;
+}
+
+/**
  * @brief checks the type and the literal of a scalar expression.
  */
 [[nodiscard]] static std::optional<std::string> validate_scalar_payload(remote_scalar_expression const& expression,
@@ -171,6 +182,10 @@ template <class T> [[nodiscard]] static bool add_unique(std::unordered_set<T>& v
     if (expression.type_payload.empty()) return {};
     auto type = decode_remote_type(expression.type_payload, unsupported);
     if (!type) return "invalid remote scalar type";
+    if (expression.kind == remote_scalar_expression_kind::cast && is_boolean_or_unknown(*type)) {
+        if (unsupported) *unsupported = true;
+        return "unsupported remote cast target type";
+    }
     if (expression.kind != remote_scalar_expression_kind::immediate) return {};
     auto value = decode_remote_literal(expression.literal_payload, *type);
     if (!value || !remote_literal_fits_declared_type(*value, *type)) {
@@ -318,21 +333,42 @@ private:
     std::optional<std::string> validate_types() {
         for (auto const& op : block->operators) {
             if (!op.source) continue;
-            for (auto const& column : op.source->columns) {
-                if (!column.type_payload.empty() && !decode_remote_type(column.type_payload, unsupported_)) {
-                    return "invalid remote source type";
-                }
+            if (auto error = validate_source_types(*op.source)) {
+                return error;
             }
         }
+        return validate_output_types();
+    }
+
+    std::optional<std::string> validate_source_types(remote_source const& source) {
+        for (auto const& column : source.columns) {
+            if (column.type_payload.empty()) continue;
+            auto type = decode_remote_type(column.type_payload, unsupported_);
+            if (!type) {
+                return "invalid remote source type";
+            }
+            if (is_boolean_or_unknown(*type)) {
+                if (unsupported_) *unsupported_ = true;
+                return "unsupported remote source type";
+            }
+        }
+        return {};
+    }
+
+    std::optional<std::string> validate_output_types() {
         for (auto const& column : block->result_schema) {
             if (column.type_payload.empty()) {
                 return "missing remote output type payload";
             }
-            if (!decode_remote_type(column.type_payload, unsupported_)) {
+            auto type = decode_remote_type(column.type_payload, unsupported_);
+            if (!type) {
                 return "invalid remote output type";
             }
+            if (type->kind() == takatori::type::type_kind::unknown) {
+                if (unsupported_) *unsupported_ = true;
+                return "unsupported remote output type";
+            }
         }
-
         return {};
     }
 

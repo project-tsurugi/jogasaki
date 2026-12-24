@@ -333,18 +333,29 @@ private:
     std::optional<std::string> validate_types() {
         for (auto const& op : block->operators) {
             if (!op.source) continue;
-            for (auto const& column : op.source->columns) {
-                if (column.type_payload.empty()) continue;
-                auto type = decode_remote_type(column.type_payload, unsupported_);
-                if (!type) {
-                    return "invalid remote source type";
-                }
-                if (is_boolean_or_unknown(*type)) {
-                    if (unsupported_) *unsupported_ = true;
-                    return "unsupported remote source type";
-                }
+            if (auto error = validate_source_types(*op.source)) {
+                return error;
             }
         }
+        return validate_output_types();
+    }
+
+    std::optional<std::string> validate_source_types(remote_source const& source) {
+        for (auto const& column : source.columns) {
+            if (column.type_payload.empty()) continue;
+            auto type = decode_remote_type(column.type_payload, unsupported_);
+            if (!type) {
+                return "invalid remote source type";
+            }
+            if (is_boolean_or_unknown(*type)) {
+                if (unsupported_) *unsupported_ = true;
+                return "unsupported remote source type";
+            }
+        }
+        return {};
+    }
+
+    std::optional<std::string> validate_output_types() {
         for (auto const& column : block->result_schema) {
             if (column.type_payload.empty()) {
                 return "missing remote output type payload";
@@ -358,7 +369,6 @@ private:
                 return "unsupported remote output type";
             }
         }
-
         return {};
     }
 

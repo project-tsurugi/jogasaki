@@ -69,7 +69,11 @@ std::pair<bool, std::shared_ptr<batch_file_executor>> batch_executor::next_file(
             return {false, {}};
         }
         if (! block_created) {
-            release(file.get());
+            if (! release(file.get()).first) {
+                // end_of_file() released this file first and supplies the next file for its slot,
+                // so adding one here would exceed max_concurrent_files
+                return {true, std::move(file)};
+            }
             continue;
         }
         return {true, std::move(file)};
@@ -134,10 +138,11 @@ bool batch_executor::bootstrap() {
 std::pair<std::shared_ptr<batch_file_executor>, std::size_t> batch_executor::release(batch_file_executor *arg) {
     std::shared_ptr<batch_file_executor> ret{};
     decltype(children_)::accessor acc{};
-    if (children_.find(acc, arg)) {
-        ret = std::move(acc->second);
-        children_.erase(acc);
+    if (!children_.find(acc, arg)) {
+        return {nullptr, remaining_file_count_.load()};
     }
+    ret = std::move(acc->second);
+    children_.erase(acc);
     auto cnt = --remaining_file_count_;
 
     if(info_.options().release_file_cb()) {
@@ -172,20 +177,19 @@ std::shared_ptr<batch_executor> batch_executor::shared() {
 }
 
 void batch_executor::end_of_file(batch_file_executor *arg) {
-    auto [s, file] = next_file();
-    if (! s) {
+    auto f = release(arg).first;
+    if (!f) {
         return;
     }
 
-    auto [f, cnt] = release(arg);
-    (void) f;
-
-    if (file) {
+    auto [s, file] = next_file();
+    if (!s || file) {
         return;
     }
 
     // no more file
-    if(cnt != 0) {
+    // next_file() may have released empty files, so read the updated count.
+    if(remaining_file_count_.load() != 0) {
         // other files are in progress, so leave finalizing batch to it
         return;
     }

@@ -43,7 +43,7 @@ class batch_executor;
  * @brief batch file executor
  * @details part of the block executor object tree and handles one of the bulk files for batch execution
  */
-class cache_align batch_file_executor {
+class cache_align batch_file_executor : public std::enable_shared_from_this<batch_file_executor> {
 public:
 
     /**

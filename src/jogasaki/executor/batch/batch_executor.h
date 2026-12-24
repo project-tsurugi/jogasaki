@@ -72,12 +72,14 @@ public:
      * @details create new file executor and own as a child
      * @return pair of Successful flag and the newly created file executor. If error occurs, Successful flag is false.
      * If there is no more file to process, Successful=true and nullptr is returned.
+     * The returned file may have been released already, if it completed before this function returned.
      */
     std::pair<bool, std::shared_ptr<batch_file_executor>> next_file();
 
     /**
      * @brief detach the child file executor from this object to release
      * @details detach the child file executor and returns its ownership
+     * Only the caller that detaches the child updates the remaining count and invokes the release callback.
      * @param arg the file executor to be released
      * @return the pair of file executor released (nullptr if the file executor is not owned by this object)
      * and the remaining incomplete files

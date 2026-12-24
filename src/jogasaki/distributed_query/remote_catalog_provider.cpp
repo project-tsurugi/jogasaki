@@ -26,13 +26,21 @@
 namespace jogasaki::distributed_query {
 
 remote_catalog_snapshot::remote_catalog_snapshot(catalogs_type catalogs, definitions_type definitions)
-    : catalogs_(std::move(catalogs)), definitions_(std::move(definitions)) {}
+    : catalogs_(std::move(catalogs)), definitions_(std::move(definitions)) {
+    for (auto const& entry : definitions_) {
+        if (entry.second.kind == remote_declaration_kind::table) {
+            remote_servers_.emplace(entry.second.remote_server_name);
+        }
+    }
+}
 
 remote_catalog_snapshot::catalogs_type const& remote_catalog_snapshot::catalogs() const noexcept { return catalogs_; }
 
 remote_catalog_snapshot::definitions_type const& remote_catalog_snapshot::definitions() const noexcept {
     return definitions_;
 }
+
+std::set<std::string> const& remote_catalog_snapshot::remote_servers() const noexcept { return remote_servers_; }
 
 std::string const* remote_catalog_snapshot::remote_server(yugawara::storage::table const& table) const noexcept {
     auto const* identity = remote_definition(table);

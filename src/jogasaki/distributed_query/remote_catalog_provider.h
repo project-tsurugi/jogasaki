@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -58,6 +59,11 @@ public:
     explicit remote_catalog_snapshot(catalogs_type catalogs = {}, definitions_type definitions = {});
     [[nodiscard]] catalogs_type const& catalogs() const noexcept;
     [[nodiscard]] definitions_type const& definitions() const noexcept;
+    /**
+     * @brief Returns the names of the remote servers holding the tables of this snapshot.
+     * @details Computed once when the snapshot is built, so that each compilation need not enumerate the tables.
+     */
+    [[nodiscard]] std::set<std::string> const& remote_servers() const noexcept;
     /** @brief Returns the remote server holding a table, or null for a local table. */
     [[nodiscard]] std::string const* remote_server(yugawara::storage::table const& table) const noexcept;
     /** @brief Finds the catalog owning a table declaration without looking up its name again. */
@@ -75,6 +81,7 @@ public:
 private:
     catalogs_type catalogs_{};
     definitions_type definitions_{};
+    std::set<std::string> remote_servers_{};
 };
 
 } // namespace jogasaki::distributed_query

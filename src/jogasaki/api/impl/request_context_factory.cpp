@@ -57,6 +57,7 @@ std::shared_ptr<request_context> create_request_context(
         )
     );
     rctx->storage_provider(db.tables());
+    db.configure_distributed_query(*rctx);
 
     // Initialize writer_pool if record_channel is provided for query
     if(channel && has_result_records) {

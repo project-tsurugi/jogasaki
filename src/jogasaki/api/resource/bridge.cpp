@@ -44,11 +44,15 @@
 #include <jogasaki/status.h>
 #include <jogasaki/utils/convert_offset_string.h>
 
+#include "bridge_distributed_query_support.h"
+
 namespace jogasaki::api::resource {
 
 namespace framework = tateyama::framework;
 
-bridge::bridge() = default;
+bridge::bridge() :
+    distributed_query_support_(create_bridge_distributed_query_support())
+{}
 
 framework::component::id_type bridge::id() const noexcept {
     return tag;
@@ -62,7 +66,10 @@ bool bridge::setup(framework::environment& env) {
         return true;
     }
     cfg_ = convert_config(*env.configuration());
-    return cfg_ != nullptr;
+    if (! cfg_) {
+        return false;
+    }
+    return distributed_query_support_->setup(*env.configuration());
 }
 
 bool bridge::start(framework::environment& env) {
@@ -86,10 +93,11 @@ bool bridge::start(framework::environment& env) {
 
     auto ret = db_->start() == status::ok;
     started_ = ret;
-    return ret;
+    return ret && distributed_query_support_->start(env, *db_, started_);
 }
 
 bool bridge::shutdown(framework::environment&) {
+    distributed_query_support_->shutdown();
     if(started_) {
         if(db_->stop() == status::ok) {
             started_ = false;
@@ -100,6 +108,7 @@ bool bridge::shutdown(framework::environment&) {
 }
 
 bridge::~bridge() {
+    distributed_query_support_->shutdown();
     if(db_ && started_) {
         db_->stop();
     }
@@ -582,6 +591,14 @@ static std::shared_ptr<jogasaki::configuration> convert_config_internal(tateyama
         return {};
     }
     if(! process_grpc_server_config(ret, cfg)) {
+        return {};
+    }
+    auto coordinator = cfg.get_section("distributed_query_coordinator");
+    bool coordinator_enabled = coordinator != nullptr && coordinator->get<bool>("enabled").value_or(false);
+    ret->distributed_query_coordinator_enabled(coordinator_enabled);
+    LOG_LP(INFO) << "distributed_query_coordinator.enabled=" << coordinator_enabled;
+    auto support = create_bridge_distributed_query_support();
+    if (! support->process_config(ret, cfg, coordinator_enabled)) {
         return {};
     }
     return ret;

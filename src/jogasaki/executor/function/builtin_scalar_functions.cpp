@@ -50,6 +50,7 @@
 #include <takatori/util/sequence_view.h>
 #include <yugawara/function/configurable_provider.h>
 #include <yugawara/function/declaration.h>
+#include <yugawara/function/function_feature.h>
 #include <yugawara/util/maybe_shared_lock.h>
 
 #include <jogasaki/accessor/binary.h>
@@ -118,13 +119,15 @@ public:
      * @param info the function info shared among the overloads with same kind, body and arg count
      * @param return_type the return type of the overload
      * @param parameter_types the parameter types of the overload
+     * @param features the function features of the overload (non-deterministic scalar function by default)
      */
     void add(
         scalar_function_id id,
         std::string_view name,
         std::shared_ptr<scalar_function_info> const& info,
         takatori::type::data&& return_type,
-        type_rvalue_list parameter_types
+        type_rvalue_list parameter_types,
+        ::yugawara::function::function_feature_set features = { ::yugawara::function::function_feature::scalar_function }
     ) {
         repo_.add(id, info);
         functions_.add({
@@ -132,6 +135,7 @@ public:
             name,
             std::move(return_type),
             parameter_types,
+            features,
         });
     }
 
@@ -156,6 +160,14 @@ void add_builtin_scalar_functions(
 ) {
     namespace t = takatori::type;
     function_registrar reg{functions, repo};
+    // the overloads that always return the same result for the same arguments.
+    // the others are not deterministic: the result depends on the current time
+    // (current_date, localtime, current_timestamp, localtimestamp), or on the time zone setting of the server
+    // (the overloads that take TIMESTAMP WITH TIME ZONE).
+    ::yugawara::function::function_feature_set const deterministic{
+        ::yugawara::function::function_feature::scalar_function,
+        ::yugawara::function::function_feature::deterministic,
+    };
 
     /////////
     // octet_length
@@ -163,8 +175,8 @@ void add_builtin_scalar_functions(
     {
         auto name = "octet_length";
         auto info = make_info(scalar_function_kind::octet_length, builtin::octet_length, 1);
-        reg.add(scalar_function_id::id_11000, name, info, t::int8(), {t::character(t::varying)});
-        reg.add(scalar_function_id::id_11001, name, info, t::int8(), {t::octet(t::varying)});
+        reg.add(scalar_function_id::id_11000, name, info, t::int8(), {t::character(t::varying)}, deterministic);
+        reg.add(scalar_function_id::id_11001, name, info, t::int8(), {t::octet(t::varying)}, deterministic);
     }
     /////////
     // current_date
@@ -206,13 +218,13 @@ void add_builtin_scalar_functions(
         auto info = make_info(scalar_function_kind::substring, builtin::substring, 3);
         auto info_without_length = make_info(scalar_function_kind::substring, builtin::substring, 2);
         reg.add(scalar_function_id::id_11006, name, info, t::character(t::varying),
-            {t::character(t::varying), t::int8(), t::int8()});
+            {t::character(t::varying), t::int8(), t::int8()}, deterministic);
         reg.add(scalar_function_id::id_11007, name, info_without_length, t::character(t::varying),
-            {t::character(t::varying), t::int8()});
+            {t::character(t::varying), t::int8()}, deterministic);
         reg.add(scalar_function_id::id_11008, name, info, t::octet(t::varying),
-            {t::octet(t::varying), t::int8(), t::int8()});
+            {t::octet(t::varying), t::int8(), t::int8()}, deterministic);
         reg.add(scalar_function_id::id_11009, name, info_without_length, t::octet(t::varying),
-            {t::octet(t::varying), t::int8()});
+            {t::octet(t::varying), t::int8()}, deterministic);
     }
     /////////
     // upper
@@ -220,7 +232,7 @@ void add_builtin_scalar_functions(
     {
         auto name = "upper";
         auto info = make_info(scalar_function_kind::upper, builtin::upper, 1);
-        reg.add(scalar_function_id::id_11010, name, info, t::character(t::varying), {t::character(t::varying)});
+        reg.add(scalar_function_id::id_11010, name, info, t::character(t::varying), {t::character(t::varying)}, deterministic);
     }
     /////////
     // lower
@@ -228,7 +240,7 @@ void add_builtin_scalar_functions(
     {
         auto name = "lower";
         auto info = make_info(scalar_function_kind::lower, builtin::lower, 1);
-        reg.add(scalar_function_id::id_11011, name, info, t::character(t::varying), {t::character(t::varying)});
+        reg.add(scalar_function_id::id_11011, name, info, t::character(t::varying), {t::character(t::varying)}, deterministic);
     }
     /////////
     // character_length
@@ -236,7 +248,7 @@ void add_builtin_scalar_functions(
     {
         auto name = "character_length";
         auto info = make_info(scalar_function_kind::character_length, builtin::character_length, 1);
-        reg.add(scalar_function_id::id_11012, name, info, t::int8(), {t::character(t::varying)});
+        reg.add(scalar_function_id::id_11012, name, info, t::int8(), {t::character(t::varying)}, deterministic);
     }
     /////////
     // char_length
@@ -244,7 +256,7 @@ void add_builtin_scalar_functions(
     {
         auto name = "char_length";
         auto info = make_info(scalar_function_kind::char_length, builtin::character_length, 1);
-        reg.add(scalar_function_id::id_11013, name, info, t::int8(), {t::character(t::varying)});
+        reg.add(scalar_function_id::id_11013, name, info, t::int8(), {t::character(t::varying)}, deterministic);
     }
     /////////
     // abs
@@ -252,11 +264,11 @@ void add_builtin_scalar_functions(
     {
         auto name = "abs";
         auto info = make_info(scalar_function_kind::abs, builtin::abs, 1);
-        reg.add(scalar_function_id::id_11014, name, info, t::int4(), {t::int4()});
-        reg.add(scalar_function_id::id_11015, name, info, t::int8(), {t::int8()});
-        reg.add(scalar_function_id::id_11016, name, info, t::float4(), {t::float4()});
-        reg.add(scalar_function_id::id_11017, name, info, t::float8(), {t::float8()});
-        reg.add(scalar_function_id::id_11018, name, info, t::decimal(), {t::decimal()});
+        reg.add(scalar_function_id::id_11014, name, info, t::int4(), {t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11015, name, info, t::int8(), {t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11016, name, info, t::float4(), {t::float4()}, deterministic);
+        reg.add(scalar_function_id::id_11017, name, info, t::float8(), {t::float8()}, deterministic);
+        reg.add(scalar_function_id::id_11018, name, info, t::decimal(), {t::decimal()}, deterministic);
     }
     /////////
     // position
@@ -265,7 +277,7 @@ void add_builtin_scalar_functions(
         auto name = "position";
         auto info = make_info(scalar_function_kind::position, builtin::position, 2);
         reg.add(scalar_function_id::id_11019, name, info, t::int8(),
-            {t::character(t::varying), t::character(t::varying)});
+            {t::character(t::varying), t::character(t::varying)}, deterministic);
     }
     /////////
     // mod
@@ -273,15 +285,15 @@ void add_builtin_scalar_functions(
     {
         auto name = "mod";
         auto info = make_info(scalar_function_kind::mod, builtin::mod, 2);
-        reg.add(scalar_function_id::id_11020, name, info, t::int4(), {t::int4(), t::int4()});
-        reg.add(scalar_function_id::id_11021, name, info, t::int8(), {t::int4(), t::int8()});
-        reg.add(scalar_function_id::id_11022, name, info, t::int8(), {t::int8(), t::int4()});
-        reg.add(scalar_function_id::id_11023, name, info, t::int8(), {t::int8(), t::int8()});
-        reg.add(scalar_function_id::id_11024, name, info, t::decimal(), {t::int4(), t::decimal()});
-        reg.add(scalar_function_id::id_11025, name, info, t::decimal(), {t::decimal(), t::int4()});
-        reg.add(scalar_function_id::id_11026, name, info, t::decimal(), {t::decimal(), t::int8()});
-        reg.add(scalar_function_id::id_11027, name, info, t::decimal(), {t::int8(), t::decimal()});
-        reg.add(scalar_function_id::id_11028, name, info, t::decimal(), {t::decimal(), t::decimal()});
+        reg.add(scalar_function_id::id_11020, name, info, t::int4(), {t::int4(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11021, name, info, t::int8(), {t::int4(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11022, name, info, t::int8(), {t::int8(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11023, name, info, t::int8(), {t::int8(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11024, name, info, t::decimal(), {t::int4(), t::decimal()}, deterministic);
+        reg.add(scalar_function_id::id_11025, name, info, t::decimal(), {t::decimal(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11026, name, info, t::decimal(), {t::decimal(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11027, name, info, t::decimal(), {t::int8(), t::decimal()}, deterministic);
+        reg.add(scalar_function_id::id_11028, name, info, t::decimal(), {t::decimal(), t::decimal()}, deterministic);
     }
     /////////
     // substr
@@ -291,13 +303,13 @@ void add_builtin_scalar_functions(
         auto info = make_info(scalar_function_kind::substr, builtin::substring, 3);
         auto info_without_length = make_info(scalar_function_kind::substr, builtin::substring, 2);
         reg.add(scalar_function_id::id_11029, name, info, t::character(t::varying),
-            {t::character(t::varying), t::int8(), t::int8()});
+            {t::character(t::varying), t::int8(), t::int8()}, deterministic);
         reg.add(scalar_function_id::id_11030, name, info_without_length, t::character(t::varying),
-            {t::character(t::varying), t::int8()});
+            {t::character(t::varying), t::int8()}, deterministic);
         reg.add(scalar_function_id::id_11031, name, info, t::octet(t::varying),
-            {t::octet(t::varying), t::int8(), t::int8()});
+            {t::octet(t::varying), t::int8(), t::int8()}, deterministic);
         reg.add(scalar_function_id::id_11032, name, info_without_length, t::octet(t::varying),
-            {t::octet(t::varying), t::int8()});
+            {t::octet(t::varying), t::int8()}, deterministic);
     }
     /////////
     // ceil
@@ -305,11 +317,11 @@ void add_builtin_scalar_functions(
     {
         auto name = "ceil";
         auto info = make_info(scalar_function_kind::ceil, builtin::ceil, 1);
-        reg.add(scalar_function_id::id_11033, name, info, t::int4(), {t::int4()});
-        reg.add(scalar_function_id::id_11034, name, info, t::int8(), {t::int8()});
-        reg.add(scalar_function_id::id_11035, name, info, t::float4(), {t::float4()});
-        reg.add(scalar_function_id::id_11036, name, info, t::float8(), {t::float8()});
-        reg.add(scalar_function_id::id_11037, name, info, t::decimal(), {t::decimal()});
+        reg.add(scalar_function_id::id_11033, name, info, t::int4(), {t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11034, name, info, t::int8(), {t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11035, name, info, t::float4(), {t::float4()}, deterministic);
+        reg.add(scalar_function_id::id_11036, name, info, t::float8(), {t::float8()}, deterministic);
+        reg.add(scalar_function_id::id_11037, name, info, t::decimal(), {t::decimal()}, deterministic);
     }
     /////////
     // floor
@@ -317,11 +329,11 @@ void add_builtin_scalar_functions(
     {
         auto name = "floor";
         auto info = make_info(scalar_function_kind::floor, builtin::floor, 1);
-        reg.add(scalar_function_id::id_11038, name, info, t::int4(), {t::int4()});
-        reg.add(scalar_function_id::id_11039, name, info, t::int8(), {t::int8()});
-        reg.add(scalar_function_id::id_11040, name, info, t::float4(), {t::float4()});
-        reg.add(scalar_function_id::id_11041, name, info, t::float8(), {t::float8()});
-        reg.add(scalar_function_id::id_11042, name, info, t::decimal(), {t::decimal()});
+        reg.add(scalar_function_id::id_11038, name, info, t::int4(), {t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11039, name, info, t::int8(), {t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11040, name, info, t::float4(), {t::float4()}, deterministic);
+        reg.add(scalar_function_id::id_11041, name, info, t::float8(), {t::float8()}, deterministic);
+        reg.add(scalar_function_id::id_11042, name, info, t::decimal(), {t::decimal()}, deterministic);
     }
     /////////
     // round
@@ -330,21 +342,21 @@ void add_builtin_scalar_functions(
         auto name = "round";
         auto info = make_info(scalar_function_kind::round, builtin::round, 1);
         auto info_with_scale = make_info(scalar_function_kind::round, builtin::round, 2);
-        reg.add(scalar_function_id::id_11043, name, info, t::int4(), {t::int4()});
-        reg.add(scalar_function_id::id_11044, name, info, t::int8(), {t::int8()});
-        reg.add(scalar_function_id::id_11045, name, info, t::float4(), {t::float4()});
-        reg.add(scalar_function_id::id_11046, name, info, t::float8(), {t::float8()});
-        reg.add(scalar_function_id::id_11047, name, info, t::decimal(), {t::decimal()});
-        reg.add(scalar_function_id::id_11048, name, info_with_scale, t::int4(), {t::int4(), t::int4()});
-        reg.add(scalar_function_id::id_11049, name, info_with_scale, t::int8(), {t::int8(), t::int4()});
-        reg.add(scalar_function_id::id_11050, name, info_with_scale, t::float4(), {t::float4(), t::int4()});
-        reg.add(scalar_function_id::id_11051, name, info_with_scale, t::float8(), {t::float8(), t::int4()});
-        reg.add(scalar_function_id::id_11052, name, info_with_scale, t::decimal(), {t::decimal(), t::int4()});
-        reg.add(scalar_function_id::id_11053, name, info_with_scale, t::int4(), {t::int4(), t::int8()});
-        reg.add(scalar_function_id::id_11054, name, info_with_scale, t::int8(), {t::int8(), t::int8()});
-        reg.add(scalar_function_id::id_11055, name, info_with_scale, t::float4(), {t::float4(), t::int8()});
-        reg.add(scalar_function_id::id_11056, name, info_with_scale, t::float8(), {t::float8(), t::int8()});
-        reg.add(scalar_function_id::id_11057, name, info_with_scale, t::decimal(), {t::decimal(), t::int8()});
+        reg.add(scalar_function_id::id_11043, name, info, t::int4(), {t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11044, name, info, t::int8(), {t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11045, name, info, t::float4(), {t::float4()}, deterministic);
+        reg.add(scalar_function_id::id_11046, name, info, t::float8(), {t::float8()}, deterministic);
+        reg.add(scalar_function_id::id_11047, name, info, t::decimal(), {t::decimal()}, deterministic);
+        reg.add(scalar_function_id::id_11048, name, info_with_scale, t::int4(), {t::int4(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11049, name, info_with_scale, t::int8(), {t::int8(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11050, name, info_with_scale, t::float4(), {t::float4(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11051, name, info_with_scale, t::float8(), {t::float8(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11052, name, info_with_scale, t::decimal(), {t::decimal(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11053, name, info_with_scale, t::int4(), {t::int4(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11054, name, info_with_scale, t::int8(), {t::int8(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11055, name, info_with_scale, t::float4(), {t::float4(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11056, name, info_with_scale, t::float8(), {t::float8(), t::int8()}, deterministic);
+        reg.add(scalar_function_id::id_11057, name, info_with_scale, t::decimal(), {t::decimal(), t::int8()}, deterministic);
     }
     /////////
     // encode
@@ -353,7 +365,7 @@ void add_builtin_scalar_functions(
         auto name = "encode";
         auto info = make_info(scalar_function_kind::encode, builtin::encode, 2);
         reg.add(scalar_function_id::id_11058, name, info, t::character(t::varying),
-            {t::octet(t::varying), t::character(t::varying)});
+            {t::octet(t::varying), t::character(t::varying)}, deterministic);
     }
     /////////
     // decode
@@ -362,7 +374,7 @@ void add_builtin_scalar_functions(
         auto name = "decode";
         auto info = make_info(scalar_function_kind::decode, builtin::decode, 2);
         reg.add(scalar_function_id::id_11059, name, info, t::octet(t::varying),
-            {t::character(t::varying), t::character(t::varying)});
+            {t::character(t::varying), t::character(t::varying)}, deterministic);
     }
     /////////
     // rtrim
@@ -370,7 +382,7 @@ void add_builtin_scalar_functions(
     {
         auto name = "rtrim";
         auto info = make_info(scalar_function_kind::rtrim, builtin::rtrim, 1);
-        reg.add(scalar_function_id::id_11060, name, info, t::character(t::varying), {t::character(t::varying)});
+        reg.add(scalar_function_id::id_11060, name, info, t::character(t::varying), {t::character(t::varying)}, deterministic);
     }
     /////////
     // ltrim
@@ -378,7 +390,7 @@ void add_builtin_scalar_functions(
     {
         auto name = "ltrim";
         auto info = make_info(scalar_function_kind::ltrim, builtin::ltrim, 1);
-        reg.add(scalar_function_id::id_11061, name, info, t::character(t::varying), {t::character(t::varying)});
+        reg.add(scalar_function_id::id_11061, name, info, t::character(t::varying), {t::character(t::varying)}, deterministic);
     }
     /////////
     // extract_year
@@ -387,8 +399,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_year";
         auto info = make_info(scalar_function_kind::extract_year, builtin::extract_year, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_year, builtin::extract_year_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11062, name, info, t::int4(), {t::date()});
-        reg.add(scalar_function_id::id_11063, name, info, t::int4(), {t::time_point()});
+        reg.add(scalar_function_id::id_11062, name, info, t::int4(), {t::date()}, deterministic);
+        reg.add(scalar_function_id::id_11063, name, info, t::int4(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11064, name, info_wtz, t::int4(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -398,8 +410,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_month";
         auto info = make_info(scalar_function_kind::extract_month, builtin::extract_month, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_month, builtin::extract_month_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11065, name, info, t::int4(), {t::date()});
-        reg.add(scalar_function_id::id_11066, name, info, t::int4(), {t::time_point()});
+        reg.add(scalar_function_id::id_11065, name, info, t::int4(), {t::date()}, deterministic);
+        reg.add(scalar_function_id::id_11066, name, info, t::int4(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11067, name, info_wtz, t::int4(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -409,8 +421,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_day";
         auto info = make_info(scalar_function_kind::extract_day, builtin::extract_day, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_day, builtin::extract_day_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11068, name, info, t::int4(), {t::date()});
-        reg.add(scalar_function_id::id_11069, name, info, t::int4(), {t::time_point()});
+        reg.add(scalar_function_id::id_11068, name, info, t::int4(), {t::date()}, deterministic);
+        reg.add(scalar_function_id::id_11069, name, info, t::int4(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11070, name, info_wtz, t::int4(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -420,8 +432,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_hour";
         auto info = make_info(scalar_function_kind::extract_hour, builtin::extract_hour, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_hour, builtin::extract_hour_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11071, name, info, t::int4(), {t::time_of_day()});
-        reg.add(scalar_function_id::id_11072, name, info, t::int4(), {t::time_point()});
+        reg.add(scalar_function_id::id_11071, name, info, t::int4(), {t::time_of_day()}, deterministic);
+        reg.add(scalar_function_id::id_11072, name, info, t::int4(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11073, name, info_wtz, t::int4(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -431,8 +443,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_minute";
         auto info = make_info(scalar_function_kind::extract_minute, builtin::extract_minute, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_minute, builtin::extract_minute_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11074, name, info, t::int4(), {t::time_of_day()});
-        reg.add(scalar_function_id::id_11075, name, info, t::int4(), {t::time_point()});
+        reg.add(scalar_function_id::id_11074, name, info, t::int4(), {t::time_of_day()}, deterministic);
+        reg.add(scalar_function_id::id_11075, name, info, t::int4(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11076, name, info_wtz, t::int4(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -442,8 +454,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_second";
         auto info = make_info(scalar_function_kind::extract_second, builtin::extract_second, 2);
         auto info_wtz = make_info(scalar_function_kind::extract_second, builtin::extract_second_with_time_zone, 2);
-        reg.add(scalar_function_id::id_11077, name, info, t::decimal(), {t::time_of_day(), t::int4()});
-        reg.add(scalar_function_id::id_11078, name, info, t::decimal(), {t::time_point(), t::int4()});
+        reg.add(scalar_function_id::id_11077, name, info, t::decimal(), {t::time_of_day(), t::int4()}, deterministic);
+        reg.add(scalar_function_id::id_11078, name, info, t::decimal(), {t::time_point(), t::int4()}, deterministic);
         reg.add(scalar_function_id::id_11079, name, info_wtz, t::decimal(),
             {t::time_point(t::with_time_zone), t::int4()});
     }
@@ -470,8 +482,8 @@ void add_builtin_scalar_functions(
         auto name = "date";
         auto info = make_info(scalar_function_kind::date, builtin::extract_date, 1);
         auto info_wtz = make_info(scalar_function_kind::date, builtin::extract_date_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11082, name, info, t::date(), {t::date()});
-        reg.add(scalar_function_id::id_11083, name, info, t::date(), {t::time_point()});
+        reg.add(scalar_function_id::id_11082, name, info, t::date(), {t::date()}, deterministic);
+        reg.add(scalar_function_id::id_11083, name, info, t::date(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11084, name, info_wtz, t::date(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -482,8 +494,8 @@ void add_builtin_scalar_functions(
         auto info = make_info(scalar_function_kind::extract_year_to_month, builtin::extract_year_to_month, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_year_to_month,
             builtin::extract_year_to_month_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11085, name, info, t::date(), {t::date()});
-        reg.add(scalar_function_id::id_11086, name, info, t::date(), {t::time_point()});
+        reg.add(scalar_function_id::id_11085, name, info, t::date(), {t::date()}, deterministic);
+        reg.add(scalar_function_id::id_11086, name, info, t::date(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11087, name, info_wtz, t::date(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -493,8 +505,8 @@ void add_builtin_scalar_functions(
         auto name = "extract_year_to_day";
         auto info = make_info(scalar_function_kind::extract_year_to_day, builtin::extract_date, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_year_to_day, builtin::extract_date_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11088, name, info, t::date(), {t::date()});
-        reg.add(scalar_function_id::id_11089, name, info, t::date(), {t::time_point()});
+        reg.add(scalar_function_id::id_11088, name, info, t::date(), {t::date()}, deterministic);
+        reg.add(scalar_function_id::id_11089, name, info, t::date(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11090, name, info_wtz, t::date(), {t::time_point(t::with_time_zone)});
     }
     /////////
@@ -505,7 +517,7 @@ void add_builtin_scalar_functions(
         auto info = make_info(scalar_function_kind::extract_year_to_hour, builtin::extract_year_to_hour, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_year_to_hour,
             builtin::extract_year_to_hour_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11091, name, info, t::time_point(), {t::time_point()});
+        reg.add(scalar_function_id::id_11091, name, info, t::time_point(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11092, name, info_wtz, t::time_point(t::with_time_zone),
             {t::time_point(t::with_time_zone)});
     }
@@ -517,7 +529,7 @@ void add_builtin_scalar_functions(
         auto info = make_info(scalar_function_kind::extract_year_to_minute, builtin::extract_year_to_minute, 1);
         auto info_wtz = make_info(scalar_function_kind::extract_year_to_minute,
             builtin::extract_year_to_minute_with_time_zone, 1);
-        reg.add(scalar_function_id::id_11093, name, info, t::time_point(), {t::time_point()});
+        reg.add(scalar_function_id::id_11093, name, info, t::time_point(), {t::time_point()}, deterministic);
         reg.add(scalar_function_id::id_11094, name, info_wtz, t::time_point(t::with_time_zone),
             {t::time_point(t::with_time_zone)});
     }
@@ -529,7 +541,7 @@ void add_builtin_scalar_functions(
         auto info = make_info(scalar_function_kind::extract_year_to_second, builtin::extract_year_to_second, 2);
         auto info_wtz = make_info(scalar_function_kind::extract_year_to_second,
             builtin::extract_year_to_second_with_time_zone, 2);
-        reg.add(scalar_function_id::id_11095, name, info, t::time_point(), {t::time_point(), t::int4()});
+        reg.add(scalar_function_id::id_11095, name, info, t::time_point(), {t::time_point(), t::int4()}, deterministic);
         reg.add(scalar_function_id::id_11096, name, info_wtz, t::time_point(t::with_time_zone),
             {t::time_point(t::with_time_zone), t::int4()});
     }

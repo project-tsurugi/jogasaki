@@ -60,7 +60,9 @@
 #include <takatori/relation/write.h>
 #include <takatori/relation/write_kind.h>
 #include <takatori/statement/create_index.h>
+#include <takatori/statement/create_foreign_catalog.h>
 #include <takatori/statement/create_table.h>
+#include <takatori/statement/drop_foreign_catalog.h>
 #include <takatori/statement/drop_index.h>
 #include <takatori/statement/drop_table.h>
 #include <takatori/statement/execute.h>
@@ -112,6 +114,7 @@
 #include <jogasaki/executor/common/create_table.h>
 #include <jogasaki/executor/common/drop_index.h>
 #include <jogasaki/executor/common/drop_table.h>
+#include <jogasaki/executor/common/foreign_catalog_statement.h>
 #include <jogasaki/executor/common/empty.h>
 #include <jogasaki/executor/common/execute.h>
 #include <jogasaki/executor/common/grant_table.h>
@@ -434,6 +437,10 @@ std::pair<status, std::shared_ptr<mirror_container>> preprocess_mirror(
         case statement::statement_kind::drop_index:
             container->work_level().set_minimum(statement_work_level_kind::infinity);
             break;
+        case statement::statement_kind::create_foreign_catalog: [[fallthrough]];
+        case statement::statement_kind::drop_foreign_catalog:
+            container->work_level().set_minimum(statement_work_level_kind::infinity);
+            break;
         case statement::statement_kind::empty:
             break;
         case statement::statement_kind::grant_table:
@@ -743,11 +750,14 @@ static status compile_analysis(
         selection.max_early_stop_limit_count() = cfg->index_max_early_stop_limit_count();
     }
 
-    // Reject foreign catalog DDL until runtime support is available, including text-only EXPLAIN.
-    c_options.restricted_features() += {
-        yugawara::restricted_feature::statement_create_foreign_catalog,
-        yugawara::restricted_feature::statement_drop_foreign_catalog,
-    };
+    // Reject foreign catalog DDL unless this database is a distributed query coordinator, including text-only
+    // EXPLAIN. Only the coordinator role manages remote catalogs.
+    if(! cfg || ! cfg->distributed_query_coordinator_enabled()) {
+        c_options.restricted_features() += {
+            yugawara::restricted_feature::statement_create_foreign_catalog,
+            yugawara::restricted_feature::statement_drop_foreign_catalog,
+        };
+    }
 
     // Reject partitioned table DDL unless it is enabled, including text-only EXPLAIN.
     // The runtime support is not complete yet, and CREATE TABLE ... PARTITION BY silently creates a non-partitioned
@@ -1382,6 +1392,24 @@ static void create_mirror_for_ddl(
             ops = std::make_shared<executor::common::truncate_table>(node);
             break;
         }
+        case statement::statement_kind::create_foreign_catalog: {
+            auto& node = unsafe_downcast<statement::create_foreign_catalog>(*statement);
+            ops = std::make_shared<executor::common::create_foreign_catalog>(
+                std::string{node.catalog_name()},
+                std::string{node.server_name()},
+                node.options().contains(statement::create_foreign_catalog_option_kind::if_catalog_not_exists),
+                node.options().contains(statement::create_foreign_catalog_option_kind::if_server_exists)
+            );
+            break;
+        }
+        case statement::statement_kind::drop_foreign_catalog: {
+            auto& node = unsafe_downcast<statement::drop_foreign_catalog>(*statement);
+            ops = std::make_shared<executor::common::drop_foreign_catalog>(
+                std::string{node.catalog_name()},
+                node.options().contains(statement::drop_foreign_catalog_option_kind::if_catalog_exists)
+            );
+            break;
+        }
         default:
             throw_exception(std::logic_error{""});
     }
@@ -1536,6 +1564,10 @@ static status create_executable_statement(compiler_context& ctx, parameter_set c
             create_mirror_for_ddl(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
             break;
         case statement_kind::drop_index:
+            create_mirror_for_ddl(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
+            break;
+        case statement_kind::create_foreign_catalog: [[fallthrough]];
+        case statement_kind::drop_foreign_catalog:
             create_mirror_for_ddl(ctx, p->statement(), p->compiled_info(), p->mirrors(), parameters);
             break;
         case statement_kind::empty:

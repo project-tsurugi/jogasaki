@@ -121,6 +121,28 @@ public:
         EXPECT_EQ(std::string::npos, msg.find("buffer overflow")) << msg;
     }
 
+    // SUM of DECIMAL(38,0) gives DECIMAL(*,*), which is written as DECIMAL(38,5).
+    // a value with 34 integral digits needs 39 digits in that type
+    void test_decimal_exceeding_precision(dump_file_format_kind format) {
+        execute_statement("CREATE TABLE T(PK INT NOT NULL PRIMARY KEY, C0 DECIMAL(38,0))");
+        execute_statement("INSERT INTO T VALUES (1, 1000000000000000000000000000000000)");
+        auto msg = dump_error("SELECT SUM(C0) AS total FROM T", format, path());
+        EXPECT_NE(std::string::npos, msg.find("decimal value cannot be represented in the dumped type")) << msg;
+        EXPECT_NE(std::string::npos, msg.find("column=0")) << msg;
+        EXPECT_NE(std::string::npos, msg.find("precision=38")) << msg;
+        EXPECT_NE(std::string::npos, msg.find("scale=5")) << msg;
+    }
+
+    // the largest 34 integral digits value; this used to fail with "decimal tag must be normal" in Parquet
+    void test_decimal_far_exceeding_precision(dump_file_format_kind format) {
+        execute_statement("CREATE TABLE T(PK INT NOT NULL PRIMARY KEY, C0 DECIMAL(38,0))");
+        execute_statement("INSERT INTO T VALUES (1, 9999999999999999999999999999999999)");
+        auto msg = dump_error("SELECT SUM(C0) AS total FROM T", format, path());
+        EXPECT_NE(std::string::npos, msg.find("decimal value cannot be represented in the dumped type")) << msg;
+        EXPECT_NE(std::string::npos, msg.find("precision=38")) << msg;
+        EXPECT_EQ(std::string::npos, msg.find("decimal tag must be normal")) << msg;
+    }
+
     void test_missing_directory(dump_file_format_kind format) {
         execute_statement("CREATE TABLE T(PK INT NOT NULL PRIMARY KEY)");
         execute_statement("INSERT INTO T VALUES (1)");
@@ -137,6 +159,22 @@ TEST_F(dump_error_message_test, timestamp_outside_range_arrow) {
 
 TEST_F(dump_error_message_test, timestamp_outside_range_parquet) {
     test_timestamp_outside_range(dump_file_format_kind::parquet);
+}
+
+TEST_F(dump_error_message_test, decimal_exceeding_precision_arrow) {
+    test_decimal_exceeding_precision(dump_file_format_kind::arrow);
+}
+
+TEST_F(dump_error_message_test, decimal_exceeding_precision_parquet) {
+    test_decimal_exceeding_precision(dump_file_format_kind::parquet);
+}
+
+TEST_F(dump_error_message_test, decimal_far_exceeding_precision_arrow) {
+    test_decimal_far_exceeding_precision(dump_file_format_kind::arrow);
+}
+
+TEST_F(dump_error_message_test, decimal_far_exceeding_precision_parquet) {
+    test_decimal_far_exceeding_precision(dump_file_format_kind::parquet);
 }
 
 TEST_F(dump_error_message_test, missing_directory_arrow) {

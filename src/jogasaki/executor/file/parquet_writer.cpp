@@ -16,7 +16,6 @@
 #include "parquet_writer.h"
 
 #include <cstdint>
-#include <decimal.hh>
 #include <exception>
 #include <optional>
 #include <ostream>
@@ -51,7 +50,6 @@
 #include <jogasaki/accessor/record_ref.h>
 #include <jogasaki/accessor/text.h>
 #include <jogasaki/constants.h>
-#include <jogasaki/executor/expr/details/decimal_context.h>
 #include <jogasaki/executor/file/time_unit_kind.h>
 #include <jogasaki/executor/file/utils.h>
 #include <jogasaki/executor/file/writer_column_option.h>
@@ -351,22 +349,18 @@ bool parquet_writer::impl::write_decimal(
     if (null) {
         return write_null(writer);
     }
-    // this can run on threads that never evaluated expressions, so set up decimal context here
-    expr::details::ensure_decimal_context();
-    auto sv = static_cast<decimal::Decimal>(v);
-    decimal::context.clear_status();
-    auto y = sv.rescale(-static_cast<std::int64_t>(colopt.scale_));
-    if((decimal::context.status() & MPD_Inexact) != 0) {
+    auto rescaled = rescale_decimal(v, colopt.precision_, colopt.scale_);
+    if(! rescaled) {
         // value error
         error_message_ = string_builder{} << "decimal value cannot be represented in the dumped type ("
-                                          << column_label(colidx) << " scale=" << colopt.scale_ << ")"
-                                          << string_builder::to_string;
+                                          << column_label(colidx) << " precision=" << colopt.precision_
+                                          << " scale=" << colopt.scale_ << ")" << string_builder::to_string;
         VLOG_LP(log_error) << error_message_ << " src=" << v;
         return false;
     }
     utils::decimal_buffer out{};
-    auto [hi, lo, sz] = utils::make_signed_coefficient_full(takatori::decimal::triple{y});
-    utils::create_decimal(v.sign(), lo, hi, sz, out);
+    auto [hi, lo, sz] = utils::make_signed_coefficient_full(*rescaled);
+    utils::create_decimal(rescaled->sign(), lo, hi, sz, out);
 
     parquet::ByteArray value{};
     int16_t definition_level = 1;

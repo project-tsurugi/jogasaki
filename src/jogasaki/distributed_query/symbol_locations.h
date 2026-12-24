@@ -161,17 +161,22 @@ public:
         return contains(aggregates_, symbol) ? id_set_type{0} : id_set_type{};
     }
     [[nodiscard]] id_set_type find(yugawara::variable::declaration const& symbol) const {
-        return contains(variables_, symbol) ? id_set_type{0} : id_set_type{};
+        if (variables_ && variables_->find(symbol.name()).get() == &symbol) {
+            return {0};
+        }
+        return {};
     }
 
 private:
+    // Looks only at the declarations of the same name and number of parameters, not at all of them.
     template <class Provider, class Symbol>
     static bool contains(std::shared_ptr<Provider const> const& provider, Symbol const& symbol) {
         if (!provider) {
             return false;
         }
         bool found{};
-        provider->each([&](auto const& declaration) { found = found || declaration.get() == &symbol; });
+        provider->each(symbol.name(), symbol.parameter_types().size(),
+                       [&](auto const& declaration) { found = found || declaration.get() == &symbol; });
         return found;
     }
     std::shared_ptr<remote_catalog_snapshot const> snapshot_{};

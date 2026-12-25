@@ -1,5 +1,5 @@
 /*
- * Copyright 2018-2024 Project Tsurugi.
+ * Copyright 2026 Project Tsurugi.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,19 +14,11 @@
  * limitations under the License.
  */
 #pragma once
-
 #include <cstddef>
-
-#include <jogasaki/data/any.h>
-#include <jogasaki/meta/field_type.h>
-
-namespace jogasaki::utils {
-
-using data::any;
-
-constexpr static std::size_t npos = static_cast<std::size_t>(-1);
-
-// convert the value type contained in any if necessary
-bool convert_any(any& a, meta::field_type const& type);
-
+#include <jogasaki/data/field_operations.h>
+namespace jogasaki::executor::conv {
+/** Offsets of a field in a record. */
+struct field_position { std::size_t value; std::size_t nullity; };
+/** A field in a record with the physical operations prepared for its type. */
+struct prepared_field { data::field_operations operations; field_position position; };
 }

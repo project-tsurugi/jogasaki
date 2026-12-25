@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 #pragma once
+#include <jogasaki/executor/conv/field_transfer.h>
 
 #include <cstddef>
 #include <memory>
@@ -42,14 +43,13 @@ using takatori::util::unsafe_downcast;
 namespace details {
 
 /**
- * @brief field for the project operator
+ * @brief output field of the project operator
+ * @details project stores the evaluated value as is. The compiler binds the variable to the expression type, so
+ * differing types mean an inconsistent plan and are reported when a record is processed.
  */
 struct project_field {
-    meta::field_type type_{};  //NOLINT
-    bool nullable_{true};  //NOLINT
-    std::size_t offset_{};  //NOLINT
-    std::size_t nullity_offset_{};  //NOLINT
-    takatori::type::data const* target_type_{};  //NOLINT
+    conv::prepared_field destination_;
+    bool types_differ_{};
 };
 
 } // namespace details

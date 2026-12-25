@@ -59,7 +59,7 @@
 #include <jogasaki/transaction_context.h>
 #include <jogasaki/utils/assert.h>
 #include <jogasaki/utils/checkpoint_holder.h>
-#include <jogasaki/utils/copy_field_data.h>
+#include <jogasaki/data/field_operations.h>
 #include <jogasaki/utils/fail.h>
 #include <jogasaki/utils/field_types.h>
 

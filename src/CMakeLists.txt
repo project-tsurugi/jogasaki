@@ -124,6 +124,7 @@ file(GLOB SOURCES
         "jogasaki/serializer/*.cpp"
         "jogasaki/sos/adapter/*.cpp"
         "jogasaki/storage/*.cpp"
+        "jogasaki/value_operations/*.cpp"
         "jogasaki/utils/*.cpp"
         "jogasaki/dist/*.cpp"
 )

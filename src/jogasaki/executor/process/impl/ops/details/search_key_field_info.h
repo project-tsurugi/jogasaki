@@ -62,7 +62,8 @@ template<class Key>
 std::vector<details::search_key_field_info> create_search_key_fields(
     yugawara::storage::index const& primary_or_secondary_idx,
     takatori::tree::tree_fragment_vector<Key> const& keys,
-    processor_info const& info
+    processor_info const& info,
+    variable_table const* host_variables
 ) {
     if (keys.empty()) {
         return {};
@@ -91,7 +92,7 @@ std::vector<details::search_key_field_info> create_search_key_fields(
             t,
             k.column().criteria().nullity().nullable(),
             spec,
-            expr::evaluator{*exp, info.compiled_info(), info.host_variables()}
+            expr::evaluator{*exp, info.compiled_info(), host_variables}
         );
     }
     return ret;

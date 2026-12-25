@@ -101,12 +101,14 @@ operator_builder::operator_builder(
     std::shared_ptr<io_info> io_info,
     std::shared_ptr<relation_io_map> relation_io_map,
     io_exchange_map& io_exchange_map,
+    variable_table const* host_variables,
     request_context* request_context
 ) :
     info_(std::move(info)),
     io_info_(std::move(io_info)),
     io_exchange_map_(std::addressof(io_exchange_map)),
     relation_io_map_(std::move(relation_io_map)),
+    host_variables_(host_variables),
     request_context_(request_context)
 {}
 
@@ -141,6 +143,7 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::find
         *primary,
         node.columns(),
         *primary != secondary_or_primary_index ? std::addressof(secondary_or_primary_index) : nullptr,
+        host_variables_,
         std::move(downstream)
     );
 }
@@ -216,6 +219,7 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::join
         node.keys(),
         node.condition(),
         *primary != secondary_or_primary_index ? std::addressof(secondary_or_primary_index) : nullptr,
+        host_variables_,
         std::move(downstream)
     );
 }
@@ -240,6 +244,7 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::join
         utils::from(node.upper().kind()),
         node.condition(),
         *primary != secondary_or_primary_index ? std::addressof(secondary_or_primary_index) : nullptr,
+        host_variables_,
         std::move(downstream)
     );
 }
@@ -268,7 +273,7 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::appl
     std::vector<expr::evaluator> argument_evaluators{};
     argument_evaluators.reserve(node.arguments().size());
     for (auto const& arg : node.arguments()) {
-        argument_evaluators.emplace_back(arg, info_->compiled_info(), info_->host_variables());
+        argument_evaluators.emplace_back(arg, info_->compiled_info(), host_variables_);
     }
 
     // build column definitions
@@ -293,13 +298,15 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::appl
 std::unique_ptr<operator_base> operator_builder::operator()(const relation::project& node) {
     auto block_index = info_->block_indices().at(&node);
     auto downstream = dispatch(*this, node.output().opposite()->owner());
-    return std::make_unique<project>(index_++, *info_, block_index, node.columns(), std::move(downstream));
+    return std::make_unique<project>(
+        index_++, *info_, block_index, node.columns(), host_variables_, std::move(downstream));
 }
 
 std::unique_ptr<operator_base> operator_builder::operator()(const relation::filter& node) {
     auto block_index = info_->block_indices().at(&node);
     auto downstream = dispatch(*this, node.output().opposite()->owner());
-    return std::make_unique<filter>(index_++, *info_, block_index, node.condition(), std::move(downstream));
+    return std::make_unique<filter>(
+        index_++, *info_, block_index, node.condition(), host_variables_, std::move(downstream));
 }
 
 std::unique_ptr<operator_base> operator_builder::operator()(const relation::buffer& node) {
@@ -339,7 +346,8 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::writ
             write_kind_from(node.operator_kind()),
             index,
             node.keys(),
-            node.columns()
+            node.columns(),
+            host_variables_
         );
     }
     // INSERT from SELECT
@@ -359,7 +367,7 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::writ
 std::unique_ptr<operator_base> operator_builder::operator()(const relation::values& node) {
     auto block_index = info_->block_indices().at(&node);
     auto downstream = dispatch(*this, node.output().opposite()->owner());
-    return std::make_unique<values>(index_++, *info_, block_index, node, std::move(downstream));
+    return std::make_unique<values>(index_++, *info_, block_index, node, host_variables_, std::move(downstream));
 }
 
 std::unique_ptr<operator_base> operator_builder::operator()(const relation::identify& node) {
@@ -377,6 +385,7 @@ std::unique_ptr<operator_base> operator_builder::operator()(const relation::step
         block_index,
         node.operator_kind(),
         node.condition(),
+        host_variables_,
         std::move(downstream)
     );
 }
@@ -533,9 +542,11 @@ std::vector<std::shared_ptr<impl::scan_range>> operator_builder::create_scan_ran
     kvs::end_point_kind end_end_point_kind{};
     status_result = details::encode_scan_keys(ectx,
         request_context_,
-        details::create_search_key_fields(secondary_or_primary_index, node.lower().keys(), *info_),
+        details::create_search_key_fields(
+            secondary_or_primary_index, node.lower().keys(), *info_, host_variables_),
         utils::from(node.lower().kind()),
-        details::create_search_key_fields(secondary_or_primary_index, node.upper().keys(), *info_),
+        details::create_search_key_fields(
+            secondary_or_primary_index, node.upper().keys(), *info_, host_variables_),
         utils::from(node.upper().kind()),
         empty, *resource_ptr, *key_begin, blen, begin_end_point_kind, *key_end, elen,
         end_end_point_kind);
@@ -612,6 +623,7 @@ operator_container create_operators(
     std::shared_ptr<io_info> io_info,
     std::shared_ptr<relation_io_map> relation_io_map,
     io_exchange_map& io_exchange_map,
+    variable_table const* host_variables,
     request_context* request_context
 ) {
     return operator_builder{
@@ -619,6 +631,7 @@ operator_container create_operators(
         std::move(io_info),
         std::move(relation_io_map),
         io_exchange_map,
+        host_variables,
         request_context
     }();
 }

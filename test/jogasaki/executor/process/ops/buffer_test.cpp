@@ -95,7 +95,7 @@ public:
             auto& off = add_offer({});
             buf.output_ports()[i] >> off.input();
         }
-        create_processor_info(nullptr, false);
+        create_processor_info(false);
         return buf;
     }
 

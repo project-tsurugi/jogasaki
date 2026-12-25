@@ -168,8 +168,8 @@ public:
     ) {
         up.output() >> flt.input();
         flt.output() >> down.input();
-        create_processor_info(nullptr, true);
-        filter op{0, *processor_info_, 0, flt.condition(), down.take()};
+        create_processor_info(true);
+        filter op{0, *processor_info_, 0, flt.condition(), nullptr, down.take()};
         auto const idx = op.block_index();
         return filter_executor{std::move(op), processor_info_->vars_info_list()[idx],
             &resource_, &varlen_resource_, &request_context_};
@@ -251,7 +251,7 @@ TEST_F(filter_test, cross_region_reads_upstream_variables) {
     buf_node.output_ports()[0] >> flt.input();
     flt.output() >> down.input();
 
-    create_processor_info(nullptr, true);
+    create_processor_info(true);
 
     auto const take_block_idx   = processor_info_->block_indices().at(&up_node);
     auto const filter_block_idx = processor_info_->block_indices().at(&flt);
@@ -268,7 +268,7 @@ TEST_F(filter_test, cross_region_reads_upstream_variables) {
     ASSERT_EQ(vti_filter.at(in[1]).region().index(), take_block_idx);
 
     auto const total_blocks = processor_info_->vars_info_list().size();
-    filter op{0, *processor_info_, filter_block_idx, flt.condition(), down.take()};
+    filter op{0, *processor_info_, filter_block_idx, flt.condition(), nullptr, down.take()};
     auto ex = buffer_filter_executor{
         std::move(op),
         vti_take,

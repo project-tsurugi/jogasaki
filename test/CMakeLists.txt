@@ -79,6 +79,7 @@ file(GLOB SRCS
         "jogasaki/api/kvsservice/*.cpp"
         "jogasaki/data/*.cpp"
         "jogasaki/datastore/*.cpp"
+        "jogasaki/dispatch/*.cpp"
         "jogasaki/distributed_query/*.cpp"
         "jogasaki/dist/*.cpp"
         "jogasaki/distributed_query/remote_process_execution_block_shape_test.cpp"
@@ -110,6 +111,7 @@ file(GLOB SRCS
 
 if(NOT ENABLE_GRPC)
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/distributed_query/")
+    list(FILTER SRCS EXCLUDE REGEX "/jogasaki/dispatch/dds_grpc_")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/udf")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/function_registry_lifecycle_test\.cpp$")
     list(FILTER SRCS EXCLUDE REGEX "/jogasaki/relay/")
@@ -189,6 +191,11 @@ endforeach()
 
 target_compile_definitions(resource_bridge_test PRIVATE
     JOGASAKI_DEFAULT_CONFIGURATION_FILE="${PROJECT_SOURCE_DIR}/src/defaults/sql.ini")
+foreach(arrow_test dds_jogasaki_runtime_test dds_grpc_service_test)
+    if(TARGET ${arrow_test})
+        target_link_libraries(${arrow_test} PRIVATE Arrow::arrow_shared arrow_cxx_std)
+    endif()
+endforeach()
 
 if(ENABLE_GRPC)
 # A real shared library exercises dlopen/dlclose ownership without an RPC server.

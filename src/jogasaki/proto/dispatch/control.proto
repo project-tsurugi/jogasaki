@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+// Control protocol between the job scheduler and the data dispatch service.
+// Messages follow the L3 of the data dispatch service (data-dispatch-uni-spec-dds.md).
+package tsurugi.dispatch.control.v1;
+
+import "jogasaki/proto/dispatch/common.proto";
+import "jogasaki/proto/sql/request.proto";
+
+service DataDispatch {
+  // One bidirectional stream per job.
+  rpc Run(stream SchedulerMessage) returns (stream DispatchMessage);
+}
+
+message SchedulerMessage {
+  oneof body {
+    Open open = 1;
+    Analyze analyze = 2;
+    Execute execute = 3;
+    Cancel cancel = 4;
+    Heartbeat heartbeat = 5;
+  }
+}
+
+message DispatchMessage {
+  oneof body {
+    Accepted accepted = 1;
+    Analyzed analyzed = 2;
+    Complete complete = 3;
+    Cancelled cancelled = 4;
+    HeartbeatAck heartbeat_ack = 5;
+    Error error = 6;
+  }
+}
+
+message Open {
+  string scheduler_id = 1;
+  string job_id = 2;
+  tsurugi.dispatch.experimental.v1.Credential credential = 3;
+}
+
+message Accepted {}
+
+message Analyze {
+  string sql = 1;
+  tsurugi.dispatch.experimental.v1.TypeConversionOptions type_conversion = 2;
+}
+
+message Analyzed {
+  tsurugi.dispatch.experimental.v1.Metadata metadata = 1;
+  repeated string destinations = 2;
+}
+
+message Execute {
+  tsurugi.dispatch.experimental.v1.Ticket ticket = 1;
+  jogasaki.proto.sql.request.TransactionOption transaction = 2;
+}
+
+message Complete {}
+
+message Cancel {}
+
+message Cancelled {}
+
+message Heartbeat { uint64 sequence = 1; }
+
+message HeartbeatAck { uint64 sequence = 1; }
+
+// Reports that the job failed. This is a terminal response, as Complete and Cancelled are.
+message Error {
+  ErrorCode code = 1;
+  // The message must not contain the SQL text or the credential.
+  string message = 2;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // wrong message order, empty SQL, wrong option value, or transfer ticket mismatch
+  INVALID_REQUEST = 1;
+  AUTHENTICATION_FAILED = 2;
+  SQL_ANALYSIS_FAILED = 3;
+  EXECUTION_FAILED = 4;
+}

@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+// Shared types of the distributed shuffle (data dispatch) 1:1 configuration.
+// EXPERIMENTAL: these types are used for internal verification and are not yet agreed in L3.
+// Metadata follows the proposal in nt-tsurugi-internal#238.
+package tsurugi.dispatch.experimental.v1;
+
+// Data distribution metadata reported by the data dispatch service after SQL analysis.
+// The receiver rejects unknown values and values that break the rules below when the connection starts.
+message Metadata {
+  message SortKey {
+    enum Direction {
+      DIRECTION_ASC = 0;
+      DIRECTION_DESC = 1;
+    }
+    enum NullOrder {
+      // unspecified (the smallest value). The data dispatch service sends only this value for now.
+      NULL_ORDER_UNSPECIFIED = 0;
+      NULL_ORDER_FIRST = 1;
+      NULL_ORDER_LAST = 2;
+    }
+    // The column index (0-origin).
+    uint32 column = 1;
+    // The sort direction.
+    Direction direction = 2;
+    // The null order. It applies to each sort key.
+    NullOrder null_order = 3;
+  }
+
+  // The schema. The same bytes as the Schema message at the head of the data stream.
+  bytes arrow_schema = 1;
+
+  // The partition key: column indices (0-origin) without duplicates.
+  // The rows with the same combination of values form a partition (the same as GROUP BY).
+  // Values are compared in the same way as Tsurugi SQL.
+  // Unicast if empty, shuffle otherwise.
+  repeated uint32 partition_columns = 2;
+
+  // The sort keys inside each partition, without duplicate columns.
+  // Values are compared in the same way as Tsurugi SQL.
+  // Empty for unicast.
+  repeated SortKey sort_keys = 3;
+}
+
+// Data transfer ticket issued by the job scheduler. The scratchpad identifies the transfer session by this ticket.
+message Ticket {
+  string job_id = 1;
+  // The identifier of the source data dispatch service; passed to the scratchpad as is.
+  string source = 2;
+  // The symbol name of the destination scratchpad.
+  string destination = 3;
+  // The gRPC endpoint address of the destination scratchpad.
+  string endpoint = 4;
+  // The ticket ID, unique within the job; passed to the scratchpad as is.
+  uint64 ticket_id = 5;
+}
+
+// The credential of the user who runs the job (L3: the same as the existing Tsurugi connection).
+// This has the same fields as tateyama.proto.endpoint.request.Credential and is wire compatible with it.
+// It is defined here because Tateyama does not install its proto files.
+message Credential {
+  // credential_opt may be empty
+  oneof credential_opt {
+    // the encrypted and base64 encoded user name and password
+    string encrypted_credential = 1;
+    // the token issued by the authentication manager
+    string remember_me_credential = 2;
+  }
+}
+
+// Type conversion options (L2: representation of each type on Arrow IPC). All fields are optional.
+// The values of the enums are the same as the Arrow dump options of Jogasaki.
+// A value that the Arrow type cannot represent makes the job fail, as the dump does.
+message TypeConversionOptions {
+  // The Arrow type of CHAR columns (the same values as ArrowCharacterFieldType of the dump).
+  enum CharacterFieldType {
+    // Utf8
+    CHARACTER_FIELD_TYPE_UNSPECIFIED = 0;
+    // Utf8
+    CHARACTER_FIELD_TYPE_STRING = 1;
+    // FixedSizeBinary(n)
+    CHARACTER_FIELD_TYPE_FIXED_SIZE_BINARY = 2;
+  }
+  // The unit of TIMESTAMP columns (the same values as TimeUnit of the dump).
+  enum TimestampUnit {
+    // nanosecond
+    TIMESTAMP_UNIT_UNSPECIFIED = 0;
+    TIMESTAMP_UNIT_NANOSECOND = 1;
+    TIMESTAMP_UNIT_MICROSECOND = 2;
+    TIMESTAMP_UNIT_MILLISECOND = 3;
+  }
+  CharacterFieldType character_field_type = 1;
+  TimestampUnit timestamp_unit = 2;
+}

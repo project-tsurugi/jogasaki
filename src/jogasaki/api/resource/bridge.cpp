@@ -38,6 +38,7 @@
 #include <jogasaki/api/database.h>
 #include <jogasaki/api/resource/bridge.h>
 #include <jogasaki/commit_response.h>
+#include <jogasaki/dispatch/data_dispatch_support.h>
 #include <jogasaki/logging.h>
 #include <jogasaki/logging_helper.h>
 #include <jogasaki/relay/blob_relay_support.h>
@@ -62,7 +63,10 @@ bool bridge::setup(framework::environment& env) {
         return true;
     }
     cfg_ = convert_config(*env.configuration());
-    return cfg_ != nullptr;
+    if (! cfg_) {
+        return false;
+    }
+    return dispatch::setup_data_dispatch(env);
 }
 
 bool bridge::start(framework::environment& env) {
@@ -86,10 +90,14 @@ bool bridge::start(framework::environment& env) {
 
     auto ret = db_->start() == status::ok;
     started_ = ret;
+    if (ret) {
+        dispatch::start_data_dispatch(db_);
+    }
     return ret;
 }
 
 bool bridge::shutdown(framework::environment&) {
+    dispatch::shutdown_data_dispatch();
     if(started_) {
         if(db_->stop() == status::ok) {
             started_ = false;

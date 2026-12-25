@@ -49,7 +49,7 @@ namespace details {
  */
 struct project_field {
     conv::prepared_field destination_;
-    bool types_differ_;
+    bool types_differ_{};
 };
 
 } // namespace details

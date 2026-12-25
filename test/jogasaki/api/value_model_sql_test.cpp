@@ -19,10 +19,13 @@
 #include <tuple>
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <gtest/gtest.h>
 #include <jogasaki/configuration.h>
+#include <jogasaki/api/executable_statement.h>
 #include <jogasaki/api/parameter_set.h>
+#include <jogasaki/utils/create_tx.h>
 #include <jogasaki/meta/character_field_option.h>
 #include <jogasaki/error_code.h>
 #include <jogasaki/mock/basic_record.h>
@@ -115,6 +118,91 @@ TEST_F(value_model_sql_test, prepared_insert_uses_current_parameters) {
     ASSERT_EQ(rows.size(), 2);
     EXPECT_EQ((create_nullable_record<kind::int4,kind::int8>(1,10)), rows[0]);
     EXPECT_EQ((create_nullable_record<kind::int4,kind::int8>(2,20)), rows[1]);
+}
+
+TEST_F(value_model_sql_test, resolved_insert_keeps_original_varlen_parameter_values) {
+    execute_statement("CREATE TABLE t (k INT PRIMARY KEY, txt VARCHAR(4096), bytes VARBINARY(4096))");
+    std::unordered_map<std::string, api::field_type_kind> variables{
+        {"txt", api::field_type_kind::character}, {"bytes", api::field_type_kind::octet}};
+    api::statement_handle prepared{};
+    ASSERT_EQ(status::ok, db_->prepare("INSERT INTO t VALUES (1, :txt, :bytes)", variables, prepared));
+    auto params = std::shared_ptr{api::create_parameter_set()};
+    std::string expected_text(2048, 'v');
+    std::string expected_bytes(2048, '\x8f');
+    expected_bytes[17] = '\0';
+    {
+        auto text = expected_text;
+        auto bytes = expected_bytes;
+        params->set_character("txt", text);
+        params->set_octet("bytes", bytes);
+    }
+    std::unique_ptr<api::executable_statement> executable{};
+    ASSERT_EQ(status::ok, db_->resolve(prepared, params, executable));
+    // The executable retains the parameter_set, so overwrite its entries to release their original owners.
+    params->set_character("txt", "replacement");
+    params->set_octet("bytes", "replacement");
+    params.reset();
+
+    auto tx = utils::create_transaction(*db_);
+    ASSERT_EQ(status::ok, tx->execute(*executable));
+    ASSERT_EQ(status::ok, tx->commit());
+    ASSERT_EQ(status::ok, db_->destroy_statement(prepared));
+
+    std::vector<basic_record> rows;
+    execute_query("SELECT txt, bytes FROM t", rows);
+    ASSERT_EQ(rows.size(), 1);
+    ASSERT_FALSE(rows[0].is_null(0));
+    ASSERT_FALSE(rows[0].is_null(1));
+    auto text = rows[0].get_value<accessor::text>(0);
+    auto bytes = rows[0].get_value<accessor::binary>(1);
+    EXPECT_EQ(std::string_view(text), expected_text);
+    EXPECT_EQ(std::string_view(bytes), expected_bytes);
+}
+
+TEST_F(value_model_sql_test, forward_exchange_preserves_long_text_across_rows) {
+    execute_statement("CREATE TABLE t (k INT PRIMARY KEY, txt VARCHAR(2048))");
+    constexpr std::int32_t count = 256;
+    constexpr std::int32_t batch_size = 16;
+    std::vector<std::string> expected;
+    expected.reserve(count);
+    for (std::int32_t k = 0; k < count; ++k) {
+        expected.emplace_back(std::to_string(k) + std::string(1024 + k % 31, 'a' + k % 26));
+    }
+    for (std::int32_t begin = 0; begin < count; begin += batch_size) {
+        std::string insert = "INSERT INTO t VALUES ";
+        for (auto k = begin; k < begin + batch_size; ++k) {
+            if (k != begin) {
+                insert += ',';
+            }
+            auto text = k == 0 || k == count - 1 ? "NULL" : "'" + expected[k] + "'";
+            insert += "(" + std::to_string(k) + "," + text + ")";
+        }
+        execute_statement(insert);
+    }
+
+    constexpr std::string_view query = "SELECT k,txt FROM t WHERE k<128 "
+        "UNION ALL SELECT k,CAST(txt AS VARCHAR(4096)) FROM t WHERE k>=128";
+    std::string plan;
+    explain_statement(query, plan);
+    ASSERT_NE(plan.find("forward"), std::string::npos) << plan;
+    std::vector<basic_record> rows;
+    execute_query(query, rows);
+    ASSERT_EQ(rows.size(), expected.size());
+    std::vector<bool> seen(expected.size());
+    for (auto const& row : rows) {
+        auto key = row.get_value<std::int32_t>(0);
+        ASSERT_GE(key, 0);
+        ASSERT_LT(key, count);
+        ASSERT_FALSE(seen[key]);
+        seen[key] = true;
+        if (key == 0 || key == count - 1) {
+            EXPECT_TRUE(row.is_null(1));
+            continue;
+        }
+        ASSERT_FALSE(row.is_null(1));
+        auto text = row.get_value<accessor::text>(1);
+        EXPECT_EQ(std::string_view(text), expected[key]);
+    }
 }
 
 TEST_F(value_model_sql_test, project_untyped_null) {

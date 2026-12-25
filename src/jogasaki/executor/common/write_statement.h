@@ -103,14 +103,9 @@ private:
         conv::record_assignment assignment;
     };
     using prepared_fields = std::vector<std::optional<prepared_value>>;
-    struct prepared_tuple {
-        prepared_fields keys;
-        prepared_fields values;
-    };
-    [[nodiscard]] prepared_fields prepare_fields(tuple const& tuple,
-        std::vector<wrt::write_field> const& fields) const;
+    void prepare_fields(tuple const& tuple, std::vector<wrt::write_field> const& fields);
     static status create_record_from_tuple(request_context& ctx, wrt::write_context& wctx,
-        prepared_fields const& prepared, std::vector<wrt::write_field> const& fields,
+        prepared_fields::const_iterator& prepared, std::vector<wrt::write_field> const& fields,
         memory::lifo_paged_memory_resource& resource, data::small_record_store& out);
 
     write_kind kind_{};
@@ -124,7 +119,7 @@ private:
     std::vector<wrt::write_field> key_fields_{};
     std::vector<wrt::write_field> value_fields_{};
     std::shared_ptr<wrt::insert_new_record> entity_{};
-    std::vector<prepared_tuple> tuples_{};
+    prepared_fields prepared_{};  // key fields then value fields for each tuple
 };
 
 }  // namespace jogasaki::executor::common

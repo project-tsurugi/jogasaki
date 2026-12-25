@@ -15,12 +15,15 @@
  */
 #include <chrono>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <boost/move/utility_core.hpp>
 #include <gtest/gtest.h>
 
 #include <takatori/util/maybe_shared_ptr.h>
 
+#include <jogasaki/accessor/binary.h>
 #include <jogasaki/accessor/text.h>
 #include <jogasaki/meta/field_type_kind.h>
 #include <jogasaki/mock/basic_record.h>
@@ -114,6 +117,36 @@ TEST_F(copy_field_data_test, text) {
     }
     ASSERT_EQ(30, r2.total_bytes_allocated_);
     ASSERT_EQ(src, tgt);
+}
+
+TEST_F(copy_field_data_test, destination_resource_keeps_varlen_fields_after_source_destruction) {
+    mock_memory_resource destination_resource{};
+    auto destination = create_record<kind::character, kind::octet>(accessor::text{}, accessor::binary{});
+    std::string expected_text(2048, 'a');
+    std::string expected_bytes(2048, '\x8f');
+    expected_bytes[17] = '\0';
+    {
+        mock_memory_resource source_resource{};
+        auto source = create_record<kind::character, kind::octet>(
+            accessor::text{&source_resource, expected_text},
+            accessor::binary{&source_resource, expected_bytes});
+        auto meta = source.record_meta();
+        for (std::size_t i = 0; i < meta->field_count(); ++i) {
+            auto operations = data::field_operations::for_type(meta->at(i));
+            auto offset = meta->value_offset(i);
+            operations.copy(destination.ref(), offset, source.ref(), offset, &destination_resource);
+        }
+        auto source_text = source.get_value<accessor::text>(0);
+        auto source_bytes = source.get_value<accessor::binary>(1);
+        auto copied_text = destination.get_value<accessor::text>(0);
+        auto copied_bytes = destination.get_value<accessor::binary>(1);
+        EXPECT_NE(std::string_view(copied_text).data(), std::string_view(source_text).data());
+        EXPECT_NE(std::string_view(copied_bytes).data(), std::string_view(source_bytes).data());
+    }
+    auto text = destination.get_value<accessor::text>(0);
+    auto bytes = destination.get_value<accessor::binary>(1);
+    EXPECT_EQ(std::string_view(text), expected_text);
+    EXPECT_EQ(std::string_view(bytes), expected_bytes);
 }
 
 }

@@ -65,7 +65,12 @@ TEST(value_test, execution_variables_retain_parameter_ownership) {
     auto owned = value::copy(any{std::in_place_type<accessor::text>, accessor::text{std::string(4096, 'a')}});
     auto borrowed = table.retain(owned);
     owned = {};
-    for (int i = 0; i < 100; ++i) (void)table.retain(value::copy(any{std::in_place_type<std::int64_t>, i}));
+    for (int i = 0; i < 100; ++i) {
+        auto other = value::copy(any{std::in_place_type<accessor::text>, accessor::text{std::string(64, 'b')}});
+        (void) table.retain(other);
+    }
+    auto scalar = table.retain(value::copy(any{std::in_place_type<std::int64_t>, 42}));
+    EXPECT_EQ(scalar.to<std::int64_t>(), 42);
     auto text = borrowed.to<accessor::text>();
     EXPECT_EQ(std::string_view(text), std::string(4096, 'a'));
 }

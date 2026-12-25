@@ -90,13 +90,13 @@ constexpr static std::size_t npos = static_cast<std::size_t>(-1);
 status write_statement::create_record_from_tuple(  //NOLINT(readability-function-cognitive-complexity)
     request_context& ctx,
     wrt::write_context& wctx,
-    prepared_fields const& prepared,
+    prepared_fields::const_iterator& prepared,
     std::vector<wrt::write_field> const& fields,
     memory::lifo_paged_memory_resource& resource,
     data::small_record_store& out
 ) {
-    for (std::size_t i = 0; i < fields.size(); ++i) {
-        auto const& f = fields[i];
+    for (auto const& f : fields) {
+        auto const& field_plan = *prepared++;
         if (f.index_ == npos) {
             // value not specified for the field use default value or null
             if(auto res = fill_default_value(f, ctx, resource, out); res != status::ok) {
@@ -104,7 +104,7 @@ status write_statement::create_record_from_tuple(  //NOLINT(readability-function
             }
             continue;
         }
-        auto const& value = prepared[i].value();
+        auto const& value = field_plan.value();
         executor::process::impl::variables_view empty{};
         if (auto res = wrt::fill_evaluated_value(
                 value.evaluator,
@@ -146,28 +146,25 @@ write_statement::write_statement(
         wrt::create_secondary_targets(*idx_, key_meta_, value_meta_)
     ))
 {
-    tuples_.reserve(wrt_->tuples().size());
+    prepared_.reserve(wrt_->tuples().size() * (key_fields_.size() + value_fields_.size()));
     for (auto const& tuple : wrt_->tuples()) {
-        tuples_.push_back({prepare_fields(tuple, key_fields_), prepare_fields(tuple, value_fields_)});
+        prepare_fields(tuple, key_fields_);
+        prepare_fields(tuple, value_fields_);
     }
 }
 
-write_statement::prepared_fields write_statement::prepare_fields(tuple const& tuple,
-    std::vector<wrt::write_field> const& fields) const {
-    prepared_fields result;
-    result.reserve(fields.size());
+void write_statement::prepare_fields(tuple const& tuple, std::vector<wrt::write_field> const& fields) {
     for (auto const& field : fields) {
         if (field.index_ == npos) {
-            result.emplace_back(std::nullopt);
+            prepared_.emplace_back(std::nullopt);
             continue;
         }
         auto const& expression = tuple.elements()[field.index_];
-        result.emplace_back(prepared_value{
+        prepared_.emplace_back(prepared_value{
             expr::evaluator{expression, info_, host_variables_},
             conv::record_assignment::prepare_value(info_.type_of(expression), *field.target_type_, field.type_,
                 {field.offset_, field.nullity_offset_}, field.nullable_, conv::conversion_kind::assignment)});
     }
-    return result;
 }
 
 model::statement_kind write_statement::kind() const noexcept {
@@ -197,12 +194,13 @@ bool write_statement::process(request_context& context) {
         *db,
         resource_); // currently common::write uses the same resource for building mirror and executing runtime
 
-    for (auto const& tuple : tuples_) {
+    auto prepared = prepared_.cbegin();
+    for (std::size_t i = 0, n = wrt_->tuples().size(); i < n; ++i) {
         utils::checkpoint_holder cph(resource_);
         if(auto res = create_record_from_tuple(
             context,
             wctx,
-            tuple.keys,
+            prepared,
             key_fields_,
             *resource_,
             wctx.key_store_
@@ -212,7 +210,7 @@ bool write_statement::process(request_context& context) {
         if(auto res = create_record_from_tuple(
             context,
             wctx,
-            tuple.values,
+            prepared,
             value_fields_,
             *resource_,
             wctx.value_store_

@@ -95,8 +95,7 @@ status record_assignment::apply(accessor::const_record_ref source, accessor::rec
         fail_with_exception();
     }
     auto const& origin = *source_;
-    auto is_null = source.is_null(origin.position.nullity);
-    if (is_null && !nullable_) {
+    if (!nullable_ && source.is_null(origin.position.nullity)) {
         return reject_null(context);
     }
     if (!requires_conversion_) {

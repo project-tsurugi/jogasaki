@@ -44,6 +44,7 @@ public:
     [[nodiscard]] any view() const && = delete;
     [[nodiscard]] std::string_view bytes() const &;
     [[nodiscard]] std::string_view bytes() const && = delete;
+    [[nodiscard]] bool owns_storage() const noexcept { return static_cast<bool>(owner_); }
     [[nodiscard]] bool empty() const noexcept { return value_.empty(); }
     [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(value_); }
 private:

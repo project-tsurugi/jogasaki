@@ -77,10 +77,12 @@ public:
      */
     void dump(std::string const& indent = "") const noexcept;
 
-    /** Retain every parameter's ownership for the lifetime of compiled execution variables. */
-    [[nodiscard]] data::any retain(data::value value) {
-        owners_.emplace_back(std::move(value));
-        return owners_.back().view();
+    /** Retain the backing storage of borrowed parameter values for the lifetime of the execution variables. */
+    [[nodiscard]] data::any retain(data::value const& value) {
+        if (value.owns_storage()) {
+            owners_.push_back(value);
+        }
+        return value.view();
     }
 
 private:

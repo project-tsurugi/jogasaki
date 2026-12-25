@@ -24,6 +24,7 @@
 #include <takatori/util/infect_qualifier.h>
 #include <yugawara/compiled_info.h>
 
+#include <jogasaki/data/any.h>
 #include <jogasaki/executor/expr/evaluator.h>
 #include <jogasaki/executor/process/impl/ops/details/error_abort.h>
 #include <jogasaki/executor/process/impl/variable_table.h>
@@ -59,21 +60,20 @@ values::values(
     downstream_(std::move(downstream))
 {
     row_evaluators_.reserve(node.rows().size());
-    row_assignments_.reserve(node.rows().size());
+    row_unifications_.reserve(node.rows().size());
     for (auto&& row : node.rows()) {
         auto& revals = row_evaluators_.emplace_back();
-        auto& assignments = row_assignments_.emplace_back();
+        auto& unifications = row_unifications_.emplace_back();
         revals.reserve(row.elements().size());
-        assignments.reserve(row.elements().size());
+        unifications.reserve(row.elements().size());
         for (std::size_t i = 0; i < row.elements().size(); ++i) {
             auto const& elem = row.elements()[i];
             auto const& column = node.columns().at(i);
             auto const& target_type = info.compiled_info().type_of(column);
             auto const& location = block_info().at(column);
             revals.emplace_back(elem, info.compiled_info(), info.host_variables());
-            assignments.emplace_back(conv::record_assignment::prepare_value(info.compiled_info().type_of(elem),
-                target_type, utils::type_for(target_type), {location.value_offset(), location.nullity_offset()},
-                true, conv::conversion_kind::unify));
+            unifications.emplace_back(conv::field_unification::from_value(info.compiled_info().type_of(elem),
+                target_type, utils::type_for(target_type), {location.value_offset(), location.nullity_offset()}));
         }
     }
 }
@@ -109,17 +109,21 @@ operation_status values::operator()(values_context& ctx, abstract::task_context*
             auto& revals = row_evaluators_[ctx.current_row_];
             context_helper helper{ctx.task_context()};
             process::impl::variables_view empty{};
+            auto const& unifications = row_unifications_[ctx.current_row_];
             for (std::size_t i = 0, n = revals.size(); i < n; ++i) {
-                if (auto st = wrt::fill_evaluated_value(
-                        revals[i],
-                        row_assignments_[ctx.current_row_][i],
-                        *ctx.req_context(),
-                        helper.blob_session_container(),
-                        empty,
-                        *ctx.varlen_resource(),
-                        target
-                    );
-                    st != status::ok) {
+                data::any value{};
+                auto st = wrt::evaluate_value(
+                    revals[i],
+                    *ctx.req_context(),
+                    helper.blob_session_container(),
+                    empty,
+                    *ctx.varlen_resource(),
+                    value
+                );
+                if (st == status::ok) {
+                    st = unifications[i].apply(value, target, ctx.varlen_resource());
+                }
+                if (st != status::ok) {
                     ctx.abort();
                     finish(context);
                     return operation_status_kind::aborted;

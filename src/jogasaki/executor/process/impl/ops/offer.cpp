@@ -81,8 +81,8 @@ operation_status offer::operator()(offer_context& ctx) {
     utils::checkpoint_holder h{ctx.varlen_resource()};
     for(auto &f : fields_) {
         auto source = ctx.variables().ref(f.source_region_id_);
-        if (auto result = f.assignment_.apply(source, target, ctx.req_context(), ctx.varlen_resource());
-            result != status::ok) {
+        if (auto result = f.unification_.apply(source, target, ctx.varlen_resource()); result != status::ok) {
+            // normally unifying conversion does not fail
             if (ctx.req_context()) {
                 set_error_context(*ctx.req_context(), error_code::sql_execution_exception,
                     "unexpected error in type conversion", status::err_io_error);
@@ -144,10 +144,9 @@ std::vector<details::offer_field> offer::create_fields(
         auto const& target_type = pinfo.compiled_info().type_of(c.destination());
         assert_with_exception(!prepared.at(index).has_value(), index);
         prepared[index].emplace(details::offer_field{
-            conv::record_assignment::prepare_record(source_type, target_type, utils::type_for(source_type),
+            conv::field_unification::from_record(source_type, target_type, utils::type_for(source_type),
                 {location.value_offset(), location.nullity_offset()}, meta->at(index),
-                {meta->value_offset(index), meta->nullity_offset(index)}, meta->nullable(index),
-                conv::conversion_kind::unify), location.region()});
+                {meta->value_offset(index), meta->nullity_offset(index)}), location.region()});
     }
     std::vector<details::offer_field> fields;
     fields.reserve(prepared.size());

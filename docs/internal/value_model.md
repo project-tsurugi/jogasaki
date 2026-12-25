@@ -14,7 +14,7 @@ flowchart LR
   V --> C["変更：compiler<br/>variable_tableに所有権を保持"]
   C --> A["既存名：any<br/>共通の参照値"]
   E["既存：式評価／UDFの結果"] --> A
-  A --> R["新：record_assignment<br/>変換・NULL制約・格納"]
+  A --> R["新：field_assignment／field_unification<br/>変換・格納"]
   S["既存：レコード上の入力列"] --> R
   R --> F["新：field_operations<br/>型別の読出し・格納・コピー"]
   F --> T["既存：実行レコード／exchange"]
@@ -40,9 +40,15 @@ UPDATE・offer・project・VALUESでは、演算子の構築時に型と位置�
 
 ## 変換と代入
 
-[record_assignment.h](../../src/jogasaki/executor/conv/record_assignment.h)と[record_assignment.cpp](../../src/jogasaki/executor/conv/record_assignment.cpp)は、論理型・物理型・列位置・NULL制約・assignment／unify／noneを束ねる。INSERT系、UPDATE、offer、project、VALUESが同じ`apply()`を呼ぶ。SQLの型変換規則は既存のassignment／unifyを使い、別のSQL型体系を追加しない。同型レコードの代入は参照を格納し、深いコピーを行わない。呼出し側が参照先の寿命を保つ。resourceは必要なSQL変換結果の確保に使う。
+変換を伴う格納は、意味ごとに別の型にする。共有するのは、型別の操作と列位置を束ねた`prepared_field`（[field_transfer.h](../../src/jogasaki/executor/conv/field_transfer.h)）だけである。
 
-[fill_evaluated_value.h](../../src/jogasaki/executor/wrt/fill_evaluated_value.h)と[fill_evaluated_value.cpp](../../src/jogasaki/executor/wrt/fill_evaluated_value.cpp)は、式評価と評価エラー処理の後、準備済みの代入を呼ぶ非テンプレート関数である。Fieldごとに変換・格納ロジックを再展開しない。
+- [field_assignment](../../src/jogasaki/executor/conv/field_assignment.h)は、列へのSQL代入である。INSERTとUPDATEが使う。assignment変換を行い、NOT NULL制約を検査し、失敗をSQLエラーとしてrequest contextへ報告する。
+- [field_unification](../../src/jogasaki/executor/conv/field_unification.h)は、実行計画の内部での型合わせである。VALUESとofferが使う。unify変換を行い、NULLはそのまま伝播する。制約の検査もSQLエラーの報告もしない。失敗は想定外であり、報告の仕方は呼出し側が決める。
+- projectは変換を行わない。評価結果を`field_operations`でそのまま格納する。式と出力変数の型が異なる計画は、従来どおり実行時にエラーとする。
+
+SQLの型変換規則は既存のassignment／unifyを使い、別のSQL型体系を追加しない。同型レコードの格納は参照を格納し、深いコピーを行わない。呼出し側が参照先の寿命を保つ。resourceは必要な変換結果の確保に使う。
+
+[fill_evaluated_value.h](../../src/jogasaki/executor/wrt/fill_evaluated_value.h)の`evaluate_value()`は、式を評価して評価エラーを報告する。INSERTは続けて`field_assignment`を、VALUESは`field_unification`を適用する。Fieldごとに変換・格納ロジックを再展開しない。
 
 [convert_value.cpp](../../src/jogasaki/data/convert_value.cpp)は、キー向け数値変換の重複した型別分岐を共通化する。整数縮小の範囲外は上下限の分類を返し、浮動小数から整数への非有限値・範囲外と、有限DOUBLEからREALへの上限超過は非対応として入力を変更せず返す。SQLのassignment／unifyとの役割の違いは保持する。
 

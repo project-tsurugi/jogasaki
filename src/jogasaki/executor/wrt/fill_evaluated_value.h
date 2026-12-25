@@ -20,13 +20,18 @@ namespace jogasaki {
 class request_context;
 namespace accessor { class record_ref; }
 namespace memory { class lifo_paged_memory_resource; }
-namespace executor::conv { class record_assignment; }
+namespace data { class any; }
+namespace executor::conv { class field_assignment; }
 namespace executor::expr { class evaluator; }
 namespace executor::process::impl { class variables_view; }
 }
 namespace jogasaki::executor::wrt {
-/** Evaluate once, report evaluation errors, then apply the prepared assignment. */
-status fill_evaluated_value(expr::evaluator const& eval, conv::record_assignment const& assignment,
+/** Evaluate the expression and report an evaluation error to the request context. */
+[[nodiscard]] status evaluate_value(expr::evaluator const& eval, request_context& context,
+    relay::blob_session_container& blob_session, process::impl::variables_view variables,
+    memory::lifo_paged_memory_resource& resource, data::any& result);
+/** Evaluate the expression, then assign the result to a column by the prepared SQL assignment. */
+[[nodiscard]] status fill_evaluated_value(expr::evaluator const& eval, conv::field_assignment const& assignment,
     request_context& context, relay::blob_session_container& blob_session,
     process::impl::variables_view variables, memory::lifo_paged_memory_resource& resource,
     accessor::record_ref target);

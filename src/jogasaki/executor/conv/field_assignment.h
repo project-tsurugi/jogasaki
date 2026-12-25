@@ -16,42 +16,41 @@
 #pragma once
 #include <optional>
 #include <takatori/type/data.h>
-#include <jogasaki/data/field_operations.h>
+#include <jogasaki/executor/conv/field_transfer.h>
 #include <jogasaki/status.h>
 namespace jogasaki {
 class request_context;
 namespace memory { class lifo_paged_memory_resource; }
 }
 namespace jogasaki::executor::conv {
-enum class conversion_kind { none, assignment, unify };
-struct field_position { std::size_t value; std::size_t nullity; };
-/** Prepared conversion and storage. SQL types must outlive the plan. Varlen storage belongs to the caller.
- * Context is optional for copies/unification; SQL assignment conversion requires it.
+/**
+ * @brief prepared SQL assignment to a column (INSERT and UPDATE).
+ * @details applies the assignment conversion, checks the NOT NULL constraint and reports failures as SQL errors
+ * to the request context. SQL types must outlive this object. Varlen storage belongs to the caller.
  */
-class record_assignment {
+class field_assignment {
 public:
-    [[nodiscard]] static record_assignment prepare_value(takatori::type::data const& source,
+    /** Prepare the assignment of an evaluated value. */
+    [[nodiscard]] static field_assignment from_value(takatori::type::data const& source,
         takatori::type::data const& target, meta::field_type const& storage, field_position destination,
-        bool nullable, conversion_kind conversion);
-    [[nodiscard]] static record_assignment prepare_record(takatori::type::data const& source,
+        bool nullable);
+    /** Prepare the assignment of a field in another record. */
+    [[nodiscard]] static field_assignment from_record(takatori::type::data const& source,
         takatori::type::data const& target, meta::field_type const& source_storage, field_position origin,
-        meta::field_type const& target_storage, field_position destination, bool nullable,
-        conversion_kind conversion);
+        meta::field_type const& target_storage, field_position destination, bool nullable);
     [[nodiscard]] status apply(data::any source, accessor::record_ref target,
-        request_context* context, memory::lifo_paged_memory_resource* resource) const;
+        request_context& context, memory::lifo_paged_memory_resource* resource) const;
+    /** @pre prepared by from_record() */
     [[nodiscard]] status apply(accessor::const_record_ref source, accessor::record_ref target,
-        request_context* context, memory::lifo_paged_memory_resource* resource) const;
+        request_context& context, memory::lifo_paged_memory_resource* resource) const;
 private:
-    record_assignment(takatori::type::data const& source, takatori::type::data const& target,
-        data::field_operations destination, field_position position, bool nullable, conversion_kind conversion);
-    struct record_source { data::field_operations operations; field_position position; };
+    field_assignment(takatori::type::data const& source, takatori::type::data const& target,
+        prepared_field destination, bool nullable);
     takatori::type::data const* source_type_;
     takatori::type::data const* target_type_;
-    data::field_operations destination_;
-    field_position position_;
+    prepared_field destination_;
     bool nullable_;
-    conversion_kind conversion_;
     bool requires_conversion_;
-    std::optional<record_source> source_{};
+    std::optional<prepared_field> origin_{};
 };
 }

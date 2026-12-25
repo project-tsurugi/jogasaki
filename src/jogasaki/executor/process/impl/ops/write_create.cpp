@@ -148,7 +148,7 @@ operation_status write_create::operator()(write_create_context& ctx) {
         return error_abort(ctx, res);
     }
 
-    if(auto res = update_record(update_fields_, ctx.req_context(), ctx.varlen_resource(),
+    if(auto res = update_record(update_fields_, *ctx.req_context(), ctx.varlen_resource(),
            wctx.key_store_.ref(), wctx.value_store_.ref(), ctx.variables(), {}
     ); res != status::ok) {
         details::abort_transaction(*ctx.transaction());

@@ -19,7 +19,8 @@
 #include <takatori/type/int.h>
 #include <jogasaki/data/convert_value.h>
 #include <jogasaki/data/field_operations.h>
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_assignment.h>
+#include <jogasaki/executor/conv/field_unification.h>
 #include <jogasaki/request_context.h>
 #include <jogasaki/mock/basic_record.h>
 
@@ -87,39 +88,49 @@ TEST(field_operations_test, numeric_conversion_retains_range_and_rounding) {
     EXPECT_EQ(to_int4.apply(any{}).order, order::exact);
     EXPECT_EQ(value_conversion::prepare(meta::field_type{}).apply(limit).order, order::unsupported);
 }
-TEST(field_operations_test, prepared_assignment_applies_without_legacy_value_conversion) {
+TEST(field_operations_test, sql_assignment_converts_and_rejects_null) {
     takatori::type::int4 source_type;
     takatori::type::int8 target_type;
     auto target = mock::create_record<k::int8>(99);
     auto offset = target.record_meta()->value_offset(0);
-    auto plan = executor::conv::record_assignment::prepare_value(source_type, target_type,
-        target.record_meta()->at(0), {offset, static_cast<std::size_t>(-1)}, false,
-        executor::conv::conversion_kind::assignment);
+    auto plan = executor::conv::field_assignment::from_value(source_type, target_type,
+        target.record_meta()->at(0), {offset, static_cast<std::size_t>(-1)}, false);
     request_context context;
     request_context error_context;
     auto error_value = any{std::in_place_type<executor::expr::error>, executor::expr::error_kind::arithmetic_error};
-    EXPECT_EQ(plan.apply(error_value, target.ref(), &error_context, nullptr), status::err_expression_evaluation_failure);
+    EXPECT_EQ(plan.apply(error_value, target.ref(), error_context, nullptr), status::err_expression_evaluation_failure);
     EXPECT_EQ(target.ref().get_value<std::int64_t>(offset), 99);
-    ASSERT_EQ(plan.apply(any{std::in_place_type<std::int32_t>, 42}, target.ref(), &context, nullptr), status::ok);
+    ASSERT_EQ(plan.apply(any{std::in_place_type<std::int32_t>, 42}, target.ref(), context, nullptr), status::ok);
     EXPECT_EQ(target.ref().get_value<std::int64_t>(offset), 42);
-    EXPECT_EQ(plan.apply(any{}, target.ref(), &context, nullptr), status::err_integrity_constraint_violation);
+    EXPECT_EQ(plan.apply(any{}, target.ref(), context, nullptr), status::err_integrity_constraint_violation);
     EXPECT_EQ(target.ref().get_value<std::int64_t>(offset), 42);
 }
-TEST(field_operations_test, context_is_required_only_for_sql_assignment_conversion) {
-    takatori::type::int4 small;
-    takatori::type::int8 large;
-    auto target = mock::create_record<k::int8>(99);
-    auto offset = target.record_meta()->value_offset(0);
-    auto plan = executor::conv::record_assignment::prepare_value(small, large,
-        target.record_meta()->at(0), {offset, static_cast<std::size_t>(-1)}, false,
-        executor::conv::conversion_kind::assignment);
-    EXPECT_EQ(plan.apply(any{std::in_place_type<std::int32_t>, 42}, target.ref(), nullptr, nullptr), status::err_invalid_state);
-    EXPECT_EQ(target.ref().get_value<std::int64_t>(offset), 99);
-    auto copy = executor::conv::record_assignment::prepare_value(large, large,
-        target.record_meta()->at(0), {offset, static_cast<std::size_t>(-1)}, false,
-        executor::conv::conversion_kind::assignment);
-    ASSERT_EQ(copy.apply(any{std::in_place_type<std::int64_t>, 42}, target.ref(), nullptr, nullptr), status::ok);
-    EXPECT_EQ(target.ref().get_value<std::int64_t>(offset), 42);
+TEST(field_operations_test, unification_converts_and_propagates_null) {
+    takatori::type::int4 source_type;
+    takatori::type::int8 target_type;
+    auto source = mock::create_nullable_record<k::int4>(42);
+    auto target = mock::create_nullable_record<k::int8>(99);
+    auto source_meta = source.record_meta();
+    auto target_meta = target.record_meta();
+    auto target_offset = target_meta->value_offset(0);
+    auto target_nullity = target_meta->nullity_offset(0);
+    auto plan = executor::conv::field_unification::from_record(source_type, target_type, source_meta->at(0),
+        {source_meta->value_offset(0), source_meta->nullity_offset(0)}, target_meta->at(0),
+        {target_offset, target_nullity});
+    ASSERT_EQ(plan.apply(source.ref(), target.ref(), nullptr), status::ok);
+    ASSERT_FALSE(target.ref().is_null(target_nullity));
+    EXPECT_EQ(target.ref().get_value<std::int64_t>(target_offset), 42);
+    source.ref().set_null(source_meta->nullity_offset(0), true);
+    ASSERT_EQ(plan.apply(source.ref(), target.ref(), nullptr), status::ok);
+    EXPECT_TRUE(target.ref().is_null(target_nullity));
+
+    auto from_value = executor::conv::field_unification::from_value(source_type, target_type, target_meta->at(0),
+        {target_offset, target_nullity});
+    ASSERT_EQ(from_value.apply(any{std::in_place_type<std::int32_t>, 7}, target.ref(), nullptr), status::ok);
+    ASSERT_FALSE(target.ref().is_null(target_nullity));
+    EXPECT_EQ(target.ref().get_value<std::int64_t>(target_offset), 7);
+    ASSERT_EQ(from_value.apply(any{}, target.ref(), nullptr), status::ok);
+    EXPECT_TRUE(target.ref().is_null(target_nullity));
 }
 
 TEST(field_operations_test, prepared_key_conversion_preserves_source) {

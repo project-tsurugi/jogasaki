@@ -116,7 +116,7 @@ static void abort_transaction(transaction_context& tx) {
 
 status update_record(
     std::vector<details::update_field>& fields,
-    request_context* ctx,
+    request_context & ctx,
     memory::lifo_paged_memory_resource* resource,
     accessor::record_ref extracted_key_record,
     accessor::record_ref extracted_value_record,
@@ -187,7 +187,7 @@ operation_status write_existing::do_update(write_existing_context& ctx) {
     // update extracted key/value in primary target with values from variable table
     if(auto res = update_record(
            updates_,
-           ctx.req_context(),
+           *ctx.req_context(),
            ctx.resource(),
            context.extracted_key(),
            context.extracted_value(),

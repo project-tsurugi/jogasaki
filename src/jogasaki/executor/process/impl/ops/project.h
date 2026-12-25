@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 #pragma once
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_transfer.h>
 
 #include <cstddef>
 #include <memory>
@@ -40,7 +40,19 @@ namespace jogasaki::executor::process::impl::ops {
 
 using takatori::util::unsafe_downcast;
 
+namespace details {
 
+/**
+ * @brief output field of the project operator
+ * @details project stores the evaluated value as is. The compiler binds the variable to the expression type, so
+ * differing types mean an inconsistent plan and are reported when a record is processed.
+ */
+struct project_field {
+    conv::prepared_field destination_;
+    bool types_differ_;
+};
+
+} // namespace details
 
 /**
  * @brief project operator
@@ -99,10 +111,10 @@ public:
 
 private:
     std::vector<expr::evaluator> evaluators_{};
-    std::vector<conv::record_assignment> assignments_{};
+    std::vector<details::project_field> fields_{};
     std::unique_ptr<operator_base> downstream_{};
 
-    [[nodiscard]] std::vector<conv::record_assignment> create_assignments(
+    [[nodiscard]] std::vector<details::project_field> create_fields(
         takatori::tree::tree_fragment_vector<takatori::relation::project::column> const& columns,
         processor_info const& info
     );

@@ -17,7 +17,7 @@
 
 #include <cstddef>
 #include <optional>
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_assignment.h>
 #include <jogasaki/executor/expr/evaluator.h>
 #include <string_view>
 #include <utility>
@@ -100,7 +100,7 @@ public:
 private:
     struct prepared_value {
         expr::evaluator evaluator;
-        conv::record_assignment assignment;
+        conv::field_assignment assignment;
     };
     using prepared_fields = std::vector<std::optional<prepared_value>>;
     void prepare_fields(tuple const& tuple, std::vector<wrt::write_field> const& fields);

@@ -30,7 +30,7 @@
 #include <jogasaki/executor/process/processor_info.h>
 #include <jogasaki/meta/field_type.h>
 #include <jogasaki/meta/record_meta.h>
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_unification.h>
 #include <jogasaki/meta/variable_order.h>
 #include <jogasaki/utils/interference_size.h>
 
@@ -44,7 +44,7 @@ using takatori::util::sequence_view;
 namespace details {
 
 struct cache_align offer_field {
-    conv::record_assignment assignment_;
+    conv::field_unification unification_;
     region_id source_region_id_;
 };
 

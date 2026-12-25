@@ -25,6 +25,10 @@
 #include <takatori/util/infect_qualifier.h>
 #include <yugawara/compiled_info.h>
 
+#include <jogasaki/error/error_info_factory.h>
+#include <jogasaki/error_code.h>
+#include <jogasaki/executor/conv/require_conversion.h>
+#include <jogasaki/data/any.h>
 #include <jogasaki/executor/expr/evaluator.h>
 #include <jogasaki/executor/process/impl/ops/details/error_abort.h>
 #include <jogasaki/executor/process/impl/variable_table.h>
@@ -51,7 +55,7 @@ project::project(
     std::unique_ptr<operator_base> downstream
 ) :
     record_operator(index, info, block_index),
-    assignments_(create_assignments(columns, info)),
+    fields_(create_fields(columns, info)),
     downstream_(std::move(downstream))
 {
     evaluators_.reserve(columns.size());
@@ -85,20 +89,33 @@ operation_status project::operator()(project_context& ctx, abstract::task_contex
         // fill scope variables
         auto target = vars.ref();
         context_helper helper{ctx.task_context()};
-        for(std::size_t i=0, n = assignments_.size(); i < n; ++i) {
-            if (auto st = wrt::fill_evaluated_value(
+        for(std::size_t i=0, n = fields_.size(); i < n; ++i) {
+            auto const& field = fields_[i];
+            data::any value{};
+            if (auto st = wrt::evaluate_value(
                     evaluators_[i],
-                    assignments_[i],
                     *ctx.req_context(),
                     helper.blob_session_container(),
                     vars,
                     *ctx.varlen_resource(),
-                    target
+                    value
                 );
                 st != status::ok) {
                 ctx.abort();
                 return operation_status_kind::aborted;
             }
+            if (field.types_differ_) {
+                set_error_context(
+                    *ctx.req_context(),
+                    error_code::value_evaluation_exception,
+                    "type conversion not expected but source and target types differ",
+                    status::err_expression_evaluation_failure
+                );
+                ctx.abort();
+                return operation_status_kind::aborted;
+            }
+            auto const& position = field.destination_.position;
+            field.destination_.operations.copy_nullable(target, position.value, position.nullity, value);
         }
     } else {
         VLOG_LP(log_trace) << "resuming project op. after downstream yield";
@@ -136,18 +153,19 @@ void project::finish(abstract::task_context* context) {
     }
 }
 
-std::vector<conv::record_assignment> project::create_assignments(
+std::vector<details::project_field> project::create_fields(
     takatori::tree::tree_fragment_vector<takatori::relation::project::column> const& columns,
     processor_info const& pinfo
 ) {
-    std::vector<conv::record_assignment> fields{};
+    std::vector<details::project_field> fields{};
     fields.reserve(columns.size());
     for (auto&& c : columns) {
         auto const& target_type = pinfo.compiled_info().type_of(c.variable());
         auto const& vinfo = block_info().at(c.variable());
-        fields.emplace_back(conv::record_assignment::prepare_value(pinfo.compiled_info().type_of(c.value()),
-            target_type, utils::type_for(target_type), {vinfo.value_offset(), vinfo.nullity_offset()},
-            true, conv::conversion_kind::none));
+        fields.emplace_back(details::project_field{
+            {data::field_operations::for_type(utils::type_for(target_type)),
+                {vinfo.value_offset(), vinfo.nullity_offset()}},
+            conv::to_require_conversion(pinfo.compiled_info().type_of(c.value()), target_type)});
     }
     return fields;
 }

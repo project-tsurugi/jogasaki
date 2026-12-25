@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 #pragma once
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_unification.h>
 
 #include <cstddef>
 #include <memory>
@@ -105,7 +105,7 @@ public:
 
 private:
     std::vector<std::vector<expr::evaluator>> row_evaluators_{};
-    std::vector<std::vector<conv::record_assignment>> row_assignments_{};
+    std::vector<std::vector<conv::field_unification>> row_unifications_{};
     std::unique_ptr<operator_base> downstream_{};
 
 

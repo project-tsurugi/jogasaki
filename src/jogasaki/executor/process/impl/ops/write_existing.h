@@ -27,7 +27,7 @@
 
 #include <jogasaki/accessor/record_ref.h>
 #include <jogasaki/executor/conv/assignment.h>
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_assignment.h>
 #include <jogasaki/executor/process/abstract/task_context.h>
 #include <jogasaki/executor/process/impl/region_id.h>
 #include <jogasaki/executor/process/impl/ops/operation_status.h>
@@ -87,15 +87,14 @@ struct cache_align update_field {
         region_id source_region_id
     ) :
         source_external_(source_external), key_(key), source_region_id_(source_region_id),
-        assignment_(conv::record_assignment::prepare_record(source_type, target_type,
+        assignment_(conv::field_assignment::from_record(source_type, target_type,
             utils::type_for(source_type), {source_offset, source_nullity_offset},
-            utils::type_for(target_type), {target_offset, target_nullity_offset}, nullable,
-            conv::conversion_kind::assignment))
+            utils::type_for(target_type), {target_offset, target_nullity_offset}, nullable))
     {}
     bool source_external_; // NOLINT(misc-non-private-member-variables-in-classes)
     bool key_; // NOLINT(misc-non-private-member-variables-in-classes)
     region_id source_region_id_; // NOLINT(misc-non-private-member-variables-in-classes)
-    conv::record_assignment assignment_; // NOLINT(misc-non-private-member-variables-in-classes)
+    conv::field_assignment assignment_; // NOLINT(misc-non-private-member-variables-in-classes)
 };
 
 }  // namespace details
@@ -225,7 +224,7 @@ private:
 
     status update_record(
         std::vector<details::update_field>& fields,
-        request_context* ctx,
+        request_context & ctx,
         memory::lifo_paged_memory_resource* resource,
         accessor::record_ref extracted_key_record,
         accessor::record_ref extracted_value_record,

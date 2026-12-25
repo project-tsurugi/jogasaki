@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 #include "write_statement.h"
-#include <jogasaki/executor/conv/record_assignment.h>
+#include <jogasaki/executor/conv/field_assignment.h>
 
 #include <cstdint>
 #include <cstring>
@@ -162,8 +162,8 @@ void write_statement::prepare_fields(tuple const& tuple, std::vector<wrt::write_
         auto const& expression = tuple.elements()[field.index_];
         prepared_.emplace_back(prepared_value{
             expr::evaluator{expression, info_, host_variables_},
-            conv::record_assignment::prepare_value(info_.type_of(expression), *field.target_type_, field.type_,
-                {field.offset_, field.nullity_offset_}, field.nullable_, conv::conversion_kind::assignment)});
+            conv::field_assignment::from_value(info_.type_of(expression), *field.target_type_, field.type_,
+                {field.offset_, field.nullity_offset_}, field.nullable_)});
     }
 }
 

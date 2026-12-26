@@ -169,11 +169,11 @@ TEST_F(sql_union_distinct_test, complex) {
         execute_query(
         "SELECT c0, c0 from t"
         " UNION DISTINCT"
-        " SELECT c0, c1 from t limit 1"
+        " (SELECT c0, c1 from t limit 1)"
         " UNION ALL"
-        " SELECT c0, c1 from t limit 1"
+        " (SELECT c0, c1 from t limit 1)"
         " UNION ALL"
-        " SELECT max(c0), c1 from t group by c1 limit 1"
+        " (SELECT max(c0), c1 from t group by c1 limit 1)"
         " UNION DISTINCT"
         " SELECT c1, max(c0) from t group by c1"
         , result);
